@@ -114,12 +114,14 @@ describe.concurrent("Sprite", () => {
         const body = yield* fetchSpriteJson(deployed.url);
         expect(body.ok).toEqual(true);
 
-        const echoed = yield* sprites.execCommand({
-          name: deployed.name,
-          cmd: ["echo", "sprite-exec"],
-        });
-        expect(echoed.exit_code ?? 0).toEqual(0);
-        expect(echoed.stdout ?? "").toContain("sprite-exec");
+        const echoed = yield* Fly.collectExec(
+          sprites.execCommand({
+            name: deployed.name,
+            cmd: ["echo", "sprite-exec"],
+          }),
+        );
+        expect(echoed.exit_code).toEqual(0);
+        expect(echoed.stdout).toContain("sprite-exec");
 
         const events = yield* sprites.createCheckpoint({
           name: deployed.name,
@@ -202,12 +204,14 @@ describe.concurrent("Sprite", () => {
         };
         const first = yield* deployEnvSprite({ port: 3000, env: baseEnv });
 
-        const modeResult = yield* sprites.execCommand({
-          name: first.name,
-          cmd: ["stat", "-c", "%a", "/home/sprite/alchemy/env"],
-        });
-        expect(modeResult.exit_code ?? 0).toEqual(0);
-        expect((modeResult.stdout ?? "").trim()).toEqual("600");
+        const modeResult = yield* Fly.collectExec(
+          sprites.execCommand({
+            name: first.name,
+            cmd: ["stat", "-c", "%a", "/home/sprite/alchemy/env"],
+          }),
+        );
+        expect(modeResult.exit_code).toEqual(0);
+        expect(modeResult.stdout.trim()).toEqual("600");
 
         const firstEnv = yield* fetchEnv(first.url);
         expect(firstEnv).toEqual({

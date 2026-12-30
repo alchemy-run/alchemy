@@ -88,7 +88,7 @@ const NetworkConfig = Schema.Struct({
 
 const readNetworkConfig = Effect.fn(function* (environmentId: string) {
   const environment = yield* readEnvironmentConfig({ id: environmentId });
-  return yield* Schema.decodeUnknownEffect(NetworkConfig)(environment.config);
+  return yield* Schema.decodeEffect(NetworkConfig)(environment.config);
 });
 
 export class PrivateNetworkConfigPending extends Data.TaggedError(

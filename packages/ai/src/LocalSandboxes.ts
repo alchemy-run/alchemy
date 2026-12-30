@@ -11,8 +11,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 import { messageOf } from "./internal/HostTools.ts";
+import { mountWorkspaces } from "./internal/workspaces.ts";
 import { SandboxError, Sandboxes, type SandboxHandle } from "./Sandbox.ts";
-import { mountWorkspaces, WorkspaceUnsupported } from "./Workspaces.ts";
 
 interface RunOptions {
   readonly cwd?: string;
@@ -92,21 +92,13 @@ export const LocalSandboxes = () =>
     Effect.gen(function* () {
       const spawner = Option.getOrUndefined(yield* Effect.serviceOption(ChildProcessSpawner));
       // The sandbox is this machine: the workspaces mount on the program's own host.
-      const workspaces = yield* mountWorkspaces();
+      const workspaces = yield* mountWorkspaces({ platform: "AI.LocalSandboxes" });
       // With no directory of its own, a sandbox works beside the program.
       const root = yield* Effect.sync(() => process.cwd());
       const directoryOf = Effect.fn(function* (key: string) {
         const workspace = yield* Effect.mapError(workspaces.open(key), (cause) =>
           failed("open")({ message: messageOf(cause) }),
         );
-        if ((workspace.mounts?.length ?? 0) > 0) {
-          return yield* Effect.die(
-            new WorkspaceUnsupported({
-              message:
-                "AI.LocalSandboxes creates no sandbox to mount on: provide a workspaces Layer that mounts on the program's host.",
-            }),
-          );
-        }
         return workspace.directory ?? `${root}/${key}`;
       });
 
@@ -181,13 +173,16 @@ export const LocalSandboxes = () =>
               );
         },
         start: (line, run?: RunOptions) =>
-          Effect.map(spawn(commandOf(line, directory, run)), (handle) => ({
-            output: Stream.merge(
-              Stream.map(handle.stdout, (data) => ({ fd: "stdout" as const, data })),
-              Stream.map(handle.stderr, (data) => ({ fd: "stderr" as const, data })),
-            ),
-            kill: () => handle.kill(),
-          })),
+          commandOf(line, directory, run).pipe(
+            spawn,
+            Effect.map((handle) => ({
+              output: Stream.merge(
+                Stream.map(handle.stdout, (data) => ({ fd: "stdout" as const, data })),
+                Stream.map(handle.stderr, (data) => ({ fd: "stderr" as const, data })),
+              ),
+              kill: () => handle.kill(),
+            })),
+          ),
       });
 
       return {

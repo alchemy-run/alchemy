@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -179,10 +180,10 @@ const toAttrs = (
 ): CrossSiteNetwork["Attributes"] => {
   const parsed = parseDescription(network.description);
   return {
-    crossSiteNetworkName: network.name ?? network.id ?? "",
+    crossSiteNetworkName: network.name ?? int64Strings(network.id) ?? "",
     project,
     description: parsed.description,
-    crossSiteNetworkId: network.id,
+    crossSiteNetworkId: int64Strings(network.id),
     selfLink: network.selfLink,
     creationTimestamp: network.creationTimestamp,
     kind: network.kind,

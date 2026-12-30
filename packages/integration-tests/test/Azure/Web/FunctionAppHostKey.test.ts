@@ -15,6 +15,9 @@ const { test } = Test.make({ providers: Azure.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
+const revealKey = (key: Redacted.Redacted<string> | undefined) =>
+  key === undefined ? undefined : Redacted.value(key);
+
 const hostKeys = (resourceGroupName: string, name: string) =>
   Effect.gen(function* () {
     const { subscriptionId } = yield* Azure.AzureEnvironment.current;
@@ -128,7 +131,7 @@ test.provider(
       const generated = Redacted.value(key.value);
       expect(generated.length).toBeGreaterThanOrEqual(32);
       const observed = yield* hostKeys(group.resourceGroupName, app.siteName);
-      expect(observed.functionKeys?.[key.keyName]).toEqual(generated);
+      expect(revealKey(observed.functionKeys?.[key.keyName])).toEqual(generated);
 
       // A redeploy without a value keeps the generated key.
       const same = yield* stack.deploy(
@@ -145,11 +148,11 @@ test.provider(
       const reobserved = yield* hostKeys(group.resourceGroupName, app.siteName).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("3 seconds"),
-          until: (keys) => keys.functionKeys?.[key.keyName] === explicitValue,
+          until: (keys) => revealKey(keys.functionKeys?.[key.keyName]) === explicitValue,
           times: 10,
         }),
       );
-      expect(reobserved.functionKeys?.[key.keyName]).toEqual(explicitValue);
+      expect(revealKey(reobserved.functionKeys?.[key.keyName])).toEqual(explicitValue);
 
       // Replacement: the key type cannot change in place.
       const replaced = yield* stack.deploy(
@@ -157,7 +160,7 @@ test.provider(
       );
       expect(replaced.key.keyType).toEqual("systemKeys");
       const system = yield* hostKeys(group.resourceGroupName, app.siteName);
-      expect(system.systemKeys?.[replaced.key.keyName]).toEqual(explicitValue);
+      expect(revealKey(system.systemKeys?.[replaced.key.keyName])).toEqual(explicitValue);
       expect(
         yield* keyGone(group.resourceGroupName, app.siteName, "functionKeys", key.keyName),
       ).toEqual("gone");
@@ -219,7 +222,7 @@ test.provider(
       const { app, key } = yield* stack.deploy(slotProgram(connection, true));
       expect(key?.slot).toEqual("staging");
       const observed = yield* slotHostKeys(group.resourceGroupName, app.siteName);
-      expect(observed.functionKeys?.[key?.keyName ?? ""]).toEqual(slotHostKeyValue);
+      expect(revealKey(observed.functionKeys?.[key?.keyName ?? ""])).toEqual(slotHostKeyValue);
 
       // Delete only the key.
       yield* stack.deploy(slotProgram(connection, false));

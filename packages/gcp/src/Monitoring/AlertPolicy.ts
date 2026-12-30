@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -516,7 +517,7 @@ const toCondition = (condition: monitoring.Condition): AlertCondition => ({
   conditionPrometheusQueryLanguage: toPrometheusQueryLanguageCondition(
     condition.conditionPrometheusQueryLanguage,
   ),
-  conditionSql: condition.conditionSql,
+  conditionSql: int64Strings(condition.conditionSql),
 });
 
 const toDocumentation = (
@@ -732,8 +733,8 @@ export const AlertPolicyProvider = () =>
         sorted(desiredChannels),
       );
       const conditionsChanged = !jsonEqual(
-        (current.conditions ?? []).map(withoutName),
-        conditions.map(withoutName),
+        int64Strings((current.conditions ?? []).map(withoutName)),
+        int64Strings(conditions.map(withoutName)),
       );
       const documentationChanged =
         news.documentation !== undefined &&

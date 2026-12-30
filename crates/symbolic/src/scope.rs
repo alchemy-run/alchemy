@@ -126,8 +126,9 @@ pub fn compared(left: &Value, right: &Value) {
     if let (Value::Num(left), Value::Num(right)) = (left, right) {
         weighed(*left, *right, None);
     }
+    // One field held against itself is a value it was given held against one it was given
+    // before: whether they are the same matters, so there have to be two to give it.
     if let (Value::Str(left), Value::Str(right)) = (left, right)
-        && left != right
         && (marked(left).is_some() || marked(right).is_some())
     {
         watched(|held| {
@@ -282,10 +283,11 @@ impl Plan {
             }
             Some(Json::String(text))
         };
-        if self.marking {
+        let root = self.root(at);
+        // One that names an instance is given its ids once they are known.
+        if self.marking && !(self.roles.contains_key(&root) && self.pools.contains_key(&root)) {
             return vec![Json::String(format!("{MARK}{at}"))];
         }
-        let root = self.root(at);
         let mut made: Vec<Json> = Vec::new();
         for text in self.pools.get(&root).into_iter().flatten() {
             if let Some(value) = fitted(text).filter(|value| !made.contains(value)) {
@@ -414,11 +416,81 @@ impl Plan {
             .collect()
     }
 
+    /// The `bigint`s tried for a field: the least its schema allows, one more, and one past
+    /// what a number holds exactly.
+    fn bigints(&mut self, shape: &Json, place: &str) -> Vec<Json> {
+        use crate::ir::Whole;
+        if let Some(examples) = examples(shape) {
+            return examples;
+        }
+        if shape.get("opaque").is_some() {
+            self.note(format!(
+                "{place} is held to something no value is made for, and nothing with it is sent: give its schema `examples`, and they are what is tried"
+            ));
+            return Vec::new();
+        }
+        let bound = |key: &str| {
+            shape
+                .get(key)
+                .and_then(Json::as_str)
+                .and_then(|text| text.parse::<Whole>().ok())
+        };
+        let (min, max, xmin, xmax) = (bound("min"), bound("max"), bound("xmin"), bound("xmax"));
+        let allowed = |value: &Whole| {
+            min.as_ref().is_none_or(|bound| value >= bound)
+                && max.as_ref().is_none_or(|bound| value <= bound)
+                && xmin.as_ref().is_none_or(|bound| value > bound)
+                && xmax.as_ref().is_none_or(|bound| value < bound)
+        };
+        let one = Whole::from(1u8);
+        let least = [
+            Some(Whole::from(0u8)),
+            Some(one.clone()),
+            min.clone(),
+            xmin.as_ref().map(|bound| bound + &one),
+            max.clone(),
+            xmax.as_ref().map(|bound| bound - &one),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|value| allowed(value));
+        let Some(least) = least else {
+            return Vec::new();
+        };
+        let past: Whole = "9007199254740993".parse().unwrap_or_default();
+        let mut made = vec![least.clone()];
+        for value in [&least + &one, past] {
+            if allowed(&value) && !made.contains(&value) {
+                made.push(value);
+            }
+        }
+        made.into_iter()
+            .map(|value| json!({ "$bigint": value.to_string() }))
+            .collect()
+    }
+
     /// Values of the shape a schema describes. `first` takes one id where there are several.
     fn values(&mut self, shape: &Json, place: &str, field: &str, first: bool) -> Vec<Json> {
         match shape.get("k").and_then(Json::as_str).unwrap_or("") {
             "string" => self.texts(shape, place, field, first),
             "number" => self.numbers(shape, place, field),
+            "bigint" => self.bigints(shape, place),
+            // A decimal: nothing, one, and a half, each made as the library makes one.
+            "decimal" => {
+                if let Some(examples) = examples(shape) {
+                    return examples;
+                }
+                if shape.get("opaque").is_some() {
+                    self.note(format!(
+                        "{place} is held to something no value is made for, and nothing with it is sent: give its schema `examples`, and they are what is tried"
+                    ));
+                    return Vec::new();
+                }
+                [("0", 0), ("1", 0), ("5", 1)]
+                    .into_iter()
+                    .map(|(digits, scale)| json!({ "$library": ["BigDecimal", "make"], "args": [{ "$bigint": digits }, scale] }))
+                    .collect()
+            }
             "boolean" => vec![json!(false), json!(true)],
             "null" => vec![Json::Null],
             "literal" => shape.get("value").cloned().into_iter().collect(),
@@ -498,7 +570,8 @@ impl Plan {
                         .take(MOST)
                         .collect();
                 }
-                // A list of any length: with nothing more, and with one more.
+                // A list of any length: with nothing more, with one more, with two that are as
+                // unlike as any two are, and with one twice.
                 if let Some(rest) = shape.get("rest").filter(|rest| !rest.is_null()) {
                     let more = self.values(rest, &format!("{place}.rest"), field, first);
                     let longer: Vec<Vec<Json>> = made
@@ -511,7 +584,21 @@ impl Plan {
                             })
                         })
                         .collect();
+                    let two = more.first().and_then(|one| {
+                        let other = more.iter().rev().max_by_key(|other| texts_apart(one, other))?;
+                        // And the same twice, where which text it holds matters.
+                        (texts_apart(one, other) > 0).then_some([[one, other], [one, one]])
+                    });
+                    let both: Vec<Vec<Json>> = two
+                        .iter()
+                        .flatten()
+                        .flat_map(|two| {
+                            made.iter()
+                                .map(|list| list.iter().chain(two.iter().copied()).cloned().collect())
+                        })
+                        .collect();
                     made.extend(longer);
+                    made.extend(both);
                     made.truncate(MOST);
                 }
                 made.into_iter().map(Json::Array).collect()
@@ -652,11 +739,25 @@ impl Plan {
         }
         for (left, right) in &seen.compared {
             match (marked(left), marked(right)) {
+                (Some(left), Some(right)) if left == right && left < self.leaves.len() => {
+                    let root = self.root(left);
+                    self.held.insert(root);
+                }
                 (Some(left), Some(right)) if left < self.leaves.len() && right < self.leaves.len() => {
                     self.join(left, right)
                 }
                 (Some(at), None) | (None, Some(at)) if at < self.leaves.len() => {
                     let other = if marked(left).is_some() { right } else { left };
+                    // An id of an instance: the field is held against what names one.
+                    let named = self
+                        .pools
+                        .iter()
+                        .find(|(_, ids)| ids.contains(other))
+                        .map(|(root, _)| *root);
+                    if let Some(root) = named {
+                        self.join(root, at);
+                        continue;
+                    }
                     // What is made of a field is no text the code names.
                     if !other.contains(MARK)
                         && self.leaves[at].literals.len() < 3
@@ -772,6 +873,18 @@ impl Plan {
                 pool.retain(lives);
             }
         }
+    }
+}
+
+/// How many texts of two values, each in one place of both, are not the same.
+fn texts_apart(one: &Json, other: &Json) -> usize {
+    match (one, other) {
+        (Json::String(one), Json::String(other)) => usize::from(one != other),
+        (Json::Object(one), Json::Object(other)) => one
+            .iter()
+            .filter_map(|(key, value)| Some(texts_apart(value, other.get(key)?)))
+            .sum(),
+        _ => 0,
     }
 }
 
@@ -982,6 +1095,13 @@ pub fn derive(request: &mut Request) -> Result<(), String> {
     // What an operator runs is run: a saga only they start reads and sends as any other.
     request.run_rewrites = true;
     request.open = false;
+    plan.fill(request);
+    let seen = look(request)?;
+    plan.learn(&seen);
+    // Each command had an id of its own, so no two were sent one instance: what one field put
+    // there was held against no other. Once more, with what names an instance known.
+    let named: Vec<usize> = plan.roles.keys().copied().collect();
+    plan.pools.retain(|root, _| named.contains(root));
     plan.fill(request);
     let seen = look(request)?;
     plan.learn(&seen);

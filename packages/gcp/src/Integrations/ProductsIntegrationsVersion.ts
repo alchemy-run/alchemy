@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -209,7 +210,7 @@ const toAttrs = (
     triggerConfigs: triggersOf(version.triggerConfigs),
     status: version.status,
     state: version.state,
-    snapshotNumber: version.snapshotNumber,
+    snapshotNumber: int64Strings(version.snapshotNumber),
     createTime: version.createTime,
     updateTime: version.updateTime,
   };

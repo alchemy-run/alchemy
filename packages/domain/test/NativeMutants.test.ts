@@ -2,6 +2,7 @@ import * as Native from "@alchemy.run/domain/Native";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Awnings, AwningsApi } from "./fixtures/Awning.model.ts";
 import { Echoes, EchoesApi } from "./fixtures/Echo.model.ts";
 import { Springs, SpringsApi } from "./fixtures/Idle.model.ts";
 import { Shelf, ShelfApi, Still, StillApi } from "./fixtures/Label.model.ts";
@@ -183,6 +184,33 @@ it.effect(
         depth: 1,
       });
       expect(standings(long)).toEqual({ TheLastIsGivenNoMoreThanTheFirst: "checked" });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a view has no row it was told nothing for, and holds what its code makes of what it was told",
+  () =>
+    Effect.gen(function* () {
+      const check = (options: { readonly proofs: boolean; readonly limit?: number }) =>
+        Native.check(Awnings, {
+          source: fixture("Awning.model.ts"),
+          apis: [AwningsApi],
+          ...options,
+        });
+      const wrong = ["EveryAwningHasAShade", "AnAwningMeansAStreet", "NeverSixTooMany"];
+      const searched = yield* check({ proofs: false, limit: 500 });
+      expect(searched.unread ?? []).toEqual([]);
+      const broken = searched.rules.filter((rule) => rule.standing === "broken");
+      expect(broken.map((rule) => rule.name)).toEqual(wrong);
+      // With next to no search beside it, a proof says none of those holds, and still proves
+      // each that does.
+      const proved = yield* check({ proofs: true, limit: 1 });
+      expect(proved.refuted ?? []).toEqual([]);
+      const rest = searched.rules.map((rule) => rule.name).filter((name) => !wrong.includes(name));
+      expect(
+        proved.rules.filter((rule) => rule.standing === "proved").map((rule) => rule.name),
+      ).toEqual(rest);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

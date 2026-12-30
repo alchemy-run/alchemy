@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -109,7 +110,7 @@ export interface SapHanaProviderSettings extends ProviderTls {
    * Key Vault secret URI of the database password.
    * @default not set
    */
-  dbPasswordUri?: Redacted.Redacted<string>;
+  dbPasswordUri?: string | Redacted.Redacted<string>;
   /**
    * Host name in the server's TLS certificate.
    * @default not set
@@ -157,7 +158,7 @@ export interface SapNetWeaverProviderSettings extends ProviderTls {
    * Key Vault secret URI of the SAP password.
    * @default not set
    */
-  sapPasswordUri?: Redacted.Redacted<string>;
+  sapPasswordUri?: string | Redacted.Redacted<string>;
   /**
    * SAP client ID.
    * @default not set
@@ -195,7 +196,7 @@ export interface MsSqlServerProviderSettings extends ProviderTls {
    * Key Vault secret URI of the database password.
    * @default not set
    */
-  dbPasswordUri?: Redacted.Redacted<string>;
+  dbPasswordUri?: string | Redacted.Redacted<string>;
   /**
    * SID of the SAP system.
    * @default not set
@@ -233,7 +234,7 @@ export interface Db2ProviderSettings extends ProviderTls {
    * Key Vault secret URI of the database password.
    * @default not set
    */
-  dbPasswordUri?: Redacted.Redacted<string>;
+  dbPasswordUri?: string | Redacted.Redacted<string>;
   /**
    * SID of the SAP system.
    * @default not set
@@ -375,17 +376,17 @@ const secretsOf = (settings: ProviderInstanceSettings) => ({
 });
 
 /**
- * Wire form of the settings. The SDK takes the passwords and the Key Vault
- * URIs of the passwords `Redacted`.
+ * Wire form of the settings. The SDK takes the passwords `Redacted` and the
+ * Key Vault URIs of the passwords as plain strings.
  */
 const toWire = (settings: ProviderInstanceSettings): workloads.ProviderSpecificProperties => {
   switch (settings.providerType) {
     case "SapNetWeaver":
-      return { ...settings, sapPasswordUri: settings.sapPasswordUri };
+      return { ...settings, sapPasswordUri: reveal(settings.sapPasswordUri) };
     case "SapHana":
     case "MsSqlServer":
     case "Db2":
-      return { ...settings, dbPasswordUri: settings.dbPasswordUri };
+      return { ...settings, dbPasswordUri: reveal(settings.dbPasswordUri) };
     default:
       return settings;
   }

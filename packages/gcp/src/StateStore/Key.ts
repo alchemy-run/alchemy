@@ -16,6 +16,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 
 /** The Cloud KMS key a `GCP.stateEncryption()` layer encrypts with. */
 export class StateKmsKey extends Context.Service<
@@ -285,9 +286,9 @@ export const kmsKeyring = (
         kms.encryptProjectsLocationsKeyRingsCryptoKeys({
           name,
           plaintext: Redacted.make(plaintext.toString("base64")),
-          plaintextCrc32c: checksum(plaintext),
+          plaintextCrc32c: int64Input(checksum(plaintext)),
           additionalAuthenticatedData: aad.toString("base64"),
-          additionalAuthenticatedDataCrc32c: checksum(aad),
+          additionalAuthenticatedDataCrc32c: int64Input(checksum(aad)),
         }),
       );
       const ciphertext = encrypted.ciphertext;
@@ -300,7 +301,9 @@ export const kmsKeyring = (
       ) {
         return yield* corrupted("did not verify the data key it was sent, which");
       }
-      if (encrypted.ciphertextCrc32c !== checksum(Buffer.from(ciphertext, "base64"))) {
+      if (
+        int64Strings(encrypted.ciphertextCrc32c) !== checksum(Buffer.from(ciphertext, "base64"))
+      ) {
         return yield* corrupted("returned a wrapped data key that");
       }
       return {
@@ -326,16 +329,16 @@ export const kmsKeyring = (
         kms.decryptProjectsLocationsKeyRingsCryptoKeys({
           name: envelope.key,
           ciphertext: envelope.ciphertext,
-          ciphertextCrc32c: checksum(Buffer.from(envelope.ciphertext, "base64")),
+          ciphertextCrc32c: int64Input(checksum(Buffer.from(envelope.ciphertext, "base64"))),
           additionalAuthenticatedData: aad.toString("base64"),
-          additionalAuthenticatedDataCrc32c: checksum(aad),
+          additionalAuthenticatedDataCrc32c: int64Input(checksum(aad)),
         }),
       );
       if (decrypted.plaintext === undefined) {
         return yield* new StateStoreError({ message: "Cloud KMS returned no plaintext" });
       }
       const plaintext = new Uint8Array(Buffer.from(reveal(decrypted.plaintext), "base64"));
-      if (decrypted.plaintextCrc32c !== checksum(plaintext)) {
+      if (int64Strings(decrypted.plaintextCrc32c) !== checksum(plaintext)) {
         return yield* corrupted("returned a data key that");
       }
       return plaintext;

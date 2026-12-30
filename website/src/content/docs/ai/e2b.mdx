@@ -52,9 +52,39 @@ const Base = E2B.Template("Base", {
 +}).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
+## Keep a sandbox's files
+
+A sandbox E2B kills after `timeout` loses its disk. `AIE2B.VolumeWorkspaces` keeps each sandbox's files on an [E2B volume](/e2b/volumes) instead, which lasts until you delete it:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+-import * as AI from "@alchemy.run/ai";
+import * as AIE2B from "@alchemy.run/ai/E2B";
+import * as E2B from "@alchemy.run/e2b";
+import * as Layer from "effect/Layer";
+
+const Base = E2B.Template("Base", {
+  image: "node:22-bookworm",
+});
+
++const Files = E2B.Volume("MyWorkspaces", {});
++
+-export const Sandbox = AIE2B.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
++export const Sandbox = AIE2B.Sandboxes(Base).pipe(
++  Layer.provide(AIE2B.VolumeWorkspaces(Files)),
++);
+```
+
+E2B mounts a volume when it creates a sandbox, so `AIE2B.Sandboxes` creates each one with the volume at `/mnt/workspaces`, or the `path` you give. The sandbox `key` works in `/mnt/workspaces/<key>`, and `remove` deletes that directory.
+
+The files outlive a killed sandbox, a deploy and a new template. Every sandbox mounts the same volume, so a command can read another sandbox's directory: keep one tenant's sandboxes on one volume.
+
+E2B enables volumes per team. On a team without them the deploy fails with `VolumesNotEnabled`.
+
+Only `AIE2B.Sandboxes` can create a sandbox with an E2B volume. Any other `Sandboxes` Layer given these workspaces fails its deploy and says so.
+
 ## Keys and suspending
 
-E2B finds a key's sandbox by its `key` metadata. `open` connects to a running or paused sandbox, which resumes a paused one, or creates it. `suspend` pauses it, keeping its memory and files. A sandbox E2B killed after `timeout` is gone, and the next `open` creates an empty one.
+E2B finds a key's sandbox by its `key` metadata. `open` connects to a running or paused sandbox, which resumes a paused one, or creates it. `suspend` pauses it, keeping its memory and files. A sandbox E2B killed after `timeout` is gone, and the next `open` creates a new one: empty, or on the same files with `AIE2B.VolumeWorkspaces`.
 
 ## The image
 

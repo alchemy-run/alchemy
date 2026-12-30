@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -166,7 +167,7 @@ export type NodePoolProps = {
    * Advanced Compute Engine VM features, such as nested virtualization.
    * Changing them replaces the pool (GKE cannot update them in place).
    */
-  advancedMachineFeatures?: container.AdvancedMachineFeatures;
+  advancedMachineFeatures?: Int64Strings<container.AdvancedMachineFeatures>;
   /**
    * GKE Sandbox settings for each node. `{ type: "GVISOR" }` runs pods that
    * request the `gvisor` RuntimeClass inside gVisor. GKE needs the
@@ -266,7 +267,7 @@ export type NodePool = Resource<
     /** Shielded VM settings. */
     shieldedInstanceConfig: container.ShieldedInstanceConfig | undefined;
     /** Advanced Compute Engine VM features. */
-    advancedMachineFeatures: container.AdvancedMachineFeatures | undefined;
+    advancedMachineFeatures: Int64Strings<container.AdvancedMachineFeatures> | undefined;
     /** GKE Sandbox settings, if GKE Sandbox is enabled. */
     sandboxConfig: container.SandboxConfig | undefined;
     /** Network tags. */
@@ -615,7 +616,7 @@ const toAttrs = (
     metadata: stringMap(config?.metadata),
     workloadMetadataConfig: config?.workloadMetadataConfig,
     shieldedInstanceConfig: config?.shieldedInstanceConfig,
-    advancedMachineFeatures: config?.advancedMachineFeatures,
+    advancedMachineFeatures: int64Strings(config?.advancedMachineFeatures),
     sandboxConfig: config?.sandboxConfig,
     tags: [...(config?.tags ?? [])],
     nodeLocations: [...(pool.locations ?? [])],
@@ -787,7 +788,7 @@ const toCreatePool = (
     workloadMetadataConfig:
       news.workloadMetadataConfig ?? (workloadIdentity ? { mode: "GKE_METADATA" } : undefined),
     shieldedInstanceConfig: news.shieldedInstanceConfig,
-    advancedMachineFeatures: news.advancedMachineFeatures,
+    advancedMachineFeatures: int64Input(news.advancedMachineFeatures),
     sandboxConfig:
       sandboxType(news.sandboxConfig) === "UNSPECIFIED" ? undefined : news.sandboxConfig,
   },
@@ -795,8 +796,9 @@ const toCreatePool = (
   management: news.management,
   version: news.version,
   locations: news.nodeLocations,
-  maxPodsConstraint:
+  maxPodsConstraint: int64Input(
     news.maxPodsPerNode !== undefined ? { maxPodsPerNode: String(news.maxPodsPerNode) } : undefined,
+  ),
   upgradeSettings: news.upgradeSettings,
 });
 
@@ -1089,7 +1091,7 @@ export const NodePoolProvider = () =>
           body.resourceLabels = { labels: nextLabels };
         }
         if (machineChanged) body.machineType = machineType;
-        if (diskSizeChanged) body.diskSizeGb = String(diskSizeGb);
+        if (diskSizeChanged) body.diskSizeGb = int64Input(String(diskSizeGb));
         if (diskTypeChanged) body.diskType = diskType;
         if (nodeLabelsChanged) {
           body.labels = { labels: news.nodeLabels };

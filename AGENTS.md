@@ -764,6 +764,28 @@ return Effect.fn(function* (repo: Repository) {
 
 A binding that reads its credential when its Layer is built must not fail there in a gateway: a gateway builds the host's whole program, and holds the credentials only of the bindings it serves (`Gateway.only`). Fail when the binding is called. Reference: [GitHub PushRepositoryHttp.ts](./packages/github/src/PushRepositoryHttp.ts), [ModalBindings.ts](./packages/modal/src/ModalBindings.ts).
 
+### AI sandboxes and workspaces
+
+An agent's sandbox is two choices, made apart: where its commands run (`AI.Sandboxes`) and where its files live (`AI.Workspaces`). Every platform exposes both under the same names, so changing platform changes the import, not the shape:
+
+```ts
+export const Sandboxes = AIAWS.AgentCoreSandboxes(Base).pipe(
+  Layer.provide(AIAWS.EfsWorkspaces(Root)),
+);
+```
+
+Rules:
+
+- **One public shape.** A platform's module (`@alchemy.run/ai/<Platform>`) exports `<Kind>Sandboxes(base, options?)` and `<Storage>Workspaces(storage, options?)`, and nothing else for this. When a platform has one kind of sandbox it is plain `Sandboxes` (`AIE2B.Sandboxes`); when it has several, each is named for what runs it (`AIAWS.AgentCoreSandboxes`, `AIAWS.EcsSandboxes`). The helpers a Layer is built from (mounting, opening and removing a workspace) are never exported from a package root.
+- **Name storage for what it is.** `EfsWorkspaces`, `VolumeWorkspaces`, `BucketWorkspaces`, `SnapshotWorkspaces`, `DurableObjectWorkspaces`. Use the platform's own noun in full: not `ObjectWorkspaces`, which reads as object storage.
+- **A workspace is always required.** Every `Sandboxes` Layer has `AI.Workspaces` in its requirements, so leaving it out is a type error. `AI.EphemeralWorkspaces` is the explicit choice of the sandbox's own disk, and `AI.DirectoryWorkspaces(path)` is a directory that is already there. Never default one in silently.
+- **A workspaces Layer mounts nothing where it is provided.** It describes the mount, and the `Sandboxes` Layer runs it as the host of its sandboxes: the program's own host under `AI.LocalSandboxes`, the resource the sandboxes start from otherwise (an AgentCore Runtime, an ECS Task, an E2B Template). Build a storage Layer on the platform's mount binding (`AWS.EFS.Mount`, `Daytona.MountVolume`), which already decides which hosts it mounts on. Write the binding first if the platform has none. A platform that mounts storage as it creates a sandbox (Daytona, Modal, E2B) returns the binding's reference as `WorkspaceMount.mounts`, named for its `Sandboxes` Layer, which passes it to `create({ mounts })`; every other `Sandboxes` Layer refuses it.
+- **Three kinds of storage.** A mount (a file system or volume put in the sandbox), the platform keeping the sandbox's own disk (a snapshot or a pause: `AICloudflare.SnapshotWorkspaces`), and nothing kept (`AI.EphemeralWorkspaces`). Build to what the platform has; do not emulate one kind with another. Copying files out after every command is a last resort, and only where the platform's own store makes it the native choice (`AICloudflare.DurableObjectWorkspaces`).
+- **Refuse a pairing the platform cannot serve, at deploy, by name.** An EFS workspace under E2B sandboxes fails with the hosts EFS does mount on. Never fall back to another kind of storage.
+- **Say what survives.** A storage Layer's JSDoc states what its files outlive (an idle stop, a deploy, a new image), whether sessions can read each other's files, and whether it is a POSIX file system (a bucket is not: no renames, so no git).
+- **One conformance suite.** Every pairing a platform supports runs [`test/AI/workspaces/`](./packages/integration-tests/test/AI/workspaces/): a file written in a sandbox is there after `suspend` and `open`, is gone after `remove`, a second sandbox key does not get the first one's directory, and an unsupported pairing fails the deploy with its message. A platform adds a fixture, never a copy of the cases.
+- **Docs.** Each platform's `website/src/content/docs/ai/<platform>.mdx` has a "Keep a sandbox's files" section listing its storage Layers with what each survives, and [`ai/workspaces`](./website/src/content/docs/ai/workspaces.mdx) lists every platform's Layers.
+
 ### Isolate scope vs request scope (runtime bridges)
 
 **Layer construction is isolate-scoped; the effects built services expose are request-scoped.**

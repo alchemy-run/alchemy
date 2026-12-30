@@ -7,9 +7,12 @@
  */
 export * from "./AgentCoreHarness.ts";
 export * from "./ManagedAgentsHarness.ts";
+export * from "./AnthropicModel.ts";
 export * from "./Model.ts";
+export * from "./OpenAIModel.ts";
 export * from "./AgentCoreSessions.ts";
-export * from "./Sandboxes.ts";
+export * from "./AgentCoreSandboxes.ts";
+export * from "./EcsSandboxes.ts";
 export * from "./Storage.ts";
 export * from "./AgentCoreWorkspaces.ts";
 export * from "./BucketWorkspaces.ts";

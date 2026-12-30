@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -592,10 +593,10 @@ const modesKey = (modes: ReadonlyArray<string | undefined> | null | undefined) =
 const nfsOf = (options: file.NfsExportOptions | NfsExportOptions): NfsExportOptions => ({
   squashMode: options.squashMode,
   network: options.network,
-  anonGid: asNumber(options.anonGid),
+  anonGid: asNumber(int64Strings(options.anonGid)),
   ipRanges: options.ipRanges ? [...options.ipRanges] : undefined,
   accessMode: options.accessMode,
-  anonUid: asNumber(options.anonUid),
+  anonUid: asNumber(int64Strings(options.anonUid)),
 });
 
 const nfsKey = (options: NfsExportOptions) =>
@@ -613,7 +614,7 @@ const shareOf = (
   tier: string | undefined,
 ): FileShareConfig => ({
   name: share.name ?? DEFAULT_SHARE_NAME,
-  capacityGb: asNumber(share.capacityGb) ?? defaultCapacityGb(tier),
+  capacityGb: asNumber(int64Strings(share.capacityGb)) ?? defaultCapacityGb(tier),
   nfsExportOptions: share.nfsExportOptions?.map(nfsOf),
   sourceBackup: share.sourceBackup,
   sourceBackupdrBackup: share.sourceBackupdrBackup,
@@ -683,9 +684,11 @@ const performanceOf = (
 ): PerformanceConfig | undefined => {
   if (config === undefined) return undefined;
   const iopsPerTb = config.iopsPerTb
-    ? { maxIopsPerTb: asNumber(config.iopsPerTb.maxIopsPerTb) }
+    ? { maxIopsPerTb: asNumber(int64Strings(config.iopsPerTb.maxIopsPerTb)) }
     : undefined;
-  const fixedIops = config.fixedIops ? { maxIops: asNumber(config.fixedIops.maxIops) } : undefined;
+  const fixedIops = config.fixedIops
+    ? { maxIops: asNumber(int64Strings(config.fixedIops.maxIops)) }
+    : undefined;
   if (iopsPerTb === undefined && fixedIops === undefined) return undefined;
   return { iopsPerTb, fixedIops };
 };
@@ -746,26 +749,26 @@ const replicationKey = (config: file.Replication | Replication | undefined) =>
 const limitsOf = (limits: file.PerformanceLimits | undefined): PerformanceLimits | undefined => {
   if (limits === undefined) return undefined;
   return {
-    maxReadIops: asNumber(limits.maxReadIops),
-    maxReadThroughputBps: asNumber(limits.maxReadThroughputBps),
-    maxIops: asNumber(limits.maxIops),
-    maxWriteIops: asNumber(limits.maxWriteIops),
-    maxWriteThroughputBps: asNumber(limits.maxWriteThroughputBps),
+    maxReadIops: asNumber(int64Strings(limits.maxReadIops)),
+    maxReadThroughputBps: asNumber(int64Strings(limits.maxReadThroughputBps)),
+    maxIops: asNumber(int64Strings(limits.maxIops)),
+    maxWriteIops: asNumber(int64Strings(limits.maxWriteIops)),
+    maxWriteThroughputBps: asNumber(int64Strings(limits.maxWriteThroughputBps)),
   };
 };
 
 const toApiNfs = (options: NfsExportOptions): file.NfsExportOptions => ({
   squashMode: options.squashMode,
   network: options.network,
-  anonGid: asIntString(options.anonGid),
+  anonGid: int64Input(asIntString(options.anonGid)),
   ipRanges: options.ipRanges,
   accessMode: options.accessMode,
-  anonUid: asIntString(options.anonUid),
+  anonUid: int64Input(asIntString(options.anonUid)),
 });
 
 const toApiShare = (share: FileShareConfig): file.FileShareConfig => ({
   name: share.name,
-  capacityGb: asIntString(share.capacityGb),
+  capacityGb: int64Input(asIntString(share.capacityGb)),
   nfsExportOptions: share.nfsExportOptions?.map(toApiNfs),
   sourceBackup: share.sourceBackup,
   sourceBackupdrBackup: share.sourceBackupdrBackup,
@@ -784,14 +787,16 @@ const toApiPerformance = (
 ): file.PerformanceConfig | undefined => {
   if (config === undefined) return undefined;
   return {
-    iopsPerTb:
+    iopsPerTb: int64Input(
       config.iopsPerTb === undefined
         ? undefined
         : { maxIopsPerTb: asIntString(config.iopsPerTb.maxIopsPerTb) },
-    fixedIops:
+    ),
+    fixedIops: int64Input(
       config.fixedIops === undefined
         ? undefined
         : { maxIops: asIntString(config.fixedIops.maxIops) },
+    ),
   };
 };
 
@@ -819,9 +824,9 @@ const toAttrs = (instance: file.Instance, project: string) => {
     deletionProtectionEnabled: instance.deletionProtectionEnabled === true,
     deletionProtectionReason: instance.deletionProtectionReason,
     customPerformanceSupported: instance.customPerformanceSupported,
-    minCapacityGb: asNumber(instance.minCapacityGb),
-    maxCapacityGb: asNumber(instance.maxCapacityGb),
-    capacityStepSizeGb: asNumber(instance.capacityStepSizeGb),
+    minCapacityGb: asNumber(int64Strings(instance.minCapacityGb)),
+    maxCapacityGb: asNumber(int64Strings(instance.maxCapacityGb)),
+    capacityStepSizeGb: asNumber(int64Strings(instance.capacityStepSizeGb)),
     etag: instance.etag,
     createTime: instance.createTime,
     replication: replicationOf(instance.replication),

@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -281,7 +282,7 @@ const toBody = (
   tags,
   itemGroupId: news.itemGroupId,
   languageCode: news.languageCode,
-  productMetadata: news.productMetadata,
+  productMetadata: int64Input(news.productMetadata),
   itemAttributes: news.itemAttributes,
 });
 

@@ -341,16 +341,11 @@ const migrationWork = (classes: Classes): FanOut.Work<MovePass, MoveItem> => ({
     if ("id" in item)
       return Effect.flatMap(moveListed(classes, item, waitMillis), (outcome) =>
         typeof outcome === "object"
-          ? Effect.as(
-              orDie(
-                migrationStub(classes, skipsObject(pass.target)).mgSkip!(
-                  pass.target,
-                  item.c,
-                  `${item.id}: ${outcome.skipped}`,
-                ),
-              ),
-              true,
-            )
+          ? migrationStub(classes, skipsObject(pass.target)).mgSkip!(
+              pass.target,
+              item.c,
+              `${item.id}: ${outcome.skipped}`,
+            ).pipe(orDie, Effect.as(true))
           : Effect.succeed(outcome === "moved"),
       );
     const resolver = classes.resolver;

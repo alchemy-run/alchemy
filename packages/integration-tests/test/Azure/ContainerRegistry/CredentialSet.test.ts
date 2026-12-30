@@ -58,9 +58,7 @@ test.provider(
       expect(observed.identity?.type?.toLowerCase()).toEqual("systemassigned");
       const credential = observed.properties?.authCredentials?.[0];
       expect(credential?.usernameSecretIdentifier).toEqual(`${vault}/hub-user`);
-      expect(credential?.passwordSecretIdentifier?.pipe(Redacted.value)).toEqual(
-        `${vault}/hub-token`,
-      );
+      expect(credential?.passwordSecretIdentifier).toEqual(`${vault}/hub-token`);
 
       // In-place: point at a different password secret.
       const updated = yield* stack.deploy(
@@ -68,9 +66,9 @@ test.provider(
       );
       expect(updated.credentials.credentialSetId).toEqual(credentials.credentialSetId);
       const reobserved = yield* get(credentials.credentialSetName);
-      expect(
-        reobserved.properties?.authCredentials?.[0]?.passwordSecretIdentifier?.pipe(Redacted.value),
-      ).toEqual(`${vault}/hub-token-2`);
+      expect(reobserved.properties?.authCredentials?.[0]?.passwordSecretIdentifier).toEqual(
+        `${vault}/hub-token-2`,
+      );
 
       // Replacement: the login server is immutable.
       const replaced = yield* stack.deploy(

@@ -595,11 +595,11 @@ const toAttrs = (
     redisVersion: cache.properties.redisVersion ?? undefined,
     provisioningState: cache.properties.provisioningState ?? undefined,
     principalId: cache.identity?.principalId ?? undefined,
-    primaryKey: keys?.primaryKey ? Redacted.make(keys.primaryKey) : undefined,
-    secondaryKey: keys?.secondaryKey ? Redacted.make(keys.secondaryKey) : undefined,
+    primaryKey: keys?.primaryKey,
+    secondaryKey: keys?.secondaryKey,
     primaryConnectionString: keys?.primaryKey
       ? Redacted.make(
-          `${host}:${sslPort ?? 6380},password=${keys.primaryKey},ssl=True,abortConnect=False`,
+          `${host}:${sslPort ?? 6380},password=${Redacted.value(keys.primaryKey)},ssl=True,abortConnect=False`,
         )
       : undefined,
     tags: userTags(cache.tags),
@@ -629,8 +629,8 @@ const toConfiguration = (config: CacheRedisConfiguration | undefined) => {
   };
   const secrets: WireConfiguration = {
     rdb_storage_connection_string: c.rdbStorageConnectionString,
-    aof_storage_connection_string_0: c.aofStorageConnectionString0?.pipe(Redacted.value),
-    aof_storage_connection_string_1: c.aofStorageConnectionString1?.pipe(Redacted.value),
+    aof_storage_connection_string_0: c.aofStorageConnectionString0,
+    aof_storage_connection_string_1: c.aofStorageConnectionString1,
   };
   const strip = (value: WireConfiguration) =>
     Object.fromEntries(

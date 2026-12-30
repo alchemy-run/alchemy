@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -18,7 +19,7 @@ const MAX_NAME_LENGTH = 63;
 const DEFAULT_SCOPE: compute.RolloutPlanLocationScopeEnum = "ZONAL";
 
 export type RolloutPlanLocationScope = compute.RolloutPlanLocationScopeEnum | (string & {});
-export type RolloutPlanWave = compute.RolloutPlanWave;
+export type RolloutPlanWave = Int64Strings<compute.RolloutPlanWave>;
 
 export type RolloutPlanProps = {
   /**
@@ -240,18 +241,18 @@ const toBody = (
   name: rolloutPlanName,
   description: encodeDescription(ownership, props.description),
   locationScope: props.locationScope ?? DEFAULT_SCOPE,
-  waves: [...(props.waves ?? defaultWaves())],
+  waves: int64Input([...(props.waves ?? int64Strings(defaultWaves()))]),
 });
 
 const toAttrs = (plan: compute.RolloutPlan, project: string): RolloutPlan["Attributes"] => {
   const parsed = parseDescription(plan.description);
   return {
-    rolloutPlanName: plan.name ?? plan.id ?? "",
-    rolloutPlanId: plan.id,
+    rolloutPlanName: plan.name ?? int64Strings(plan.id) ?? "",
+    rolloutPlanId: int64Strings(plan.id),
     project,
     description: parsed.description,
     locationScope: plan.locationScope,
-    waves: plan.waves ?? [],
+    waves: int64Strings(plan.waves ?? []),
     selfLink: plan.selfLink,
     creationTimestamp: plan.creationTimestamp,
   };

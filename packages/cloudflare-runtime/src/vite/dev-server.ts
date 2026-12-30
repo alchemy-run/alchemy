@@ -136,11 +136,9 @@ export const createDefaultContext = async (): Promise<
 > => {
   const scope = Scope.makeUnsafe();
 
-  return await Layer.unwrap(
-    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
-      RuntimeServices.layerRuntime({ api: { accountId: accountId! } }),
-    ),
-  ).pipe(
+  return await optionalEnv("CLOUDFLARE_ACCOUNT_ID").pipe(
+    Effect.map((accountId) => RuntimeServices.layerRuntime({ api: { accountId: accountId! } })),
+    Layer.unwrap,
     Layer.provideMerge(PlatformServices),
     Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
     Layer.buildWithScope(scope),

@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -28,7 +29,7 @@ import {
   updateMaskOf,
 } from "./internal.ts";
 
-export type PolicyRule = dlp.GooglePrivacyDlpV2PolicyRule;
+export type PolicyRule = Int64Strings<dlp.GooglePrivacyDlpV2PolicyRule>;
 export type PolicyAction = dlp.GooglePrivacyDlpV2PolicyAction;
 export type LoggingConfig = dlp.GooglePrivacyDlpV2LoggingConfig;
 
@@ -209,7 +210,7 @@ const toAttrs = (policy: dlp.GooglePrivacyDlpV2ContentPolicy, project: string) =
     project: projectOf(name) || project,
     displayName: parsed.text,
     inspectConfig: policy.inspectConfig,
-    rules: policy.rules ?? [],
+    rules: int64Strings(policy.rules ?? []),
     defaultAction: policy.defaultAction,
     unsupportedFileType: policy.unsupportedFileType,
     inputTooLarge: policy.inputTooLarge,
@@ -314,7 +315,7 @@ export const ContentPolicyProvider = () =>
       const body: dlp.GooglePrivacyDlpV2ContentPolicy = {
         displayName,
         inspectConfig: news.inspectConfig,
-        rules: news.rules,
+        rules: int64Input(news.rules),
         defaultAction: news.defaultAction,
         unsupportedFileType: news.unsupportedFileType,
         inputTooLarge: news.inputTooLarge,
@@ -341,7 +342,7 @@ export const ContentPolicyProvider = () =>
 
       const displayChanged = (current.displayName ?? "") !== displayName;
       const inspectChanged = !jsonEqual(current.inspectConfig, news.inspectConfig);
-      const rulesChanged = !jsonEqual(current.rules, news.rules);
+      const rulesChanged = !jsonEqual(int64Strings(current.rules), news.rules);
       const defaultChanged = !jsonEqual(current.defaultAction, news.defaultAction);
       const unsupportedChanged = !jsonEqual(current.unsupportedFileType, news.unsupportedFileType);
       const tooLargeChanged = !jsonEqual(current.inputTooLarge, news.inputTooLarge);

@@ -396,9 +396,8 @@ export const SandboxProvider = () =>
           yield* secret
             .deleteSecret({ secretId: output.secretId })
             .pipe(Effect.catchTag("SecretNotFound", () => Effect.void));
-          yield* image
-            .deleteImage({ imageId: output.imageId })
-            .pipe(Effect.catchTag("ImageNotFound", () => Effect.void));
+          // The image stays in Modal's cache: another stage deploying the same
+          // program has the same image ID, and its sandboxes start from it.
         }),
       };
     }),

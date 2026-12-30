@@ -314,6 +314,105 @@ for (const direction of ["ingress", "egress"] as const) {
 }
 
 test.provider(
+  "keeps the old default-group rule when authorizing its replacement fails",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const allowed: SecurityGroupRuleData = {
+        ipProtocol: "tcp",
+        fromPort: 443,
+        toPort: 443,
+        cidrIpv4: "10.45.0.0/16",
+      };
+      // Well-formed, but no such group exists, so EC2 rejects the rule.
+      const rejected: SecurityGroupRuleData = {
+        ipProtocol: "tcp",
+        fromPort: 443,
+        toPort: 443,
+        referencedGroupId: "sg-00000000000000000",
+      };
+      const program = (ingress: SecurityGroupRuleData, egress: SecurityGroupRuleData) =>
+        Effect.gen(function* () {
+          const vpc = yield* Vpc("FailedSwapVpc", { cidrBlock: "10.45.0.0/16" });
+          const group = yield* DefaultSecurityGroup("FailedSwapGroup", {
+            vpcId: vpc.vpcId,
+            ingress: [ingress],
+            egress: [egress],
+          });
+          return { vpc, group };
+        });
+      const created = yield* stack.deploy(program(allowed, allowed));
+      const groupId = created.group.groupId;
+      const initial = yield* readRules(groupId);
+      expect(initial).toHaveLength(2);
+
+      for (const failing of [program(rejected, allowed), program(allowed, rejected)]) {
+        const error = yield* stack.deploy(failing).pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "InvalidGroup.NotFound" });
+        const rules = yield* readRules(groupId);
+        expect(rules).toHaveLength(2);
+        expect(rules).toEqual(expect.arrayContaining(initial));
+      }
+
+      yield* stack.destroy();
+      yield* assertVpcGone(created.vpc.vpcId);
+    }).pipe(logLevel),
+  { tags: ["provider:aws", "provider:aws:ec2", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "replaces every default-group rule when old and new rules exceed the quota together",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      // 40 rules fit the default quota of 60 per direction; 80 do not.
+      const rules = (firstPort: number, count = 40): SecurityGroupRuleData[] =>
+        Array.from({ length: count }, (_, i) => ({
+          ipProtocol: "tcp",
+          fromPort: firstPort + i,
+          toPort: firstPort + i,
+          cidrIpv4: "10.46.0.0/16",
+        }));
+      const program = (firstPort: number, count?: number) =>
+        Effect.gen(function* () {
+          const vpc = yield* Vpc("RuleQuotaVpc", { cidrBlock: "10.46.0.0/16" });
+          const group = yield* DefaultSecurityGroup("RuleQuotaGroup", {
+            vpcId: vpc.vpcId,
+            ingress: rules(firstPort, count),
+            egress: rules(firstPort, count),
+          });
+          return { vpc, group };
+        });
+      const created = yield* stack.deploy(program(1000));
+      const groupId = created.group.groupId;
+      expect(yield* readRules(groupId)).toHaveLength(80);
+
+      yield* stack.deploy(program(2000));
+      const replaced = yield* readRules(groupId);
+      for (const isEgress of [false, true]) {
+        expect(
+          replaced
+            .filter((rule) => rule.IsEgress === isEgress)
+            .map((rule) => rule.FromPort!)
+            .sort((a, b) => a - b),
+        ).toEqual(rules(2000).map((rule) => rule.fromPort));
+      }
+
+      // Rules that can never fit are rejected without closing the group.
+      const error = yield* stack.deploy(program(3000, 61)).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "RulesPerSecurityGroupLimitExceeded" });
+      const kept = yield* readRules(groupId);
+      const ports = (all: EC2.SecurityGroupRule[]) =>
+        all.map((rule) => `${rule.IsEgress} ${rule.FromPort}`).sort();
+      expect(ports(kept)).toEqual(ports(replaced));
+
+      yield* stack.destroy();
+      yield* assertVpcGone(created.vpc.vpcId);
+    }).pipe(logLevel),
+  { tags: ["provider:aws", "provider:aws:ec2", "live"], timeout: 120_000 },
+);
+
+test.provider(
   "canonicalizes and deduplicates rules while preserving IDs and updating descriptions in place",
   (stack) =>
     Effect.gen(function* () {

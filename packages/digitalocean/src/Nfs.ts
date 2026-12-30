@@ -150,7 +150,7 @@ export const NfsProvider = () =>
       if (olds.name !== undefined) return undefined;
       const generatedName = yield* physicalName(id);
       const named = yield* observeByName(generatedName, olds.region);
-      return Option.getOrUndefined(Option.map(named, toAttrs));
+      return named.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

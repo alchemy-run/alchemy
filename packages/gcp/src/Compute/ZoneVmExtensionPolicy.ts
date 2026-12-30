@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -275,8 +276,8 @@ const toAttrs = (
 ): ZoneVmExtensionPolicy["Attributes"] => {
   const parsed = parseDescription(policy.description);
   return {
-    vmExtensionPolicyName: policy.name ?? policy.id ?? "",
-    vmExtensionPolicyId: policy.id,
+    vmExtensionPolicyName: policy.name ?? int64Strings(policy.id) ?? "",
+    vmExtensionPolicyId: int64Strings(policy.id),
     project,
     zone: normalizeZone(zone),
     description: parsed.description,

@@ -59,7 +59,7 @@ export const ExecuteDmlHttp = Layer.effect(
       const within = Effect.fn(function* (session: string, statements: ReadonlyArray<string>) {
         const result = yield* executeBatchDml({
           transaction: { begin: { readWrite: {} } },
-          seqno: "1",
+          seqno: 1n,
           statements: statements.map((sql) => ({ sql })),
           session,
         });

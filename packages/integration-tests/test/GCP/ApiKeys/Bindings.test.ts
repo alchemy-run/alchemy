@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as apikeys from "@distilled.cloud/gcp/apikeys_v2";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import { expectProbe } from "../bindingHost.ts";
 import ApiKeysBindingsHost, { Maps } from "./fixtures/bindings-host.ts";
@@ -71,7 +72,7 @@ describe(
             const expected = yield* apikeys.getKeyStringProjectsLocationsKeys({
               name: keyName,
             });
-            expect(out.keyString).toEqual(expected.keyString);
+            expect(out.keyString).toEqual(reveal(expected.keyString));
             expect(out.keyString?.length ?? 0).toBeGreaterThan(8);
 
             // API keys have no resource-level IAM policy.

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -484,7 +485,7 @@ const toGrpcProbe = (
 const toAttrs = (check: compute.HealthCheck, project: string): HealthCheck["Attributes"] => {
   const parsed = parseDescription(check.description);
   return {
-    healthCheckName: check.name ?? check.id ?? "",
+    healthCheckName: check.name ?? int64Strings(check.id) ?? "",
     project,
     type: asType(check.type),
     description: parsed.description,
@@ -502,7 +503,7 @@ const toAttrs = (check: compute.HealthCheck, project: string): HealthCheck["Attr
     logConfig: check.logConfig === undefined ? undefined : { enable: check.logConfig.enable },
     sourceRegions: check.sourceRegions === undefined ? undefined : [...check.sourceRegions],
     selfLink: check.selfLink,
-    healthCheckId: check.id,
+    healthCheckId: int64Strings(check.id),
     creationTimestamp: check.creationTimestamp,
     kind: check.kind,
   };

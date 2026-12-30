@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_USER,
@@ -124,7 +125,7 @@ const toAttrs = (key: oslogin.SshPublicKey, user: string, project: string) => {
     user,
     fingerprint: key.fingerprint ?? fingerprintOf(name),
     key: key.key ?? "",
-    expirationTimeUsec: key.expirationTimeUsec,
+    expirationTimeUsec: int64Strings(key.expirationTimeUsec),
     project,
   };
 };
@@ -184,7 +185,7 @@ export const UsersSshPublicKeyProvider = () =>
         const created = yield* retryConflict(
           oslogin.createUsersSshPublicKeys({
             key: desiredKey,
-            expirationTimeUsec: news.expirationTimeUsec,
+            expirationTimeUsec: int64Input(news.expirationTimeUsec),
             parent: toUserParent(user),
           }),
         ).pipe(Effect.catchTag("Conflict", () => findKeyByText(user, desiredKey, env.project)));
@@ -201,12 +202,12 @@ export const UsersSshPublicKeyProvider = () =>
         current.name ?? resourceName(user, current.fingerprint ?? output?.fingerprint ?? "");
       // The fingerprint covers the full key text, so `key` is never patched.
       const expirationChanged =
-        (current.expirationTimeUsec ?? "") !== (news.expirationTimeUsec ?? "");
+        (int64Strings(current.expirationTimeUsec) ?? "") !== (news.expirationTimeUsec ?? "");
 
       if (expirationChanged) {
         current = yield* retryConflict(
           oslogin.patchUsersSshPublicKeys({
-            expirationTimeUsec: news.expirationTimeUsec,
+            expirationTimeUsec: int64Input(news.expirationTimeUsec),
             name,
             updateMask: "expirationTimeUsec",
           }),

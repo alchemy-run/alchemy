@@ -1,4 +1,5 @@
 import * as GCP from "@alchemy.run/gcp";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import { serveProbes } from "../../bindingHost.ts";
 
@@ -17,7 +18,9 @@ export default class ApiKeysBindingsHost extends GCP.Function<ApiKeysBindingsHos
 
     return {
       fetch: serveProbes({
-        getKeyString: getKeyString(),
+        getKeyString: getKeyString().pipe(
+          Effect.map(({ keyString }) => ({ keyString: reveal(keyString) })),
+        ),
       }),
     };
   }).pipe(Effect.provide(GCP.ApiKeys.GetKeyStringHttp)),

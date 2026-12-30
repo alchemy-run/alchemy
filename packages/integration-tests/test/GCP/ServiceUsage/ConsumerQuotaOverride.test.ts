@@ -94,7 +94,7 @@ test.provider(
         created.overrideId,
       );
       expect(fetchedCreated).toBeDefined();
-      expect(fetchedCreated?.overrideValue).toEqual("95");
+      expect(fetchedCreated?.overrideValue).toEqual(95n);
 
       // Lookup by metric/limit (dimensionless) and by overrideId
       yield* expectFound(
@@ -167,7 +167,7 @@ test.provider(
         updated.overrideId,
       );
       expect(fetchedUpdated).toBeDefined();
-      expect(fetchedUpdated?.overrideValue).toEqual("90");
+      expect(fetchedUpdated?.overrideValue).toEqual(90n);
 
       // Destroy and verify gone
       yield* stack.destroy();

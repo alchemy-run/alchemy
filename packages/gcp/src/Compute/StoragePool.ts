@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -247,16 +248,16 @@ const poolTypeUrl = (project: string, zone: string, type: string) =>
   type.includes("/") ? type : `projects/${project}/zones/${zone}/storagePoolTypes/${type}`;
 
 const toAttrs = (pool: compute.StoragePool, project: string): StoragePool["Attributes"] => ({
-  storagePoolName: pool.name ?? pool.id ?? "",
-  storagePoolId: pool.id,
+  storagePoolName: pool.name ?? int64Strings(pool.id) ?? "",
+  storagePoolId: int64Strings(pool.id),
   project,
   zone: normalizeZone(pool.zone),
   storagePoolType: lastSegment(pool.storagePoolType) || undefined,
   description: pool.description,
   labels: userLabels(pool.labels),
-  poolProvisionedCapacityGb: pool.poolProvisionedCapacityGb,
-  poolProvisionedIops: pool.poolProvisionedIops,
-  poolProvisionedThroughput: pool.poolProvisionedThroughput,
+  poolProvisionedCapacityGb: int64Strings(pool.poolProvisionedCapacityGb),
+  poolProvisionedIops: int64Strings(pool.poolProvisionedIops),
+  poolProvisionedThroughput: int64Strings(pool.poolProvisionedThroughput),
   capacityProvisioningType: pool.capacityProvisioningType,
   performanceProvisioningType: pool.performanceProvisioningType,
   state: pool.state,
@@ -439,9 +440,9 @@ export const StoragePoolProvider = () =>
             description: news.description,
             labels: desiredLabels,
             storagePoolType: poolTypeUrl(env.project, zone, storagePoolType),
-            poolProvisionedCapacityGb: capacity,
-            poolProvisionedIops: iops,
-            poolProvisionedThroughput: throughput,
+            poolProvisionedCapacityGb: int64Input(capacity),
+            poolProvisionedIops: int64Input(iops),
+            poolProvisionedThroughput: int64Input(throughput),
             capacityProvisioningType: news.capacityProvisioningType,
             performanceProvisioningType: news.performanceProvisioningType,
             project: env.project,
@@ -478,10 +479,13 @@ export const StoragePoolProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const capacityChanged =
-        capacity !== undefined && capacity !== (current.poolProvisionedCapacityGb ?? "");
-      const iopsChanged = iops !== undefined && iops !== (current.poolProvisionedIops ?? "");
+        capacity !== undefined &&
+        capacity !== (int64Strings(current.poolProvisionedCapacityGb) ?? "");
+      const iopsChanged =
+        iops !== undefined && iops !== (int64Strings(current.poolProvisionedIops) ?? "");
       const throughputChanged =
-        throughput !== undefined && throughput !== (current.poolProvisionedThroughput ?? "");
+        throughput !== undefined &&
+        throughput !== (int64Strings(current.poolProvisionedThroughput) ?? "");
       const labelsChanged = upsert.length > 0 || removed.length > 0;
 
       if (
@@ -493,9 +497,9 @@ export const StoragePoolProvider = () =>
       ) {
         const patched = yield* compute.updateStoragePools({
           description: news.description,
-          poolProvisionedCapacityGb: capacity,
-          poolProvisionedIops: iops,
-          poolProvisionedThroughput: throughput,
+          poolProvisionedCapacityGb: int64Input(capacity),
+          poolProvisionedIops: int64Input(iops),
+          poolProvisionedThroughput: int64Input(throughput),
           labels: desiredLabels,
           labelFingerprint: current.labelFingerprint,
           project: env.project,

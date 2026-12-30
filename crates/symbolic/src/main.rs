@@ -5,13 +5,19 @@
 
 mod engine;
 mod eval;
+mod feedback;
 mod ir;
 #[cfg(feature = "linked")]
 mod linked;
+mod lists;
 mod lower;
 mod model;
+mod native;
+mod optic;
+mod prelude;
 mod prove;
 mod reads;
+mod regex;
 mod scope;
 mod support;
 
@@ -23,9 +29,31 @@ use std::io::Read;
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    // Code is read and run by functions that call themselves, as deep as it is nested: on a
+    // stack with room for code nested thousands deep.
+    let ran = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(run)
+        .expect("a thread to run on")
+        .join();
+    if ran.is_err() {
+        std::process::exit(101);
+    }
+}
+
+fn run() {
     // What it runs and what it refuses, for the tests and the docs: asked with no request.
     if std::env::args().any(|arg| arg == "--support") {
         println!("{}", support::json());
+        return;
+    }
+    // The library as it is run: each module's source, for what holds it to `effect`.
+    if std::env::args().any(|arg| arg == "--prelude") {
+        let modules: serde_json::Map<String, serde_json::Value> = prelude::MODULES
+            .iter()
+            .map(|(module, source)| ((*module).to_string(), serde_json::Value::from(*source)))
+            .collect();
+        println!("{}", serde_json::Value::Object(modules));
         return;
     }
     let mut input = String::new();
@@ -40,6 +68,7 @@ fn main() {
         .passes
         .iter()
         .flatten()
+        .chain(&request.alone)
         .find(|pass| !prove::PASSES.contains(&pass.as_str()))
     {
         fail(&format!(
@@ -93,60 +122,134 @@ fn main() {
         .iter()
         .filter(|check| check.lifted.is_none() && !check.helper)
         .count();
+    // Which views what comes first makes a difference to: a proof and a search both ask.
+    // Whole numbers added in another order come to the same only while they are exact: which
+    // rules rest on that is found where the rest of what is taken of them is.
+    prove::LENIENT.store(!request.strict, std::sync::atomic::Ordering::Relaxed);
+    model.unordered = prove::unordered(&model, &solver_of_request(&request));
+    model.telling = prove::telling(&model, &solver_of_request(&request));
     // What a proof settles is settled for every model, not only the ones reached: it is
     // had first, so a search need only look for the rest.
     let mut proved = vec![false; first + declared];
     // What is proved only of whole numbers that are exact, where a step can take one past
     // the ones that are: see where it is searched for.
     let mut rounds = vec![false; first + declared];
+    // What is proved of whole numbers that are exact, and only of them, where the request
+    // did not ask for no such proof.
+    let mut given = vec![false; first + declared];
     let mut solver_of = None;
     let mut assumed = Vec::new();
+    let mut inferred = Vec::new();
+    // The rules the proofs took of the state a command finds: those nobody declared among
+    // them are the ones kept.
+    let mut taken = Vec::new();
+    // What each way of proving the request names proves by itself.
+    let mut alone: Vec<(String, Vec<bool>)> = Vec::new();
     if request.proofs {
         // What the program is given goes with it, each part after a tab.
         let solver = solver_of_request(&request);
         if let Some(directory) = &request.cache {
-            prove::remember(directory);
+            prove::remember(directory, &request.model);
         }
-        prove::LENIENT.store(request.exact, std::sync::atomic::Ordering::Relaxed);
+        prove::LENIENT.store(!request.strict, std::sync::atomic::Ordering::Relaxed);
         // Each rule proved, by its place in a report.
-        let placed = |found: (Vec<bool>, Vec<usize>, Vec<usize>), into: &mut Vec<bool>| {
-            let (checks, relations, whole) = found;
-            for at in whole {
-                into[at] = true;
-            }
-            for at in relations {
-                into[before + at] = true;
-            }
-            for (at, held) in checks.into_iter().enumerate() {
-                if model.checks[at].helper || !held {
-                    continue;
+        let placed =
+            |model: &model::Model, found: (Vec<bool>, Vec<usize>, Vec<usize>), into: &mut Vec<bool>| {
+                let (checks, relations, whole) = found;
+                for at in whole {
+                    into[at] = true;
                 }
-                // A rule of the model proved of each instance is the model's rule, proved.
-                let place = match model.checks[at].lifted {
-                    Some(of) => of,
-                    None => first + at,
-                };
-                if let Some(slot) = into.get_mut(place) {
-                    *slot = true;
+                for at in relations {
+                    into[before + at] = true;
                 }
-            }
-        };
+                for (at, held) in checks.into_iter().enumerate() {
+                    if model.checks[at].helper || !held {
+                        continue;
+                    }
+                    // A rule of the model proved of each instance is the model's rule, proved.
+                    let place = match model.checks[at].lifted {
+                        Some(of) => of,
+                        None => first + at,
+                    };
+                    if let Some(slot) = into.get_mut(place) {
+                        *slot = true;
+                    }
+                }
+            };
         let found = prove::prove(&model, &solver, request.passes.as_deref());
+        // What was had by any way at all, by its place among the checks.
+        let had = found.0.clone();
         solver_of = Some(solver.clone());
-        assumed = prove::assumed(&model, &solver, &found.0);
-        placed(found, &mut proved);
+        if request.strict || request.exact {
+            assumed = prove::assumed(&model, &solver, &found.0, None);
+        }
+        taken = prove::taken();
+        lap("proved what is declared");
+        // Which rules nobody declared each proof needs: said with the rule, to declare.
+        inferred = feedback::inferred(
+            &mut model,
+            &solver,
+            request.passes.as_deref(),
+            &found,
+            request.leans.as_deref() == Some("proved"),
+        );
+        lap("found what the proofs lean on");
+        placed(&model, found, &mut proved);
         // A rule left unproved only because a step can take a whole number past the ones
         // JavaScript holds exactly is one nothing but such a number breaks. Which those are
         // is what is proved with whole numbers taken as exact, and not without.
-        if !request.exact && prove::any_inexact() {
+        if request.strict && prove::any_inexact() {
             prove::LENIENT.store(true, std::sync::atomic::Ordering::Relaxed);
             let found = prove::prove(&model, &solver, request.passes.as_deref());
             prove::LENIENT.store(false, std::sync::atomic::Ordering::Relaxed);
-            placed(found, &mut rounds);
+            placed(&model, found, &mut rounds);
             for (at, held) in proved.iter().enumerate() {
                 rounds[at] &= !*held;
             }
             lap("proved again, of exact numbers");
+        }
+        // Where a step can take a whole number past the ones that are exact, which proofs
+        // lean on none being taken there is what is not proved with that not taken for
+        // granted. Each says so, and what of the model would show it.
+        if !request.strict && !request.exact && prove::any_leaning() {
+            let kept = prove::hold();
+            prove::forget();
+            prove::LENIENT.store(false, std::sync::atomic::Ordering::Relaxed);
+            let (unordered, told) = (model.unordered.clone(), model.telling.clone());
+            model.unordered = prove::unordered(&model, &solver);
+            model.telling = prove::telling(&model, &solver);
+            // Less is taken for granted here, so nothing is proved that was not before: what
+            // was not is left untried, and so is what the solver gave up on.
+            let untried = (0..model.checks.len())
+                .filter(|at| !taken.contains(at) && !had.get(*at).copied().unwrap_or(false))
+                .collect();
+            let left = prove::without(untried);
+            let found = prove::prove(&model, &solver, request.passes.as_deref());
+            prove::without(left);
+            let mut sure = vec![false; first + declared];
+            assumed = prove::assumed(&model, &solver, &found.0, None);
+            placed(&model, found, &mut sure);
+            (model.unordered, model.telling) = (unordered, told);
+            let loose = prove::loose();
+            prove::LENIENT.store(true, std::sync::atomic::Ordering::Relaxed);
+            prove::give_back(&kept);
+            for (at, held) in proved.iter().enumerate() {
+                given[at] = *held && !sure[at];
+            }
+            if given.iter().any(|held| *held) {
+                assumed.extend(prove::assumed(&model, &solver, &[], Some(&loose)));
+            }
+            lap("proved again, of any numbers");
+        }
+        // Each of these ways by itself, of what was asked already where it was.
+        for pass in &request.alone {
+            let kept = prove::hold();
+            prove::forget();
+            let found = prove::prove(&model, &solver, Some(std::slice::from_ref(pass)));
+            prove::give_back(&kept);
+            let mut held = vec![false; first + declared];
+            placed(&model, found, &mut held);
+            alone.push((pass.clone(), held));
         }
     }
     if said {
@@ -164,6 +267,10 @@ fn main() {
         let found = prove::tried_by_proofs(&model, solver);
         try_what_proofs_found(&mut model, &mut tried, found);
         lap("examples had");
+    }
+    // The states the proofs failed from: the search says whether each is reached.
+    if let Some(solver) = &solver_of {
+        model.watch = prove::watches(&model, solver);
     }
     // What only a number past the exact ones breaks is not looked for among small ones.
     let settled: Vec<bool> = proved
@@ -184,16 +291,24 @@ fn main() {
             let mut whole = engine.check(&model);
             (whole.millis, whole.states, whole.settled, whole.transitions) = (0, 0, 0, 0);
             let mut left = open.clone();
+            // What each rule was searched for with, and whether that ended: where nothing more
+            // could come to it, searching again would go through the same models.
+            let mut had: Vec<(usize, Option<Vec<Sym>>, bool)> = Vec::new();
             for tight in [true, false] {
                 let mut groups: Vec<(Option<Vec<Sym>>, Vec<usize>)> = Vec::new();
+                let mut complete = true;
                 for at in &left {
                     let reached = model.reaching(leads, &[*at], tight);
+                    if let Some((_, _, ended)) = had.iter().find(|(of, with, _)| of == at && *with == reached)
+                    {
+                        complete &= *ended;
+                        continue;
+                    }
                     match groups.iter_mut().find(|(known, _)| *known == reached) {
                         Some((_, rules)) => rules.push(*at),
                         None => groups.push((reached, vec![*at])),
                     }
                 }
-                let mut complete = true;
                 for (relevant, rules) in groups {
                     if std::env::var_os("SYMBOLIC_SCOPE").is_some() {
                         eprintln!(
@@ -204,9 +319,10 @@ fn main() {
                                 .collect::<Vec<_>>())
                         );
                     }
-                    model.relevant = relevant;
+                    model.relevant = relevant.clone();
                     model.settled = (0..settled.len()).map(|at| !rules.contains(&at)).collect();
                     let found = engine.check(&model);
+                    had.extend(rules.iter().map(|at| (*at, relevant.clone(), found.complete)));
                     lap("searched");
                     for at in rules {
                         if let (Some(into), Some(from)) = (whole.rules.get_mut(at), found.rules.get(at))
@@ -214,6 +330,7 @@ fn main() {
                         {
                             into.standing = from.standing;
                             into.trace = from.trace.clone();
+                            into.fault = from.fault.clone();
                             left.retain(|other| *other != at);
                         }
                     }
@@ -227,6 +344,7 @@ fn main() {
                             whole.unread.push(text);
                         }
                     }
+                    feedback::watched(&mut whole.watched, found.watched);
                 }
                 // What says every model was reached is the search that sends everything.
                 whole.complete = complete;
@@ -238,6 +356,80 @@ fn main() {
         }
         _ => engine.check(&model),
     };
+    // What the search saw of the states the proofs failed from, and whether it reached every
+    // model there is: a state it did not meet is then one that is never reached.
+    let watch = std::mem::take(&mut model.watch);
+    let searched = model::Searched {
+        states: report.states,
+        complete: report.complete
+            && model.depth == u32::MAX
+            && request
+                .engine
+                .as_deref()
+                .is_none_or(|engine| engine == "explicit"),
+        depth: (model.depth != u32::MAX).then_some(model.depth),
+    };
+    let watched = std::mem::take(&mut report.watched);
+    // A search that ran out of room before it ran out of models leaves the longer sequences
+    // untried: some of those are walked. A rule one breaks is searched for again, with only
+    // the commands it was broken by, for the shortest sequence of them that does.
+    if model.open && !report.complete {
+        let unsettled = |report: &model::Report| -> Vec<bool> {
+            report
+                .rules
+                .iter()
+                .map(|rule| !matches!(rule.standing, "checked" | "unreached"))
+                .zip(settled.iter().chain(std::iter::repeat(&false)))
+                .map(|(stands, settled)| stands || *settled)
+                .collect()
+        };
+        let (depth, limit) = (model.depth, model.limit);
+        model.relevant = None;
+        model.settled = unsettled(&report);
+        if model.settled.iter().any(|settled| !settled) {
+            model.depth = depth.min(engine::walk::LONGEST);
+            let walks = (limit / 64).min(MOST_WALKS) as u64;
+            for (at, (trace, fault)) in engine::walk::swarm(&model, walks) {
+                let sent: Vec<String> = trace
+                    .iter()
+                    .filter(|step| !step.starts_with("  "))
+                    .map(|step| step.to_string())
+                    .collect();
+                let Some(rule) = report.rules.get_mut(at) else {
+                    continue;
+                };
+                model.settled = (0..settled.len()).map(|other| other != at).collect();
+                // What an operator does is one more thing sent, and is shown as a step.
+                let reacts = |step: &str| {
+                    ["  ↳", "  ⏲", "  ⟳", "  ⏱", "  ⇄"]
+                        .iter()
+                        .any(|one| step.starts_with(one))
+                };
+                model.depth = trace.iter().filter(|step| !reacts(step)).count() as u32;
+                model.sent = Some(sent);
+                model.limit = limit.min(SHORTEN);
+                let short = engine::named(None).map(|explicit| explicit.check(&model)).ok();
+                let short = short
+                    .and_then(|mut short| (at < short.rules.len()).then(|| short.rules.swap_remove(at)))
+                    .filter(|short| matches!(short.standing, "broken" | "reached"));
+                rule.standing = match rule.standing {
+                    "unreached" => "reached",
+                    _ => "broken",
+                };
+                rule.fault = short
+                    .as_ref()
+                    .and_then(|short| short.fault.clone())
+                    .or(Some(fault));
+                rule.trace = match short {
+                    Some(short) => short.trace,
+                    None => trace.iter().map(|step| step.to_string()).collect(),
+                };
+            }
+            lap("walked");
+        }
+        model.sent = None;
+        (model.depth, model.limit) = (depth, limit);
+    }
     // What only a number past the exact ones breaks is searched for with such numbers: each
     // field of a command that takes a whole number is tried with the most JavaScript holds
     // exactly, for three commands. Two take a sum past it, and a third adds one more.
@@ -259,6 +451,7 @@ fn main() {
             if let Some(rule) = report.rules.get_mut(at) {
                 rule.standing = "broken";
                 rule.trace = found.trace.clone();
+                rule.fault = found.fault.clone();
             }
         }
         // The numbers are taken back: nothing else is searched for with them.
@@ -296,8 +489,18 @@ fn main() {
             if let Some(rule) = report.rules.get_mut(at) {
                 rule.standing = "broken";
                 rule.trace = found.trace.clone();
+                rule.fault = found.fault.clone();
+                // One proved only while whole numbers stay exact is not wrong for being false
+                // past that: what is found is where it stops being so.
+                let large = found
+                    .fault
+                    .as_ref()
+                    .is_some_and(|fault| !prove::small_fault(fault));
+                if given.get(at).copied().unwrap_or(false) && large {
+                    continue;
+                }
                 refuted.push(format!(
-                    "{} was proved, and a search breaks it: the proof is wrong, and that is a fault of the engine to report",
+                    "{} was proved, and a search breaks it: the proof is wrong. That is a fault of the engine: report it, and change nothing in the model for it",
                     rule.name
                 ));
             }
@@ -310,6 +513,36 @@ fn main() {
             rule.standing = "proved";
             let unran = format!("{} is a rule the engine does not run: ", rule.name);
             report.unread.retain(|note| !note.starts_with(&unran));
+        }
+    }
+    for (rule, given) in report.rules.iter_mut().zip(given) {
+        if given && rule.standing == "proved" {
+            rule.given = Some("exact-numbers");
+        }
+    }
+    // What a rule that is proved leans on, where it leans on what nobody declared.
+    for (which, suggested) in inferred {
+        let at = match which {
+            feedback::Proved::Whole(at) => at,
+            feedback::Proved::Relation(at) => before + at,
+            feedback::Proved::Check(at) => match model.checks[at].lifted {
+                Some(of) => of,
+                None => first + at,
+            },
+        };
+        if let Some(rule) = report.rules.get_mut(at)
+            && rule.standing == "proved"
+        {
+            // A rule of the model proved of each instance is one rule, said once.
+            for one in suggested {
+                if !rule
+                    .inferred
+                    .iter()
+                    .any(|known| known.name == one.name && known.rule == one.rule && known.from == one.from)
+                {
+                    rule.inferred.push(one);
+                }
+            }
         }
     }
     // Why each rule an aggregate or a decision declares is left `checked`.
@@ -331,11 +564,13 @@ fn main() {
             if let (Some(why), Some(rule)) = (why, report.rules.get_mut(place(at)))
                 && rule.unproved.is_none()
             {
-                rule.unproved = Some(why);
+                rule.unproved = Some(why.text);
+                rule.why = Some(why.why);
             }
         }
     }
     // And why each of the model's own rules, and each relation, is.
+    let helpers = taken.clone();
     if let Some(solver) = solver_of {
         let checked = |report: &model::Report, at: usize| {
             report
@@ -358,11 +593,59 @@ fn main() {
         );
         for (at, why) in placed {
             if let (Some(why), Some(rule)) = (why, report.rules.get_mut(at)) {
-                rule.unproved = Some(why);
+                rule.unproved = Some(why.text);
+                rule.why = Some(why.why);
             }
         }
     }
+    // With each state a proof failed from: whether the search reached it, what the fields
+    // of its aggregate held, and the rules nobody declared that were tried of it.
+    for rule in report.rules.iter_mut() {
+        // A rule of the model, or a relation, is of many instances: the state a proof of it
+        // failed from is one of them, and says nothing by being reached.
+        if !matches!(rule.kind, "aggregate" | "transition") {
+            if let Some(why) = rule.why.as_mut()
+                && why.reason == prove::Code::NotInductive.text()
+            {
+                why.searched = Some(searched.clone());
+            }
+            continue;
+        }
+        if let Some(why) = rule.why.as_mut() {
+            feedback::searched(&model, &watch, &watched, &searched, &helpers, why);
+        }
+    }
+    // What broke each rule that is broken, and what would mend it.
+    for (at, rule) in report.rules.iter_mut().enumerate() {
+        if rule.standing != "broken" {
+            continue;
+        }
+        let written = model
+            .rules
+            .iter()
+            .chain(&model.eventually)
+            .chain(&model.sometimes)
+            .map(|(_, holds)| holds)
+            .chain(model.relations.iter().map(|relation| &relation.holds))
+            .chain(
+                model
+                    .checks
+                    .iter()
+                    .filter(|check| check.lifted.is_none() && !check.helper)
+                    .map(|check| &check.rule),
+            )
+            .nth(at);
+        rule.unproved = None;
+        rule.why = Some(feedback::broken(
+            &model,
+            written,
+            (&rule.name, rule.kind),
+            &rule.trace,
+            rule.fault.as_ref(),
+        ));
+    }
     report.tried = tried;
+    report.samples = engine::explicit::sampled();
     // What everything the callers can send comes to is a search of its own: one that
     // leaves nothing out for the rules, and goes to the depth whatever it finds broken.
     if let Some(depth) = request.reach {
@@ -395,15 +678,27 @@ fn main() {
     }
     for said in prove::unread_by_the_solver() {
         refuted.push(format!(
-            "the solver could not read a question it was asked, and nothing is proved by it: {said}: that is a fault of the engine to report"
+            "the solver could not read a question it was asked, and nothing is proved by it: {said}. That is a fault of the engine: report it, and change nothing in the model for it"
         ));
     }
     report.refuted = refuted;
+    report.alone = alone
+        .into_iter()
+        .map(|(pass, held)| {
+            let names = report.rules.iter().zip(held).filter(|(_, held)| *held);
+            (pass, names.map(|(rule, _)| rule.name.clone()).collect())
+        })
+        .collect();
+    report.not_run = report.unread.iter().map(|said| feedback::not_run(said)).collect();
+    for rule in report.rules.iter_mut() {
+        feedback::unran(rule, &report.not_run);
+    }
     // The built-in search has a view catch up as a step of its own. One written out for a
     // model checker does not, and says what that takes for granted.
     if request.engine.as_deref() == Some("tla") {
         assumed.extend(prove::read_as_caught_up(&model));
     }
+    assumed.extend(engine::explicit::taken_in_order(&model));
     report.assumed = assumed;
     if request.proofs {
         report.questions = Some(model::Questions {
@@ -415,6 +710,10 @@ fn main() {
     println!("{}", serde_json::to_string(&report).unwrap());
 }
 
+/// The most walks taken past what a search had room for.
+const MOST_WALKS: usize = 16_384;
+/// How many models a search for a shorter sequence than a walk's holds, at most.
+const SHORTEN: usize = 200_000;
 /// How many models the search that looks at proved rules again holds, at most.
 const SECOND_LOOK: usize = 2_000;
 
@@ -455,15 +754,15 @@ fn solver_of_request(request: &model::Request) -> String {
 /// more multiplies the commands a search sends.
 const MOST_ADDED: usize = 3;
 
-/// Give a search the numbers the proofs' examples named, each for the fields it could be
+/// Give a search the values the proofs' examples named, each for the fields it could be
 /// sent in: ones whose schema lets it through, and that do not try it already. What the
 /// search then sends is said in `tried`, as the rest is.
 fn try_what_proofs_found(
     model: &mut model::Model,
     tried: &mut serde_json::Value,
-    found: Vec<(ir::Sym, Option<String>, f64)>,
+    found: Vec<(ir::Sym, Option<String>, ir::Value)>,
 ) {
-    let mut added: Vec<(String, String, f64)> = Vec::new();
+    let mut added: Vec<(String, String, ir::Value)> = Vec::new();
     let names = &model.program.names;
     let commands = model
         .aggregates
@@ -479,15 +778,7 @@ fn try_what_proofs_found(
         };
         for (name, values) in command.fields.iter_mut() {
             let key = names.text(*name).to_string();
-            let Some(model::Type::Num {
-                int,
-                min,
-                max,
-                xmin,
-                xmax,
-                ..
-            }) = types.get(&key)
-            else {
+            let Some(ty @ (model::Type::Num { .. } | model::Type::String { .. })) = types.get(&key) else {
                 continue;
             };
             let mut more = 0;
@@ -495,26 +786,24 @@ fn try_what_proofs_found(
                 if *class != command.class || field.as_ref().is_some_and(|field| *field != key) {
                     continue;
                 }
-                let fits = (!*int || value.fract() == 0.0)
-                    && min.is_none_or(|bound| *value >= bound)
-                    && max.is_none_or(|bound| *value <= bound)
-                    && xmin.is_none_or(|bound| *value > bound)
-                    && xmax.is_none_or(|bound| *value < bound)
-                    && value.abs() <= 9_007_199_254_740_991.0;
-                let known = values
-                    .iter()
-                    .any(|one| matches!(one, ir::Value::Num(known) if known == value));
-                if !fits || known || more >= MOST_ADDED {
+                let exact = !matches!(value, ir::Value::Num(held) if held.abs() > MOST_EXACT);
+                let fits = exact && eval::allows(ty, value, names) == Some(true);
+                if !fits || values.contains(value) || more >= MOST_ADDED {
                     continue;
                 }
                 more += 1;
-                values.push(ir::Value::Num(*value));
-                added.push((names.text(command.class).to_string(), key.clone(), *value));
+                values.push(value.clone());
+                added.push((names.text(command.class).to_string(), key.clone(), value.clone()));
             }
         }
     }
     if std::env::var_os("SYMBOLIC_SCOPE").is_some() {
-        eprintln!("; tried because a proof's example named it: {added:?}");
+        for (command, field, value) in &added {
+            eprintln!(
+                "; tried because a proof's example named it: {command}.{field} {}",
+                value.shown(names)
+            );
+        }
     }
     // Which of what was tried a solver named: another solver names other numbers.
     if !added.is_empty() {
@@ -541,7 +830,12 @@ fn try_what_proofs_found(
         else {
             continue;
         };
-        if let Some(number) = serde_json::Number::from_f64(value) {
+        if let ir::Value::Str(text) = &value {
+            fields.push(serde_json::Value::String(text.to_string()));
+        }
+        if let ir::Value::Num(value) = value
+            && let Some(number) = serde_json::Number::from_f64(value)
+        {
             // A whole number is written as one: `100`, not `100.0`.
             let written = if value.fract() == 0.0 && value.abs() < 9e15 {
                 serde_json::Value::from(value as i64)

@@ -8,6 +8,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -75,7 +76,7 @@ export type RepairRolloutRule = {
   /** Phases whose failed jobs are repaired. */
   phases?: string[];
   /** Repair phases (retry and/or rollback). */
-  repairPhases?: clouddeploy.RepairPhaseConfig[];
+  repairPhases?: Int64Strings<clouddeploy.RepairPhaseConfig>[];
   /** Job names to repair. Empty means all jobs. */
   jobs?: string[];
 };
@@ -325,7 +326,7 @@ const toAttrs = (item: clouddeploy.Automation, project: string) => {
     location: parsed.location,
     serviceAccount: item.serviceAccount,
     selector: toSelector(item.selector),
-    rules: stripAutomationRules(item.rules),
+    rules: int64Strings(stripAutomationRules(item.rules)),
     description: item.description,
     suspended: item.suspended === true,
     annotations: stringMap(item.annotations),
@@ -459,7 +460,7 @@ export const DeliveryPipelinesAutomationProvider = () =>
       };
       const desiredAnnotations = news.annotations ?? {};
       const desiredSuspended = news.suspended === true;
-      const desiredRules = stripAutomationRules(news.rules);
+      const desiredRules = stripAutomationRules(int64Input(news.rules));
       const desiredSelector = news.selector;
 
       let current = yield* getByName(output?.name ?? name);
@@ -499,8 +500,8 @@ export const DeliveryPipelinesAutomationProvider = () =>
         !sameText(current.serviceAccount, news.serviceAccount) && "serviceAccount",
         stablePrunedJson(toSelector(current.selector)) !== stablePrunedJson(desiredSelector) &&
           "selector",
-        stablePrunedJson(stripAutomationRules(current.rules)) !== stablePrunedJson(desiredRules) &&
-          "rules",
+        stablePrunedJson(int64Strings(stripAutomationRules(current.rules))) !==
+          stablePrunedJson(int64Strings(desiredRules)) && "rules",
       ]);
 
       if (mask.length > 0) {

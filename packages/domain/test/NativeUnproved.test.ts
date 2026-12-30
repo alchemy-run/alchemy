@@ -23,6 +23,7 @@ const STEPS = [
   "each",
   "across",
   "tally",
+  "earned",
   "settled",
   "kinds",
   "decisions",
@@ -70,20 +71,21 @@ it.effect(
         'from a state with at = 3, by a command with id = ""',
         "the rules proved allow that state: it need not be one that is reached",
       ]);
+      // The same as data: see `NativeFeedback.test.ts`.
+      expect(open.why).toMatchObject({ reason: "not-inductive", by: "Step", state: { at: 3 } });
       // The state it names is one the real code breaks the rule from, and that holds it.
       const at = Number(/a state with at = (-?\d+)/.exec(open.unproved!)![1]);
       const real = (Stride as unknown as { readonly definition: Definition }).definition;
       expect(real.invariants.NeverOnFive!({ at })).toBe(true);
       expect(real.invariants.NeverOnFive!(real.evolve.Stepped!({ at }, {}))).toBe(false);
 
-      // One a proof does not follow says where it stops: here in the rule, which asks how
-      // long a text is.
-      expect(rules["Tag.NeverLong"]).toEqual({
+      // One a proof does not follow says where it stops: here in the rule, which divides.
+      expect(rules["Tag.NeverLong"]).toMatchObject({
         name: "Tag.NeverLong",
         kind: "aggregate",
         standing: "checked",
-        unproved:
-          "the proof is not followed through the rule: line 43, `.length` is something only a search runs",
+        unproved: "the proof stops in the rule: Stride.model.ts:43: `/`",
+        why: { reason: "not-followed" },
       });
 
       // With no proofs asked for, nothing is said of why there is none.
@@ -100,9 +102,9 @@ it.effect(
         yield* Verify.report(Strides, { source, apis: [StridesApi], depth: 1, passes: STEPS }),
       );
       expect(rendered).toContain(
-        "      Step is not shown to keep it\n      from a state with at = 3",
+        '      ▸ fails from  at = 3, by Step with id = "", where it records Stepped',
       );
-      expect(rendered).toContain("      the proof is not followed through the rule");
+      expect(rendered).toContain("      the proof stops in the rule");
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
@@ -116,7 +118,7 @@ interface Miles {
 }
 
 it.effect(
-  "a rule is not proved of whole numbers a step can take past the ones held exactly",
+  "told to be strict, a rule is not proved of whole numbers a step can take past the ones held exactly",
   () =>
     Effect.gen(function* () {
       const garage = new URL("./fixtures/Odometer.model.ts", import.meta.url);
@@ -128,6 +130,7 @@ it.effect(
         source: garage,
         apis: [GarageApi],
         proofs: true,
+        strict: true,
       });
       expect(strict.unread ?? []).toEqual([]);
       expect(strict.refuted ?? []).toEqual([]);
@@ -182,6 +185,27 @@ it.effect(
         }),
       ).toBe(false);
 
+      // Told neither, the same is proved, and the one rule that leans on it says so: the
+      // meter that stops at a thousand does not.
+      const default_ = yield* Native.check(Garage, {
+        source: garage,
+        apis: [GarageApi],
+        proofs: true,
+      });
+      expect(default_.rules.map((rule) => [rule.name, rule.standing, rule.given])).toEqual([
+        ["Odometer.ADriveMoves", "proved", "exact-numbers"],
+        ["Trip.AHopMoves", "proved", undefined],
+      ]);
+      // It says which command, and what would show it.
+      expect(default_.assumed).toEqual([
+        `${said}: to have it shown, say the most Drive is given (\`Schema.isLessThanOrEqualTo\`, at most 4294967296), or refuse in \`decide\` what would take one past a limit`,
+      ]);
+      expect(
+        Verify.render(yield* Verify.report(Garage, { source: garage, apis: [GarageApi] })),
+      ).toContain(
+        "✓ Odometer.ADriveMoves: proved, of every state and every input, while whole numbers stay below 2^53",
+      );
+
       // With no proofs there is nothing taken for granted, and nothing said.
       const searched = yield* Native.check(Garage, {
         source: garage,
@@ -234,7 +258,7 @@ it.effect(
       expect(other.questions!.solved).toBeGreaterThan(0);
       expect(other.rules).toEqual(fresh.rules);
       // A file cut off in the middle of a line, or with something else in it, is read past.
-      fs.appendFileSync(path.join(cache, "answers"), "not an answer\n0123 1\n00ff");
+      fs.appendFileSync(path.join(cache, "Strides.answers"), "not an answer\n0123 1\n00ff");
       const mended = yield* check(Strides, StridesApi as never, "Stride");
       expect(mended.questions!.solved).toBe(0);
       expect(mended.rules).toEqual(first.rules);
@@ -266,14 +290,24 @@ it.effect(
       const why = Object.fromEntries(
         report.rules.map((rule) => [rule.name, rule.unproved?.split("\n")]),
       );
-      // A rule of the model whose code a proof does not follow names the line and the code.
-      expect(why.SpendIsTheTotal).toEqual([
-        "the proof is not followed through Place: line 131, `.some(…)` is something only a search runs",
-      ]);
+      // A rule that joins two lists by id is proved of the one item under each id.
+      expect(why.SpendIsTheTotal).toBeUndefined();
+      // A rule of the model whose code a proof does not follow names the step, the line and
+      // the code: what a rewrite leaves of the rows a projection was given is not followed.
+      const journal = yield* Effect.promise(() => import("./fixtures/Journal.model.ts"));
+      const logged = yield* Native.check(journal.Journal, {
+        source: new URL("./fixtures/Journal.model.ts", import.meta.url),
+        apis: [journal.JournalApi],
+        proofs: true,
+        depth: 1,
+      });
+      expect(
+        logged.rules.find((rule) => rule.name === "EveryNoteIsLogged")?.unproved?.split("\n"),
+      ).toEqual(["the proof stops in Redact: Journal.model.ts:78: `.some(…)`"]);
       // One a step is not shown to keep names the command, and what it was sent.
       expect(why.NoOrderIsBig).toEqual([
         "Place is not shown to keep it",
-        `from a command with id = "", total = ${shop.BIG}`,
+        `from a state with total = 1, held = false, by a command with id = "!1!", total = ${shop.BIG}`,
         "the rules proved allow that state: it need not be one that is reached",
       ]);
 
@@ -356,10 +390,12 @@ it.effect(
       // it is only ever on an even number, which nobody wrote. The solver finds it.
       const strides = yield* Native.check(Strides, { source, apis: [StridesApi], depth: 1 });
       const walked = Object.fromEntries(strides.rules.map((rule) => [rule.name, rule]));
-      expect(walked["Stride.NeverOnFive"]).toEqual({
+      // It is proved, and says what the solver found: see `NativeFeedback.test.ts`.
+      expect(walked["Stride.NeverOnFive"]).toMatchObject({
         name: "Stride.NeverOnFive",
         kind: "aggregate",
         standing: "proved",
+        inferred: [{ aggregate: "Stride", from: "solver" }],
       });
       expect(strides.refuted ?? []).toEqual([]);
       // By that way alone, and by no other.

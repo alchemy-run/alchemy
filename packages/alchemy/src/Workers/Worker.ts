@@ -140,11 +140,9 @@ export const getSharedBuild = (
           Layer.provideMerge(Layer.succeed(Stage, stack.stage)),
           Layer.provideMerge(options.platform),
           Layer.provideMerge(
-            Layer.succeed(
-              ConfigProvider.ConfigProvider,
-              runtimeConfigProvider(
-                ConfigProvider.fromUnknown(env, { preserveEmptyStrings: true }),
-              ),
+            ConfigProvider.fromUnknown(env, { preserveEmptyStrings: true }).pipe(
+              runtimeConfigProvider,
+              Layer.succeed(ConfigProvider.ConfigProvider),
             ),
           ),
           Layer.provideMerge(Layer.succeed(WorkerEnvironment, env)),
@@ -166,18 +164,20 @@ export const getSharedBuild = (
    * `Config` read in user init) resets the memo and heals on the next event.
    */
   shared = (pin) => {
-    const promise = (built ??= Effect.runPromise(
-      Layer.buildWithMemoMap(globalContext, memoMap, instanceScope).pipe(
+    const promise = (built ??= globalContext
+      .pipe(
+        Layer.buildWithMemoMap(memoMap, instanceScope),
         // Strip the build's memo map from the exposed context so a Layer the
         // user `Effect.provide`s *inside a handler* builds per event instead
         // of sharing one instance (pinned to the first request's IoContext)
         // across concurrent events.
         Effect.map(Context.omit(Layer.CurrentMemoMap)),
-      ),
-    ).catch((error) => {
-      built = undefined;
-      throw error;
-    }));
+        Effect.runPromise,
+      )
+      .catch((error) => {
+        built = undefined;
+        throw error;
+      }));
     pin(promise.catch(() => {}));
     return promise;
   };

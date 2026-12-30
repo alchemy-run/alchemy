@@ -6,8 +6,8 @@
 import * as Boat from "@alchemy.run/boat";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../internal/workspaces.ts";
 import { Sandboxes as SandboxesService } from "../Sandbox.ts";
-import { mountWorkspaces, openWorkspace, removeWorkspace } from "../Workspaces.ts";
 
 const USE = { platform: "AIBoat.Sandboxes" };
 
@@ -54,7 +54,7 @@ export const Sandboxes = <E, R>(
     Effect.gen(function* () {
       const snapshot = yield* base;
       // What a sandbox starts from is what its workspaces mount on.
-      const workspaces = yield* mountWorkspaces(snapshot);
+      const workspaces = yield* mountWorkspaces(USE, snapshot);
       const sandboxes = yield* Boat.CreateSandbox(snapshot);
       const find = (key: string) => sandboxes.list({ labels: { key } });
 
@@ -68,11 +68,11 @@ export const Sandboxes = <E, R>(
               autoStop,
               labels: { key },
             });
-            return yield* openWorkspace(workspaces, key, created, USE);
+            return yield* openWorkspace(workspaces, key, created);
           }
           const sandbox = yield* sandboxes.connect(existing.id);
           yield* sandbox.resume({ autoStop });
-          return yield* openWorkspace(workspaces, key, sandbox, USE);
+          return yield* openWorkspace(workspaces, key, sandbox);
         }),
         suspend: Effect.fn(function* (key) {
           const [existing] = yield* find(key);

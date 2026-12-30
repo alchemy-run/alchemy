@@ -111,13 +111,16 @@ const errorMessage = (error: StateExplorerError) =>
   error._tag === "InvalidStatePath" ? `${error.path}: ${error.reason}` : error.message;
 
 const causeMessage = (cause: Cause.Cause<StateExplorerError>) =>
-  Option.match(Cause.findErrorOption(cause), {
-    onSome: errorMessage,
-    onNone: () => {
-      const defect = Cause.squash(cause);
-      return defect instanceof Error ? defect.message : String(defect);
-    },
-  });
+  cause.pipe(
+    Cause.findErrorOption,
+    Option.match({
+      onSome: errorMessage,
+      onNone: () => {
+        const defect = Cause.squash(cause);
+        return defect instanceof Error ? defect.message : String(defect);
+      },
+    }),
+  );
 
 /** Mutable async cache: every state-store read is initiated by a selection. */
 export class StateExplorerStore {

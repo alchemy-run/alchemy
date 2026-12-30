@@ -311,9 +311,9 @@ it.effect(
       expect(report.unread ?? []).toEqual([]);
       expect(standings(report)).toEqual({
         TakingsAreTheSales: "checked",
-        AShopWithASaleHasTakings: "checked",
+        AShopWithASaleHasTakings: "proved",
         BestIsAtLeastNow: "checked",
-        EverySaleHasAReceipt: "checked",
+        EverySaleHasAReceipt: "proved",
         // A refund takes a shop's takings below its best.
         TakingsNeverFall: "broken",
       });
@@ -337,18 +337,13 @@ it.effect(
       expect(report.unread ?? []).toEqual([]);
       expect(standings(report)).toEqual({
         OnlyBigOrdersAreHeld: "checked",
-        SpendIsTheTotal: "checked",
+        SpendIsTheTotal: "proved",
         NoOrderIsBig: "broken",
         // The view says the order is big, the policy scores it, and the scorer says it is risky.
         NoOrderIsHeld: "broken",
       });
-      // The scorer was asked, so the event comes again, and it can say something else: only
-      // once that is handled too is nothing left to react.
-      expect(steps(report, "NoOrderIsHeld")).toEqual([
-        "Place",
-        "↳ Review",
-        "↳ Review, handling its event again",
-      ]);
+      // The scorer was asked, so the event coming again can end another way. It need not come.
+      expect(steps(report, "NoOrderIsHeld")).toEqual(["Place", "↳ Review"]);
     }),
   60_000,
 );
@@ -466,15 +461,19 @@ it.effect(
         "Arrive",
         "Arrive",
         "⟳ Doors catches up",
+        "↳ Usher reads Doors",
         "↳ Usher",
+        "↳ Usher reads Doors",
         "↳ Usher",
       ]);
       // And the other way: each usher runs before the view has caught up, reads a hall
       // nobody has come to, and seats. Two are seated in one hall.
       expect(steps(report, "NoHallSeatsTwo")).toEqual([
         "Arrive",
+        "↳ Usher reads Doors",
         "↳ Usher",
         "Arrive",
+        "↳ Usher reads Doors",
         "↳ Usher",
         "⟳ Doors catches up",
       ]);
@@ -995,10 +994,11 @@ it.effect(
         CountsItsDeposits: "proved",
       });
       // Deposits taken away leave a balance a withdrawal already drew on: nothing is proved
-      // of what a coffer holds or counts, though one command breaks neither.
+      // of what a coffer holds, though one command does not break it. How many there were is
+      // never less than none, whichever are taken away.
       expect(yield* coffer(Tampering, TamperingApi)).toEqual({
         NeverOverdrawn: "checked",
-        CountsItsDeposits: "checked",
+        CountsItsDeposits: "proved",
       });
     }),
   60_000,
@@ -1043,10 +1043,10 @@ it.effect(
         "Coffer.NeverOverdrawn": "proved",
         "Coffer.CountsItsDeposits": "proved",
       });
-      // Deposits doubled leave a balance that could be anything: nothing is proved of it.
+      // Deposits doubled leave a balance that is at least what it was, and as many of them.
       expect(yield* coffer(Generous)).toEqual({
-        "Coffer.NeverOverdrawn": "checked",
-        "Coffer.CountsItsDeposits": "checked",
+        "Coffer.NeverOverdrawn": "proved",
+        "Coffer.CountsItsDeposits": "proved",
       });
     }),
   60_000,
@@ -1838,7 +1838,7 @@ it.effect("the engine's program is the one named, and a missing one says so", ()
         ConfigProvider.layer(ConfigProvider.fromUnknown({ SYMBOLIC_BINARY: "/nowhere/symbolic" })),
       ),
     );
-    expect(failed.reason).toBe("/nowhere/symbolic is not there: the engine's program");
+    expect(failed.reason).toContain("/nowhere/symbolic is not there: it is the engine's program");
     expect(Native.binary("/nowhere/symbolic")).toBe("/nowhere/symbolic");
     // Left unnamed, it is the one built here, or the one the package ships.
     expect(Native.binary()).not.toBe("/nowhere/symbolic");

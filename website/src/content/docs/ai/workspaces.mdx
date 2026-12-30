@@ -70,7 +70,7 @@ const Root = Effect.gen(function* () {
 +const Base = AWS.Bedrock.ToolRunner("MyBase", { packages: ["git", "nodejs", "npm"] });
 +
 -export const Sandboxes = AI.LocalSandboxes().pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
-+export const Sandboxes = AIAWS.Sandboxes(Base).pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
++export const Sandboxes = AIAWS.AgentCoreSandboxes(Base).pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
 ```
 
 Storage a platform can't mount is refused when you deploy, with the hosts it does mount on. An S3 Bucket folder mounts on an AgentCore Runtime only, for example.
@@ -112,6 +112,28 @@ AI.DirectoryWorkspaces("/data/workspaces")
 
 // the sandbox's own disk
 AI.EphemeralWorkspaces
+
+// Cloudflare Containers: a snapshot of the container's whole disk, lost when the image changes
+AICloudflare.SnapshotWorkspaces()
+
+// Cloudflare Containers: one directory in the sandbox's Durable Object, which outlives a new image
+AICloudflare.DurableObjectWorkspaces({ directory: "/workspace" })
+
+// Daytona: a volume every sandbox is created with, which outlives a deleted sandbox
+AIDaytona.VolumeWorkspaces(volume)
+
+// Modal: a Volume every sandbox is created with; suspend ends the sandbox, and the next one finds its files
+AIModal.VolumeWorkspaces(volume)
+// Modal: the whole disk, saved as a snapshot when the sandbox is suspended
+AIModal.SnapshotWorkspaces()
+// Modal: a bucket of another cloud, mounted as a directory; not a file system, so no git
+AIModal.BucketWorkspaces(bucket, { secret })
+
+// E2B: a volume every sandbox is created with, which outlives a killed sandbox
+AIE2B.VolumeWorkspaces(volume)
+
+// Archil: a disk every sandbox is created with, which outlives a deleted sandbox
+AIArchil.DiskWorkspaces(disk)
 ```
 
 On a file system every session mounts, a command can read another session's directory, so keep one tenant's sessions on one file system. AgentCore's session storage and a per-session Bucket folder are isolated by AgentCore itself.
@@ -134,24 +156,4 @@ Claude Code keeps a session's transcript in its workspace, so on a workspace tha
 
 A workspace holds the files a sandbox works on. A harness that runs as a service, like Claude Managed Agents or an AgentCore Harness, keeps a session's transcript itself and remembers its sessions in a [harness storage](/aws/bedrock/managed-agents#keep-sessions-across-restarts) Layer instead, such as `AIAWS.TableStorage`.
 
-## Write a workspaces Layer
-
-A workspaces Layer is a mount binding and the path it mounts at. `AI.MountedWorkspaces` runs the binding as the host of the sandboxes and gives each sandbox a directory under the path. This is all of `AIAWS.EfsWorkspaces`:
-
-```typescript title="src/EfsWorkspaces.ts"
-import * as AI from "@alchemy.run/ai";
-import * as AWS from "@alchemy.run/aws";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-
-export const EfsWorkspaces = <E, R>(accessPoint: Effect.Effect<AWS.EFS.AccessPoint, E, R>) =>
-  AI.MountedWorkspaces(
-    Effect.flatMap(accessPoint, (target) =>
-      AWS.EFS.Mount(target, { path: "/mnt/workspaces" }),
-    ),
-  ).pipe(Layer.provide(AWS.EFS.MountLive));
-```
-
-The binding decides which hosts it can mount on, as it does anywhere else you use it, so a workspaces Layer works with every sandbox its storage can be mounted in.
-
-The storage Layers that exist today are for AWS. See [Alchemy AI on AWS](/ai/aws) to host sessions on AgentCore, and [Sandboxes](/ai/sandboxes) for the platforms a sandbox can run on.
+A storage Layer fits the sandboxes its platform can put it in. The two Cloudflare ones keep a container's own disk, so they fit `AICloudflare.Sandboxes` only. See [Cloudflare Containers](/ai/cloudflare-containers#keep-files-in-a-snapshot) for those. A volume, disk or bucket a platform mounts as it creates a sandbox fits that platform's sandboxes only, and so does a snapshot of a Modal sandbox's disk: see [Daytona](/ai/daytona#keep-a-sandboxs-files), [Modal](/ai/modal#keep-a-sandboxs-files), [E2B](/ai/e2b#keep-a-sandboxs-files) and [Archil](/ai/archil#keep-a-sandboxs-files). See [Alchemy AI on AWS](/ai/aws) to host sessions on AgentCore, and [Sandboxes](/ai/sandboxes) for the platforms a sandbox can run on.

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -226,15 +227,15 @@ const toName = (id: string, name: string | undefined, existing?: string) =>
   });
 
 const toAttrs = (image: compute.MachineImage, project: string) => ({
-  machineImageName: image.name ?? image.id ?? "",
-  machineImageId: image.id,
+  machineImageName: image.name ?? int64Strings(image.id) ?? "",
+  machineImageId: int64Strings(image.id),
   project,
   status: image.status,
   description: image.description,
   labels: userLabels(image.labels),
   sourceInstance: image.sourceInstance,
   storageLocations: image.storageLocations ?? [],
-  totalStorageBytes: image.totalStorageBytes,
+  totalStorageBytes: int64Strings(image.totalStorageBytes),
   selfLink: image.selfLink,
   creationTimestamp: image.creationTimestamp,
 });

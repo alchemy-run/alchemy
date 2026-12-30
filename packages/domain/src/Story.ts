@@ -849,7 +849,7 @@ const clockMillis = (at: string | number | DateTime.DateTime) =>
 
 /** An `advance` step's duration; `undefined` for an input that is not a finite duration. */
 const advanceDuration = (by: Duration.Input) =>
-  Option.getOrUndefined(Option.filter(Duration.fromInput(by), Duration.isFinite));
+  Duration.fromInput(by).pipe(Option.filter(Duration.isFinite), Option.getOrUndefined);
 
 const showDurationInput = (by: Duration.Input): string =>
   typeof by === "string" ? by : Formatter.format(by);
@@ -866,8 +866,9 @@ export const probe = (run: (probed: Probed) => Effect.Effect<void, string>): Ste
 });
 
 /**
- * From here on a command may be rejected without a step that says so: the
- * steps before changed what the ones after meet.
+ * From here on a command may be rejected, and an external system asked,
+ * without a step that says so: the steps before changed what the ones after
+ * meet.
  *
  * @internal
  */
@@ -943,10 +944,13 @@ const describeStep = (s: Step): string => {
       return `${callName(s.tag, s.op)} → ${
         Exit.isSuccess(s.exit)
           ? summarize(s.exit.value)
-          : Option.match(Cause.findErrorOption(s.exit.cause), {
-              onSome: (error) => `fail ${summarize(error)}`,
-              onNone: () => "die",
-            })
+          : s.exit.cause.pipe(
+              Cause.findErrorOption,
+              Option.match({
+                onSome: (error) => `fail ${summarize(error)}`,
+                onNone: () => "die",
+              }),
+            )
       }`;
     case "Returned":
       return `${callName(s.tag, s.op)} → ${
@@ -1432,7 +1436,7 @@ const make = <
               readonly make: NonNullable<StepOf<"Provide">["make"]>;
             }
           >();
-          // Set by `loose`: a rejection no step asserts is no longer a failure.
+          // Set by `loose`: a rejection or an external system's call no step asserts is no longer a failure.
           let lenient = false;
           const assertedDeaths = new Set<string>();
 
@@ -2105,7 +2109,7 @@ const make = <
               message: `saga ${death.saga.slice(`${domain.modelName}/`.length)} run ${death.executionId} died with ${String(death.defect)}, which no step asserts`,
             });
           }
-          if (observed.length > 0) {
+          if (observed.length > 0 && !lenient) {
             return yield* new StepFailed({
               step: steps.length,
               atEnd: true,

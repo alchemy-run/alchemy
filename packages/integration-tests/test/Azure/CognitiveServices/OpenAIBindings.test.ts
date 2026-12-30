@@ -18,8 +18,10 @@ import * as Stream from "effect/Stream";
 import OpenAIFunction, {
   BATCH_JSONL,
   BatchDeployment,
+  CHAT,
   ChatDeployment,
   EmbedDeployment,
+  MISSING_DEPLOYMENT,
   OpenAIAccount,
 } from "./fixtures/openai-function.ts";
 
@@ -197,6 +199,40 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
         expect(body.result.object).toEqual("chat.completion");
         expect(body.result.content.toLowerCase()).toContain("pong");
         expect(body.result.missing).toEqual("NotFound");
+      }),
+      { timeout: 420_000 },
+    );
+  });
+
+  // Claude needs quota and Anthropic's Marketplace terms accepted. Azure only
+  // looks for the deployment once the token and the role are right.
+  describe("CognitiveServices.AnthropicCreateMessage", () => {
+    test(
+      "is let in, and a missing deployment is a 404",
+      Effect.gen(function* () {
+        const body = yield* call("/claude");
+        expectOk(body);
+        expect(body.result.status).toEqual(404);
+        expect(body.result.body).toContain("DeploymentNotFound");
+      }),
+      { timeout: 420_000 },
+    );
+  });
+
+  describe("CognitiveServices.OpenAICreateResponse", () => {
+    test(
+      "answers with OpenAI's own response, and a missing deployment is a 404",
+      Effect.gen(function* () {
+        const body = yield* call(`/response?model=${CHAT}`);
+        expectOk(body);
+        expect(body.result.status).toEqual(200);
+        expect(JSON.parse(body.result.body)).toMatchObject({ object: "response", store: false });
+        expect(body.result.body.toLowerCase()).toContain("pong");
+
+        const missing = yield* call(`/response?model=${MISSING_DEPLOYMENT}`);
+        expectOk(missing);
+        expect(missing.result.status).toEqual(404);
+        expect(missing.result.body).toContain("DeploymentNotFound");
       }),
       { timeout: 420_000 },
     );
@@ -630,6 +666,7 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
             "deployments/audio/action",
             "images/generations/action",
             "models/read",
+            "responses/write",
             "files/read",
             "files/write",
             "files/delete",
@@ -641,6 +678,7 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
             "fine-tunes/write",
             "fine-tunes/delete",
           ]
+            .concat("Microsoft.CognitiveServices/accounts/AIServices/providers/action")
             .map((action) => `${action} ${account}`)
             .sort(),
         );

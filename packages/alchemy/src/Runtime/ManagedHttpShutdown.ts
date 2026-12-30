@@ -164,9 +164,10 @@ export const withManagedHttpShutdown = (
       }),
       Effect.forkChild,
     );
-    const interrupted = yield* Effect.raceFirst(
-      Deferred.await(signal).pipe(Effect.as(true)),
-      Fiber.await(fiber).pipe(Effect.as(false)),
+    const interrupted = yield* signal.pipe(
+      Deferred.await,
+      Effect.as(true),
+      Effect.raceFirst(Fiber.await(fiber).pipe(Effect.as(false))),
     );
     yield* Effect.sync(beginShutdown);
     // Neither HTTP drain nor one worker's finalizers may delay another's stop.

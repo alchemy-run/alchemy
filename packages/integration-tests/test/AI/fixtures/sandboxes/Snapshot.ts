@@ -11,9 +11,9 @@ export class SnapshotBase extends Cloudflare.Container<SnapshotBase>()("Snapshot
   image: "alpine:3.21",
 }) {}
 
-/** Sandboxes that keep everything in a snapshot, which is the default. */
-const SandboxLive = AICloudflare.Sandboxes(SnapshotBase, { snapshot: { after: "2 seconds" } }).pipe(
-  Layer.provide(AI.EphemeralWorkspaces),
+/** Sandboxes that keep everything in a snapshot of their disk. */
+const SandboxLive = AICloudflare.Sandboxes(SnapshotBase).pipe(
+  Layer.provide(AICloudflare.SnapshotWorkspaces({ after: "2 seconds" })),
 );
 
 /** Builds the Layer for itself, as each session of a hosted process does. */

@@ -27,9 +27,12 @@ const listsOf = (owner: Omit<Definition, "registration">) =>
   });
 
 const handlersOf = <R>(owner: Definition<R>, live: Layer.Layer<R>) =>
-  Layer.unwrap(
-    Effect.map(owner.registration, (entry) => entry.handlers).pipe(Effect.provide(live)),
-  ).pipe(Layer.merge(listsOf(owner)));
+  owner.registration.pipe(
+    Effect.map((entry) => entry.handlers),
+    Effect.provide(live),
+    Layer.unwrap,
+    Layer.merge(listsOf(owner)),
+  );
 
 /**
  * The endpoint does not declare a SchemaError, so Effect would report a

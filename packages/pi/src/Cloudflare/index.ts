@@ -28,46 +28,55 @@ import { Storage, type InstanceStorage } from "../Storage.ts";
  * @provides Pi.Storage
  */
 export const DurableObjectStorage: Layer.Layer<Storage> = Layer.succeed(Storage, {
-  instance: Effect.map(Effect.serviceOption(DurableObjectState), (state) => ({
-    // At plan time the state is a stand-in with no id, and nothing opens the storage.
-    id: Option.match(state, { onNone: () => "", onSome: (state) => state.id?.toString() ?? "" }),
-    evictable: true,
-    ...(Option.isSome(state)
-      ? {
-          callbacks: DurableObjectCallbacks.pipe(
-            Layer.provide(Layer.succeed(DurableObjectState, state.value)),
-          ),
-          values: {
-            // The object's own key-value storage, beside the harness's tables.
-            get: (key: string) =>
-              Effect.promise(() =>
-                (
-                  state.value.raw as unknown as {
-                    storage: { get(key: string): Promise<string | undefined> };
-                  }
-                ).storage.get(`alchemy:${key}`),
-              ),
-            put: (key: string, value: string) =>
-              Effect.promise(() =>
-                (
-                  state.value.raw as unknown as {
-                    storage: { put(key: string, value: string): Promise<void> };
-                  }
-                ).storage.put(`alchemy:${key}`, value),
-              ),
-            delete: (key: string) =>
-              Effect.promise(() =>
-                (
-                  state.value.raw as unknown as {
-                    storage: { delete(key: string): Promise<boolean> };
-                  }
-                ).storage.delete(`alchemy:${key}`),
-              ).pipe(Effect.asVoid),
-          },
-        }
-      : {}),
-    ...opening(state),
-  })),
+  instance: DurableObjectState.pipe(
+    Effect.serviceOption,
+    Effect.map((state) => ({
+      // At plan time the state is a stand-in with no id, and nothing opens the storage.
+      id: Option.match(state, { onNone: () => "", onSome: (state) => state.id?.toString() ?? "" }),
+      evictable: true,
+      ...(Option.isSome(state)
+        ? {
+            callbacks: DurableObjectCallbacks.pipe(
+              Layer.provide(Layer.succeed(DurableObjectState, state.value)),
+            ),
+            values: {
+              // The object's own key-value storage, beside the harness's tables.
+              get: (key: string) =>
+                Effect.promise(() =>
+                  (
+                    state.value.raw as unknown as {
+                      storage: {
+                        get(key: string): Promise<string | undefined>;
+                      };
+                    }
+                  ).storage.get(`alchemy:${key}`),
+                ),
+              put: (key: string, value: string) =>
+                Effect.promise(() =>
+                  (
+                    state.value.raw as unknown as {
+                      storage: {
+                        put(key: string, value: string): Promise<void>;
+                      };
+                    }
+                  ).storage.put(`alchemy:${key}`, value),
+                ),
+              delete: (key: string) =>
+                Effect.promise(() =>
+                  (
+                    state.value.raw as unknown as {
+                      storage: {
+                        delete(key: string): Promise<boolean>;
+                      };
+                    }
+                  ).storage.delete(`alchemy:${key}`),
+                ).pipe(Effect.asVoid),
+            },
+          }
+        : {}),
+      ...opening(state),
+    })),
+  ),
 });
 
 /** Opening the object's SQLite for Pi, and removing a conversation from the tables Pi keeps in it. */

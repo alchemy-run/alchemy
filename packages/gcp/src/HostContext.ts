@@ -1,6 +1,7 @@
 import type { HttpEffect } from "alchemy/Http";
 import * as Http from "alchemy/Http";
 import { serveRpc } from "alchemy/Rpc";
+import { captureServices } from "alchemy/Runtime/CaptureServices";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -82,8 +83,13 @@ export const createGcpHostRuntimeContext =
     return {
       ...base,
       listen: (listener) =>
-        Effect.sync(() => {
-          listeners.push(listener);
+        // Listeners run per request, outside whatever the program provided
+        // around the registration.
+        Effect.map(captureServices(), (services) => {
+          listeners.push((request) => {
+            const claimed = listener(request);
+            return claimed && Effect.provide(claimed, services);
+          });
         }),
       serve: ((handler, serveOptions) => {
         served = true;

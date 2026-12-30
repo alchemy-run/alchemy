@@ -23,9 +23,8 @@ interface SessionPreferences {
 }
 
 export const sigilCli = () =>
-  Layer.effect(
-    Cli,
-    Effect.map(Interaction, (cli) => {
+  Interaction.pipe(
+    Effect.map((cli) => {
       const preferences: SessionPreferences = { planExpanded: true };
       return Cli.of({
         startPlanningSession: (label, detail, title) =>
@@ -35,6 +34,7 @@ export const sigilCli = () =>
         startApplySession: (plan, options) => startApplySession(cli, plan, options, preferences),
       });
     }),
+    Layer.effect(Cli),
   );
 
 const approvePlan = Effect.fn(function* <P extends Plan>(
@@ -102,8 +102,8 @@ const startPlanningSession = Effect.fn(function* (
         title: title === undefined ? undefined : `${nextLabel} · ${title}`,
         spinning: options?.spinning ?? true,
       }),
-    succeed: (message?: string) => finish(Effect.flatMap(settled(message), progress.succeed)),
-    fail: (message?: string) => finish(Effect.flatMap(settled(message), progress.fail)),
+    succeed: (message?: string) => settled(message).pipe(Effect.flatMap(progress.succeed), finish),
+    fail: (message?: string) => settled(message).pipe(Effect.flatMap(progress.fail), finish),
     close: finish(progress.close),
   };
 });

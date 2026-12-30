@@ -282,7 +282,7 @@ describe.skipIf(skip).sequential(
             bucket: outputs.bucketName,
             object: key,
           });
-          expect(object.size).toBe(String(new TextEncoder().encode(body).length));
+          expect(object.size).toBe(BigInt(new TextEncoder().encode(body).length));
           expect(object.contentType).toBe("text/plain");
 
           const missing = yield* call(HttpClientRequest.get(`${baseUrl}/objects/nope/missing.txt`));
@@ -320,7 +320,7 @@ describe.skipIf(skip).sequential(
             bucket: outputs.bucketName,
             object: JOB_MARKER_KEY,
           });
-          expect(marker.size).toBe(String(new TextEncoder().encode(JOB_MARKER_BODY).length));
+          expect(marker.size).toBe(BigInt(new TextEncoder().encode(JOB_MARKER_BODY).length));
 
           // …and the Deployment's read binding serves it back.
           const read = yield* call(HttpClientRequest.get(`${baseUrl}/objects/${JOB_MARKER_KEY}`));

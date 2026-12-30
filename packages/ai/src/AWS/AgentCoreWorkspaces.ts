@@ -5,8 +5,10 @@
  */
 import * as AgentCore from "@alchemy.run/aws/BedrockAgentCore";
 import * as Layer from "effect/Layer";
-import { MountedWorkspaces, type Workspaces } from "../Workspaces.ts";
-import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOptions.ts";
+import { workspacesFromMount } from "../internal/workspaces.ts";
+import type { Workspaces } from "../Workspaces.ts";
+import { DEFAULT_WORKSPACES_PATH } from "./internal/workspaces.ts";
+import type { WorkspacesOptions } from "./WorkspacesOptions.ts";
 
 /**
  * Keep each session's files on AgentCore's session storage (in Preview): a
@@ -35,6 +37,6 @@ import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOpt
  * @peer @alchemy.run/aws
  */
 export const AgentCoreWorkspaces = (options: WorkspacesOptions = {}): Layer.Layer<Workspaces> =>
-  MountedWorkspaces(
+  workspacesFromMount(
     AgentCore.MountSessionStorage({ path: options.path ?? DEFAULT_WORKSPACES_PATH }),
   ).pipe(Layer.provide(AgentCore.MountSessionStorageLive));

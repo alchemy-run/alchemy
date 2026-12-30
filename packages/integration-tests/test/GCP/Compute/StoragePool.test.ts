@@ -64,7 +64,7 @@ test.provider.skipIf(!!process.env.GCP_TEST_STORAGE_POOL)(
         compute.insertStoragePools({
           name: "alchemy-storage-pool-probe",
           storagePoolType: `projects/${project}/zones/${zone}/storagePoolTypes/hyperdisk-balanced`,
-          poolProvisionedCapacityGb: "10",
+          poolProvisionedCapacityGb: 10n,
           project,
           zone,
         }),

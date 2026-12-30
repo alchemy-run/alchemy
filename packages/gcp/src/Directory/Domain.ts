@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import { delegated } from "./Delegation.ts";
 import { normalizeCustomer } from "./internal.ts";
@@ -88,7 +89,7 @@ const toAttrs = (domain: directory.Domains, customer: string) => ({
   domainAliases: (domain.domainAliases ?? []).flatMap((alias) =>
     alias.domainAliasName !== undefined ? [alias.domainAliasName] : [],
   ),
-  creationTime: domain.creationTime,
+  creationTime: int64Strings(domain.creationTime),
 });
 
 const getDomain = (customer: string, domainName: string | undefined) =>

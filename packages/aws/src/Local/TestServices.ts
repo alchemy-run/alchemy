@@ -9,7 +9,8 @@ import { flociServices } from "./FlociServices.ts";
  * `{apiId}.appsync-api.{region}.amazonaws.com`,
  * `{apiId}.execute-api.{region}.amazonaws.com`,
  * `{distributionId}.cloudfront.net`, `{branch}.{appId}.amplifyapp.com`,
- * `{serviceId}.{region}.awsapprunner.com`). Live tests GET those hosts; under
+ * `{serviceId}.{region}.awsapprunner.com`, and Lambda function URL hosts).
+ * Live tests GET those hosts; under
  * `ALCHEMY_TEST_DEV` rewrite the URL to the emulator and keep the Host so
  * the virtual-host filter still fires.
  */
@@ -24,7 +25,8 @@ const rewriteVirtualHostToFloci = (
     !/\.execute-api\.[a-z0-9-]+\.amazonaws\.com$/i.test(url.hostname) &&
     !/\.cloudfront\.net$/i.test(url.hostname) &&
     !/\.amplifyapp\.com$/i.test(url.hostname) &&
-    !/\.awsapprunner\.com$/i.test(url.hostname)
+    !/\.awsapprunner\.com$/i.test(url.hostname) &&
+    !/\.lambda-url\.[a-z0-9-]+\./i.test(url.hostname)
   ) {
     return request;
   }

@@ -43,7 +43,7 @@ import {
 import type { SessionEntry, SessionItem, SessionStatus } from "../Session.ts";
 import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
 import { ToolCall, type ToolTagClass } from "../Tool.ts";
-import { runtimeSessionSandbox } from "./Sandboxes.ts";
+import { runtimeSessionSandbox } from "./internal/RuntimeSession.ts";
 import { HarnessStorage } from "./Storage.ts";
 
 /** The name this harness's own tools are provided under. */
@@ -270,12 +270,25 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
         Effect.provideService(effect, CurrentCaller, undefined);
       return {
         exec: (line, options) =>
-          own(Effect.flatMap(opened, (sandbox) => sandbox.exec(line, options))),
-        readFile: (path) => own(Effect.flatMap(opened, (sandbox) => sandbox.readFile(path))),
+          opened.pipe(
+            Effect.flatMap((sandbox) => sandbox.exec(line, options)),
+            own,
+          ),
+        readFile: (path) =>
+          opened.pipe(
+            Effect.flatMap((sandbox) => sandbox.readFile(path)),
+            own,
+          ),
         readTextFile: (path) =>
-          own(Effect.flatMap(opened, (sandbox) => sandbox.readTextFile(path))),
+          opened.pipe(
+            Effect.flatMap((sandbox) => sandbox.readTextFile(path)),
+            own,
+          ),
         writeFile: (path, content) =>
-          own(Effect.flatMap(opened, (sandbox) => sandbox.writeFile(path, content))),
+          opened.pipe(
+            Effect.flatMap((sandbox) => sandbox.writeFile(path, content)),
+            own,
+          ),
       };
     };
 
@@ -305,7 +318,9 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
             ? Effect.mapError(sessions.find({ title: titleOf(name) }), failed)
             : storage.get(sessionKey);
         return Effect.tap(found, (id) =>
-          Effect.sync(() => void (id !== undefined && ids.set(name, id))),
+          Effect.sync(() => {
+            if (id !== undefined) ids.set(name, id);
+          }),
         );
       });
 
@@ -365,7 +380,10 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
       });
 
       const listed = (id: string) =>
-        Effect.map(Stream.runCollect(sessions.list(id)), (events) => Array.from(events));
+        sessions.list(id).pipe(
+          Stream.runCollect,
+          Effect.map((events) => Array.from(events)),
+        );
 
       /** Run what one custom tool call asks for, and give the service its result. */
       const answer = Effect.fn(function* (id: string, call: Event) {
@@ -540,8 +558,8 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
           yield* sessions.send(id, [{ type: "user.interrupt" }]).pipe(Effect.mapError(failed));
         }),
         events: (options) =>
-          Stream.unwrap(
-            Effect.map(lookup, (id) => {
+          lookup.pipe(
+            Effect.map((id) => {
               if (id === undefined) {
                 return Stream.make<[SessionEvent]>({ type: "status", status: "idle", queued: [] });
               }
@@ -585,6 +603,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
                 Stream.flatMap((events) => Stream.fromIterable(events)),
               );
             }),
+            Stream.unwrap,
           ),
         history: (options) =>
           Effect.gen(function* () {

@@ -11,7 +11,7 @@ export class PiContainerBase extends Cloudflare.Container<PiContainerBase>()("Pi
 }) {}
 
 const SandboxLive = AICloudflare.Sandboxes(PiContainerBase).pipe(
-  Layer.provide(AI.EphemeralWorkspaces),
+  Layer.provide(AICloudflare.SnapshotWorkspaces()),
 );
 
 export class PiContainerWorkspace extends Cloudflare.DurableObject<PiContainerWorkspace>()(

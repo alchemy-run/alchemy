@@ -63,7 +63,7 @@ export interface ReadDatabaseClient {
   /**
    * Run a Firestore `StructuredQuery` against the database root. Filter
    * values use the Firestore REST `Value` shape
-   * (`{ integerValue: "2" }`, `{ stringValue: "a" }`, …).
+   * (`{ integerValue: 2n }`, `{ stringValue: "a" }`, …).
    */
   query(
     structuredQuery: firestore.StructuredQuery,

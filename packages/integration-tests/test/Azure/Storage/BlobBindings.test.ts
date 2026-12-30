@@ -95,11 +95,7 @@ type ContainerKey = keyof typeof Containers;
 type Body = { ok: boolean; result?: any; tag?: string; error?: string };
 
 /** Typed tags Azure Storage answers while a new role assignment propagates. */
-const ACCESS_PENDING = new Set([
-  "SchemaRegistryStorageAccessDenied",
-  "StorageAuthorizationFailure",
-  "ContainerNotFound",
-]);
+const ACCESS_PENDING = new Set(["StorageAuthorizationFailure", "ContainerNotFound"]);
 
 const outputs = Effect.gen(function* () {
   const out = yield* stack;

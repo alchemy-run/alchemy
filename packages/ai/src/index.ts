@@ -73,15 +73,9 @@ export { LocalSandboxes } from "./LocalSandboxes.ts";
 export {
   DirectoryWorkspaces,
   EphemeralWorkspaces,
-  MountedWorkspaces,
-  mountWorkspaces,
-  openWorkspace,
-  removeWorkspace,
   Workspaces,
-  WorkspaceUnsupported,
   type Workspace,
   type WorkspaceMount,
-  type WorkspaceUse,
 } from "./Workspaces.ts";
 export {
   Sandbox,

@@ -283,13 +283,14 @@ const resolvedIp = (ip: InfrastructureTargetIp): ResolvedIp => ({
     : {}),
 });
 
+// Cloudflare leaves `ip` out for hostname targets.
 const observedIp = (t: {
-  ip: {
+  ip?: {
     ipv4?: { ipAddr?: string | null; virtualNetworkId?: string | null } | null;
     ipv6?: { ipAddr?: string | null; virtualNetworkId?: string | null } | null;
-  };
+  } | null;
 }): ResolvedIp => ({
-  ...(t.ip.ipv4
+  ...(t.ip?.ipv4
     ? {
         ipv4: {
           ipAddr: t.ip.ipv4.ipAddr ?? undefined,
@@ -297,7 +298,7 @@ const observedIp = (t: {
         },
       }
     : {}),
-  ...(t.ip.ipv6
+  ...(t.ip?.ipv6
     ? {
         ipv6: {
           ipAddr: t.ip.ipv6.ipAddr ?? undefined,

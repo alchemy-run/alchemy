@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -24,7 +25,7 @@ import {
   updateMaskOf,
 } from "./internal.ts";
 
-type InspectJobConfig = dlp.GooglePrivacyDlpV2InspectJobConfig;
+type InspectJobConfig = Int64Strings<dlp.GooglePrivacyDlpV2InspectJobConfig>;
 type JobTriggerTrigger = dlp.GooglePrivacyDlpV2Trigger;
 type JobTriggerStatus = dlp.GooglePrivacyDlpV2JobTriggerStatusEnum;
 
@@ -184,7 +185,7 @@ const toAttrs = (trigger: dlp.GooglePrivacyDlpV2JobTrigger, project: string) => 
     displayName: trigger.displayName,
     description: parsed.text,
     status: trigger.status,
-    inspectJob: trigger.inspectJob,
+    inspectJob: int64Strings(trigger.inspectJob),
     triggers: trigger.triggers ?? [],
     lastRunTime: trigger.lastRunTime,
     createTime: trigger.createTime,
@@ -259,7 +260,7 @@ export const JobTriggerProvider = () =>
         displayName: news.displayName,
         description,
         status,
-        inspectJob: news.inspectJob,
+        inspectJob: int64Input(news.inspectJob),
         triggers: news.triggers,
       };
 
@@ -283,7 +284,10 @@ export const JobTriggerProvider = () =>
       const displayChanged = !sameText(current.displayName, news.displayName);
       const descriptionChanged = (current.description ?? "") !== description;
       const statusChanged = (current.status ?? "") !== status;
-      const inspectChanged = !jsonEqual(current.inspectJob, news.inspectJob);
+      const inspectChanged = !jsonEqual(
+        int64Strings(current.inspectJob),
+        int64Strings(news.inspectJob),
+      );
       const triggersChanged = !jsonEqual(current.triggers, news.triggers);
 
       if (

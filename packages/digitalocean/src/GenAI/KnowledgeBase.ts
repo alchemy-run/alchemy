@@ -261,7 +261,10 @@ export const KnowledgeBaseProvider = () =>
       if (olds.name !== undefined) return undefined;
       const generatedName = yield* physicalName(id);
       const named = yield* observeByName(generatedName);
-      return Option.getOrUndefined(Option.map(named, (kb) => toAttrs(kb, owns)));
+      return named.pipe(
+        Option.map((kb) => toAttrs(kb, owns)),
+        Option.getOrUndefined,
+      );
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

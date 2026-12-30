@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   defaultScoreFormat,
@@ -175,8 +176,8 @@ const toAttrs = (
   applicationId,
   project,
   scoreOrder: leaderboard.scoreOrder,
-  scoreMin: leaderboard.scoreMin,
-  scoreMax: leaderboard.scoreMax,
+  scoreMin: int64Strings(leaderboard.scoreMin),
+  scoreMax: int64Strings(leaderboard.scoreMax),
   name: translationValue(leaderboard.draft?.name, locale),
   locale,
   scoreFormat: leaderboard.draft?.scoreFormat,
@@ -195,8 +196,8 @@ const desiredBody = (input: {
   const name = withTranslation(draft.name, input.locale, input.name);
   return {
     scoreOrder: input.news.scoreOrder ?? input.current?.scoreOrder ?? DEFAULT_SCORE_ORDER,
-    scoreMin: input.news.scoreMin ?? input.current?.scoreMin,
-    scoreMax: input.news.scoreMax ?? input.current?.scoreMax,
+    scoreMin: int64Input(input.news.scoreMin ?? int64Strings(input.current?.scoreMin)),
+    scoreMax: int64Input(input.news.scoreMax ?? int64Strings(input.current?.scoreMax)),
     token: input.current?.token,
     id: input.current?.id,
     draft: {
@@ -216,8 +217,8 @@ const needsSync = (
   desired: gamesConfiguration.LeaderboardConfiguration,
 ) =>
   !sameText(current.scoreOrder, desired.scoreOrder) ||
-  !sameText(current.scoreMin, desired.scoreMin) ||
-  !sameText(current.scoreMax, desired.scoreMax) ||
+  !sameText(int64Strings(current.scoreMin), int64Strings(desired.scoreMin)) ||
+  !sameText(int64Strings(current.scoreMax), int64Strings(desired.scoreMax)) ||
   !sameBundle(current.draft?.name, desired.draft?.name) ||
   !jsonEqual(current.draft?.scoreFormat, desired.draft?.scoreFormat);
 

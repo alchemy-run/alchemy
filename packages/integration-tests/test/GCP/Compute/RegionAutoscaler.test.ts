@@ -153,7 +153,7 @@ test.provider.skipIf(!!process.env.FAST)(
         region,
         autoscaler: updated.scaler.autoscalerName,
       });
-      expect(refetched.id).toEqual(created.scaler.autoscalerId);
+      expect(String(refetched.id)).toEqual(created.scaler.autoscalerId);
       expect(refetched.description).toContain("updated scaler");
       expect(refetched.description).toContain("env=prod");
       expect(refetched.autoscalingPolicy?.maxNumReplicas).toEqual(2);

@@ -13,8 +13,26 @@ pub struct Row {
     pub name: &'static str,
     /// Run as JavaScript runs it, or refused and reported.
     pub runs: bool,
-    /// What it is, in a few words: for a row that is refused, what to write instead.
+    /// What it is, in a few words: for a row that is refused, what to write instead, after
+    /// a colon where there is something.
     pub what: &'static str,
+}
+
+impl Row {
+    /// What to write in place of something refused: what its row says after the colon.
+    pub fn instead(&self) -> Option<&'static str> {
+        if self.runs {
+            return None;
+        }
+        self.what.split_once(": ").map(|(_, instead)| instead)
+    }
+}
+
+/// What to write in place of something the engine refuses, where its row says.
+pub fn instead(kind: &str, name: &str) -> Option<&'static str> {
+    ROWS.iter()
+        .find(|row| row.kind == kind && row.name == name)
+        .and_then(Row::instead)
 }
 
 const fn runs(kind: &'static str, name: &'static str, what: &'static str) -> Row {
@@ -69,14 +87,38 @@ pub const ROWS: &[Row] = &[
     ),
     runs("syntax", "UpdateExpression", "a++, a--, as a statement: the same"),
     refused("syntax", "AwaitExpression", "await: yield an effect"),
-    refused("syntax", "SequenceExpression", "a, b"),
-    refused("syntax", "TaggedTemplateExpression", "tag`a`"),
-    refused("syntax", "ThisExpression", "this"),
-    refused("syntax", "Super", "super"),
-    refused("syntax", "ClassExpression", "class {}"),
-    refused("syntax", "ImportExpression", "import(a)"),
-    refused("syntax", "MetaProperty", "import.meta"),
-    refused("syntax", "TSInstantiationExpression", "f<T>"),
+    refused(
+        "syntax",
+        "SequenceExpression",
+        "a, b: write each as a statement of its own",
+    ),
+    refused(
+        "syntax",
+        "TaggedTemplateExpression",
+        "tag`a`: call the function, tag(a)",
+    ),
+    refused(
+        "syntax",
+        "ThisExpression",
+        "this: name what is read, as an argument",
+    ),
+    refused("syntax", "Super", "super: call a function by its name"),
+    refused(
+        "syntax",
+        "ClassExpression",
+        "class {}: declare it at the top of the file",
+    ),
+    refused(
+        "syntax",
+        "ImportExpression",
+        "import(a): import it at the top of the file",
+    ),
+    refused(
+        "syntax",
+        "MetaProperty",
+        "import.meta: read it where the command is sent, and send what it says",
+    ),
+    refused("syntax", "TSInstantiationExpression", "f<T>: call it, f<T>(a)"),
     // Statements.
     runs("syntax", "BlockStatement", "{ ... }"),
     runs("syntax", "BreakStatement", "break, with no label"),
@@ -92,7 +134,11 @@ pub const ROWS: &[Row] = &[
     refused("syntax", "ForInStatement", "for (a in b): loop over Object.keys"),
     runs("syntax", "WhileStatement", "while (a)"),
     runs("syntax", "DoWhileStatement", "do {} while (a)"),
-    refused("syntax", "LabeledStatement", "a label"),
+    refused(
+        "syntax",
+        "LabeledStatement",
+        "a label: put the inner loop in a function, and return from it",
+    ),
     refused("syntax", "ThrowStatement", "throw: fail with a rejection"),
     refused("syntax", "TryStatement", "try: catch a rejection of an effect"),
     refused(
@@ -100,8 +146,12 @@ pub const ROWS: &[Row] = &[
         "FunctionDeclaration",
         "function a() {}, inside a function: write const a = () =>",
     ),
-    refused("syntax", "ClassDeclaration", "class A {}, inside a function"),
-    refused("syntax", "DebuggerStatement", "debugger"),
+    refused(
+        "syntax",
+        "ClassDeclaration",
+        "class A {}, inside a function: declare it at the top of the file",
+    ),
+    refused("syntax", "DebuggerStatement", "debugger: take it out"),
     // Patterns: what a name is given.
     runs("syntax", "ObjectPattern", "const { a, b: c, ...rest } = d"),
     runs("syntax", "ArrayPattern", "const [a, , b, ...rest] = c"),
@@ -122,8 +172,12 @@ pub const ROWS: &[Row] = &[
     runs("literal", "boolean", "true"),
     runs("literal", "null", "null"),
     runs("literal", "undefined", "undefined"),
-    refused("literal", "bigint", "1n"),
-    refused("literal", "regex", "/a/"),
+    runs("literal", "bigint", "1n: a whole number of any size"),
+    runs(
+        "literal",
+        "regex",
+        "/a+/g: a regular expression, matched as JavaScript matches one. Not the v and d flags, \\p{…}, or one that remembers where it left off",
+    ),
     // Operators.
     runs(
         "binary",
@@ -156,13 +210,41 @@ pub const ROWS: &[Row] = &[
         "!=",
         "between two things that are not nothing: write !==",
     ),
-    refused("binary", "**", "a power"),
-    refused("binary", "&", "bits"),
-    refused("binary", "|", "bits"),
-    refused("binary", "^", "bits"),
-    refused("binary", "<<", "bits"),
-    refused("binary", ">>", "bits"),
-    refused("binary", ">>>", "bits"),
+    refused(
+        "binary",
+        "**",
+        "a power of numbers, where whole numbers of any size have one: multiply it out, a * a",
+    ),
+    refused(
+        "binary",
+        "&",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
+    refused(
+        "binary",
+        "|",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
+    refused(
+        "binary",
+        "^",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
+    refused(
+        "binary",
+        "<<",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
+    refused(
+        "binary",
+        ">>",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
+    refused(
+        "binary",
+        ">>>",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
     refused(
         "binary",
         "in",
@@ -176,13 +258,13 @@ pub const ROWS: &[Row] = &[
     runs("unary", "-", "the number, negated"),
     runs("unary", "+", "the number"),
     runs("unary", "void", "undefined"),
+    runs("unary", "typeof", "typeof a: what kind of value it is"),
+    refused("unary", "delete", "delete a.b: make an object without it"),
     refused(
         "unary",
-        "typeof",
-        "typeof a: compare its _tag, or compare it with undefined",
+        "~",
+        "bits: keep each flag in a field of its own, a boolean",
     ),
-    refused("unary", "delete", "delete a.b: make an object without it"),
-    refused("unary", "~", "bits"),
     // What a list is asked.
     runs("method", "map", "list.map((item, at) => ...)"),
     runs("method", "filter", "list.filter((item, at) => ...)"),
@@ -193,7 +275,18 @@ pub const ROWS: &[Row] = &[
     runs("method", "reduce", "list.reduce((sum, item, at) => ..., from)"),
     runs("method", "includes", "list.includes(item)"),
     runs("method", "concat", "list.concat(other)"),
+    runs("method", "slice", "list.slice(from, to)"),
     runs("method", "length", "list.length, text.length"),
+    runs("method", "findIndex", "list.findIndex((item, at) => ...)"),
+    runs("method", "findLast", "list.findLast((item, at) => ...)"),
+    runs("method", "findLastIndex", "list.findLastIndex((item, at) => ...)"),
+    runs("method", "at", "list.at(place), text.at(place)"),
+    runs(
+        "method",
+        "indexOf",
+        "list.indexOf(item), text.indexOf(other, from)",
+    ),
+    runs("method", "join", "list.join(between)"),
     // What a text is asked.
     runs("method", "startsWith", "text.startsWith(other)"),
     runs("method", "endsWith", "text.endsWith(other)"),
@@ -201,6 +294,19 @@ pub const ROWS: &[Row] = &[
     runs("method", "trim", "text.trim(), text.trimStart(), text.trimEnd()"),
     runs("method", "toLowerCase", "text.toLowerCase()"),
     runs("method", "toUpperCase", "text.toUpperCase()"),
+    runs("method", "split", "text.split(by), by a text"),
+    runs("method", "text.slice", "text.slice(from, to)"),
+    runs("method", "substring", "text.substring(from, to)"),
+    runs("method", "lastIndexOf", "text.lastIndexOf(other, from)"),
+    runs("method", "charAt", "text.charAt(place)"),
+    runs("method", "charCodeAt", "text.charCodeAt(place)"),
+    runs("method", "codePointAt", "text.codePointAt(place)"),
+    runs("method", "padStart", "text.padStart(length, with)"),
+    runs("method", "padEnd", "text.padEnd(length, with)"),
+    runs("method", "repeat", "text.repeat(times)"),
+    runs("method", "replace", "text.replace(other, with), of a text"),
+    runs("method", "replaceAll", "text.replaceAll(other, with), of a text"),
+    runs("method", "text.concat", "text.concat(other)"),
     // The library.
     runs("library", "Math.abs", ""),
     runs("library", "Math.floor", ""),
@@ -212,49 +318,8 @@ pub const ROWS: &[Row] = &[
     runs("library", "Object.keys", ""),
     runs("library", "Object.values", ""),
     runs("library", "Object.entries", ""),
-    runs("library", "Array.isArray", ""),
-    runs("library", "Array.of", ""),
-    runs("library", "Array.make", ""),
-    runs("library", "Array.empty", ""),
-    runs("library", "Array.head", ""),
-    runs("library", "Array.last", ""),
-    runs("library", "Array.fromOption", ""),
-    runs(
-        "library",
-        "Array.contains",
-        "Array.contains(list, value), by what the values are",
-    ),
-    runs("library", "Array.append", "Array.append(list, value)"),
-    runs("library", "Array.takeRight", "Array.takeRight(list, count)"),
-    runs(
-        "library",
-        "Array.dedupe",
-        "each value once, by what the values are",
-    ),
-    runs(
-        "library",
-        "Array.map",
-        "Array.map(list, f): what a list is asked, with the list first",
-    ),
-    runs("library", "Array.filter", ""),
-    runs("library", "Array.flatMap", ""),
-    runs("library", "Array.some", ""),
-    runs("library", "Array.every", ""),
-    runs("library", "Array.reduce", "Array.reduce(list, from, f)"),
-    runs("library", "Option.some", ""),
-    runs("library", "Option.none", ""),
-    runs("library", "Option.fromNullishOr", ""),
     runs("library", "Option.fromNullOr", ""),
     runs("library", "Option.fromUndefinedOr", ""),
-    runs("library", "Option.isSome", ""),
-    runs("library", "Option.isNone", ""),
-    runs("library", "Option.getOrUndefined", ""),
-    runs("library", "Option.getOrNull", ""),
-    runs("library", "Option.getOrElse", ""),
-    runs("library", "Result.succeed", ""),
-    runs("library", "Result.fail", ""),
-    runs("library", "Result.isSuccess", ""),
-    runs("library", "Result.isFailure", ""),
     runs("library", "Exit.isSuccess", ""),
     runs("library", "Exit.isFailure", ""),
     runs("library", "Effect.gen", ""),
@@ -262,6 +327,12 @@ pub const ROWS: &[Row] = &[
     runs("library", "Effect.fnUntraced", ""),
     runs("library", "Effect.succeed", ""),
     runs("library", "Effect.fail", ""),
+    runs(
+        "library",
+        "Effect.die",
+        "an effect that dies: only what asks how it ended sees the defect",
+    ),
+    runs("library", "Effect.exit", "how an effect ended, as an Exit"),
     runs("library", "Effect.sync", ""),
     runs("library", "Effect.all", ""),
     runs("library", "Effect.forEach", ""),
@@ -276,6 +347,8 @@ pub const ROWS: &[Row] = &[
     runs("library", "Effect.orDie", ""),
     runs("library", "Effect.ignore", ""),
     runs("library", "Effect.catchTag", ""),
+    runs("library", "Effect.mapError", ""),
+    runs("library", "Effect.fromResult", ""),
     runs("library", "Effect.catch", ""),
     runs("library", "Effect.orElseSucceed", ""),
     runs("library", "Effect.filterOrFail", ""),
@@ -307,16 +380,37 @@ pub const ROWS: &[Row] = &[
     runs("library", "Stream.runHead", ""),
     runs("library", "Stream.runCollect", ""),
     runs("library", "Stream.runDrain", ""),
+    runs("library", "Optic.id", ""),
+    runs("library", "Optic.makeIso", ""),
+    runs("library", "Optic.makeLens", ""),
+    runs("library", "Optic.makePrism", ""),
+    runs("library", "Optic.makeOptional", ""),
+    runs("library", "Optic.fromChecks", "checks of numbers, and guards"),
+    runs("library", "Optic.entries", ""),
+    runs("library", "Optic.some", ""),
+    runs("library", "Optic.none", ""),
+    runs("library", "Optic.success", ""),
+    runs("library", "Optic.failure", ""),
+    runs("library", "Optic.get", ""),
+    runs("library", "Optic.getResult", ""),
+    runs("library", "Optic.set", ""),
+    runs("library", "Optic.replace", ""),
+    runs("library", "Optic.replaceResult", ""),
+    runs("library", "Optic.modify", ""),
+    runs("library", "Optic.getAll", ""),
+    runs("library", "Optic.modifyAll", ""),
+    runs("library", "Data.Class", "class A extends Data.Class<Fields> {}"),
     runs(
         "library",
-        "Predicate.isTagged",
-        "with the value first, or the tag alone",
+        "Data.TaggedClass",
+        "class A extends Data.TaggedClass(tag)<Fields> {}",
     ),
-    runs("library", "Optic.id", ""),
-    runs("library", "Optic.replace", ""),
-    runs("library", "DateTime.formatIsoDate", ""),
-    runs("library", "DateTime.formatIsoDateUtc", ""),
-    runs("library", "DateTime.toEpochMillis", ""),
+    runs("library", "Data.Error", "class A extends Data.Error<Fields> {}"),
+    runs(
+        "library",
+        "Data.TaggedError",
+        "class A extends Data.TaggedError(tag)<Fields> {}",
+    ),
     runs("library", "Domain.Relation", ""),
     runs("library", "Domain.Vault", ""),
     runs("library", "Domain.*", "what declares a part of the model"),
@@ -326,7 +420,367 @@ pub const ROWS: &[Row] = &[
         "Schema.*",
         "a schema: what it makes is the value it is given",
     ),
+    runs(
+        "library",
+        "Schema.is",
+        "of a schema read whole: the ones here, and checks of numbers",
+    ),
+    runs("library", "Schema.isSchema", ""),
+    runs("library", "Schema.isGreaterThanBigDecimal", ""),
+    runs("library", "Schema.isGreaterThanOrEqualToBigDecimal", ""),
+    runs("library", "Schema.isLessThanBigDecimal", ""),
+    runs("library", "Schema.isLessThanOrEqualToBigDecimal", ""),
+    runs("library", "Schema.isBetweenBigDecimal", ""),
+    runs("library", "Schema.isPropertyNames", ""),
+    runs("library", "Schema.isUniqueKey", ""),
+    runs("library", "Schema.RationalFromString", ""),
+    runs(
+        "library",
+        "Schema.DurationFromString",
+        "read: what it writes back is not followed",
+    ),
+    runs(
+        "library",
+        "Schema.StringFromBase64",
+        "of a text shorter than 128 letters, with no line break",
+    ),
+    runs(
+        "library",
+        "Schema.StringFromBase64Url",
+        "of a text shorter than 128 letters, with no line break",
+    ),
+    runs("library", "Schema.StringFromHex", ""),
+    runs("library", "Schema.StringFromUriComponent", ""),
+    runs(
+        "library",
+        "Schema.UnknownFromJsonString",
+        "of no key the language puts first, nor a nought with a sign",
+    ),
+    runs(
+        "library",
+        "Schema.fromJsonString",
+        "of no key the language puts first, nor a nought with a sign",
+    ),
+    runs(
+        "library",
+        "Schema.withDecodingDefault",
+        "of a default an effect succeeds with",
+    ),
+    runs(
+        "library",
+        "Schema.withDecodingDefaultKey",
+        "of a default an effect succeeds with",
+    ),
+    runs(
+        "library",
+        "Schema.withDecodingDefaultType",
+        "of a default an effect succeeds with",
+    ),
+    runs(
+        "library",
+        "Schema.withDecodingDefaultTypeKey",
+        "of a default an effect succeeds with",
+    ),
+    runs("library", "Schema.Opaque", ""),
+    runs("library", "Schema.DateTimeZoned", ""),
+    runs("library", "Schema.TimeZone", ""),
+    runs("library", "Schema.TimeZoneOffset", ""),
+    runs("library", "Schema.Symbol", ""),
+    runs("library", "Schema.decode", "with a transformation of functions"),
+    runs("library", "Schema.encode", "with a transformation of functions"),
+    runs("library", "Schema.BooleanLiterals", ""),
+    runs("library", "Schema.ArrayEnsure", ""),
+    runs("library", "Schema.check", ""),
+    runs("library", "Schema.makeFilterGroup", ""),
+    runs("library", "Schema.fieldsAssign", ""),
+    runs("library", "Schema.Duration", ""),
+    runs("library", "Schema.DurationFromMillis", ""),
+    runs("library", "Schema.DurationFromNanos", ""),
+    runs("library", "Schema.Chunk", ""),
+    runs("library", "Schema.HashSet", ""),
+    runs("library", "Schema.HashMap", ""),
+    runs("library", "Schema.BigDecimal", ""),
+    runs("library", "Schema.BigDecimalFromString", ""),
+    runs("library", "Schema.DateTimeUtc", ""),
+    runs("library", "Schema.DateTimeUtcFromMillis", ""),
+    runs("library", "Schema.Rational", ""),
+    runs("library", "Schema.Redacted", ""),
+    runs("library", "Schema.RedactedFromValue", ""),
+    runs("library", "Schema.refine", ""),
+    runs("library", "Schema.makeFilter", ""),
+    runs("library", "Schema.isMultipleOf", "of whole numbers"),
+    runs("library", "Schema.isUnique", ""),
+    runs("library", "Schema.UniqueArray", ""),
+    runs("library", "Schema.suspend", ""),
+    runs(
+        "library",
+        "Schema.decodeTo",
+        "with the schema alone, or a transformation of functions",
+    ),
+    runs(
+        "library",
+        "Schema.encodeTo",
+        "with the schema alone, or a transformation of functions",
+    ),
+    runs("library", "Schema.PropertyKey", ""),
+    runs(
+        "library",
+        "Schema.OptionFromNullishOr",
+        "written back as undefined",
+    ),
+    runs(
+        "library",
+        "Schema.OptionFromOptionalKey",
+        "as a field of a struct",
+    ),
+    runs("library", "Schema.OptionFromOptional", "as a field of a struct"),
+    runs(
+        "library",
+        "Schema.OptionFromOptionalNullOr",
+        "as a field of a struct",
+    ),
+    runs("library", "Schema.Result", ""),
+    runs("library", "Schema.isGreaterThanBigInt", ""),
+    runs("library", "Schema.isGreaterThanOrEqualToBigInt", ""),
+    runs("library", "Schema.isLessThanBigInt", ""),
+    runs("library", "Schema.isLessThanOrEqualToBigInt", ""),
+    runs("library", "Schema.isBetweenBigInt", ""),
+    runs("library", "Schema.tagDefaultOmit", "as a field of a struct"),
+    runs("library", "Schema.tag", ""),
+    runs("library", "Schema.required", ""),
+    runs("library", "Schema.revealCodec", ""),
+    runs("library", "Schema.revealBottom", ""),
+    runs(
+        "library",
+        "Schema.Class",
+        "class A extends Schema.Class<A>(id)(fields) {}",
+    ),
+    runs(
+        "library",
+        "Schema.TaggedClass",
+        "class A extends Schema.TaggedClass<A>()(tag, fields) {}",
+    ),
+    runs(
+        "library",
+        "Schema.toIso",
+        "of a class, and of a schema read whole",
+    ),
+    runs("library", "Schema.StringForLiteralAutocomplete", ""),
+    runs("library", "Schema.TrueLiterals", ""),
+    runs("library", "Schema.FalseLiterals", ""),
+    runs("library", "Schema.isMinCodePoints", ""),
+    runs("library", "Schema.isMaxCodePoints", ""),
+    runs("library", "Schema.isBetweenCodePoints", ""),
+    runs("library", "Schema.isUUID", ""),
+    runs("library", "Schema.isGUID", ""),
+    runs("library", "Schema.isULID", ""),
+    runs("library", "Schema.isAscii", ""),
+    runs("library", "Schema.isBase64", ""),
+    runs("library", "Schema.isBase64Url", ""),
+    runs("library", "Schema.isStringFinite", ""),
+    runs("library", "Schema.isStringBigInt", ""),
+    runs("library", "Schema.brand", ""),
+    runs("library", "Schema.annotate", ""),
+    runs("library", "Schema.annotateKey", ""),
+    runs("library", "Schema.annotateEncoded", ""),
+    runs("library", "Schema.readonlyKey", ""),
+    runs("library", "Schema.requiredKey", ""),
+    runs("library", "Schema.decodeExit", ""),
+    runs("library", "Schema.decodeUnknownExit", ""),
+    runs("library", "Schema.encodeExit", ""),
+    runs("library", "Schema.encodeUnknownExit", ""),
+    runs("library", "Schema.decodeEffect", ""),
+    runs("library", "Schema.decodeUnknownEffect", ""),
+    runs("library", "Schema.encodeEffect", ""),
+    runs("library", "Schema.encodeUnknownEffect", ""),
+    runs("library", "Schema.NumberFromString", ""),
+    runs("library", "Schema.FiniteFromString", ""),
+    runs(
+        "library",
+        "Schema.Trim",
+        "of a text that ends in ASCII once its blanks are off",
+    ),
+    runs("library", "Schema.BooleanFromBit", ""),
+    runs("library", "Schema.BigIntFromString", ""),
+    runs("library", "Schema.Option", ""),
+    runs("library", "Schema.OptionFromNullOr", ""),
+    runs("library", "Schema.OptionFromUndefinedOr", ""),
+    runs("library", "Schema.Void", ""),
+    runs("library", "Schema.Never", ""),
+    runs("library", "Schema.ObjectKeyword", ""),
+    runs("library", "Schema.BigInt", ""),
+    runs("library", "Schema.Json", ""),
+    runs("library", "Schema.MutableJson", ""),
+    runs("library", "Schema.JsonObject", ""),
+    runs("library", "Schema.Enum", ""),
+    runs("library", "Schema.mutable", ""),
+    runs("library", "Schema.mutableKey", ""),
+    runs(
+        "library",
+        "Schema.toType",
+        "of a schema that changes nothing of what it takes",
+    ),
+    runs(
+        "library",
+        "Schema.toEncoded",
+        "of a schema that changes nothing of what it takes",
+    ),
+    runs("library", "Schema.TupleWithRest", "with one kind of thing after"),
+    runs(
+        "library",
+        "Schema.StructWithRest",
+        "with one record of any text keys",
+    ),
+    runs("library", "Schema.isPattern", ""),
+    runs("library", "Schema.isMinProperties", ""),
+    runs("library", "Schema.isMaxProperties", ""),
+    runs("library", "Schema.isBetweenProperties", ""),
+    runs("library", "Schema.NonEmptyString", ""),
+    runs("library", "Schema.Char", ""),
+    runs("library", "Schema.Trimmed", "of a text that ends in ASCII"),
+    runs("library", "Schema.Unknown", ""),
+    runs("library", "Schema.Any", ""),
+    runs("library", "Schema.Tuple", ""),
+    runs("library", "Schema.Record", "of any text keys"),
+    runs("library", "Schema.NonEmptyArray", ""),
+    runs("library", "Schema.optionalKey", ""),
+    runs("library", "Schema.TaggedUnion", ""),
+    runs("library", "Schema.isMinLength", ""),
+    runs("library", "Schema.isMaxLength", ""),
+    runs("library", "Schema.isBetweenLength", ""),
+    runs("library", "Schema.isNonEmpty", ""),
+    runs("library", "Schema.isStartingWith", ""),
+    runs("library", "Schema.isEndingWith", ""),
+    runs("library", "Schema.isIncluding", ""),
+    runs("library", "Schema.isTrimmed", "of a text that ends in ASCII"),
+    runs("library", "Schema.isLowercased", "of ASCII"),
+    runs("library", "Schema.isUppercased", "of ASCII"),
+    runs(
+        "library",
+        "Schema.isCapitalized",
+        "of a text that starts in ASCII",
+    ),
+    runs(
+        "library",
+        "Schema.isUncapitalized",
+        "of a text that starts in ASCII",
+    ),
+    runs("library", "Schema.Natural", ""),
+    runs("library", "Schema.Port", ""),
+    runs("library", "Schema.UndefinedOr", ""),
+    runs("library", "Schema.NullishOr", ""),
+    runs("library", "Schema.optional", ""),
+    runs("library", "Schema.isBetween", ""),
+    runs("library", "Schema.isInt", ""),
+    runs("library", "Schema.isFinite", ""),
+    runs("library", "Schema.isInt32", ""),
+    runs("library", "Schema.isUint32", ""),
+    runs(
+        "library",
+        "Schema.decodeOption",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.decodeResult",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.decodeSync",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.decodeUnknownOption",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.decodeUnknownResult",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.decodeUnknownSync",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeOption",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeResult",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeSync",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeUnknownOption",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeUnknownResult",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeUnknownSync",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs("library", "Schema.isSchemaError", ""),
+    runs("library", "Schema.String", ""),
+    runs("library", "Schema.Number", ""),
+    runs("library", "Schema.Boolean", ""),
+    runs("library", "Schema.Null", ""),
+    runs("library", "Schema.Undefined", ""),
+    runs("library", "Schema.Finite", ""),
+    runs("library", "Schema.Int", ""),
+    runs("library", "Schema.Literal", ""),
+    runs("library", "Schema.Literals", ""),
+    runs("library", "Schema.NullOr", ""),
+    runs("library", "Schema.Union", ""),
+    runs("library", "Schema.Array", ""),
+    runs("library", "Schema.Struct", ""),
+    runs("library", "Schema.TaggedStruct", ""),
+    runs("library", "Schema.isGreaterThan", ""),
+    runs("library", "Schema.isGreaterThanOrEqualTo", ""),
+    runs("library", "Schema.isLessThan", ""),
+    runs("library", "Schema.isLessThanOrEqualTo", ""),
 ];
+
+/// Every row: the ones written here, and one for each function the prelude writes.
+pub fn rows() -> &'static [Row] {
+    static ALL: std::sync::OnceLock<Vec<Row>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all: Vec<Row> = ROWS
+            .iter()
+            .map(|row| Row {
+                kind: row.kind,
+                name: row.name,
+                runs: row.runs,
+                what: row.what,
+            })
+            .collect();
+        for (module, source) in crate::prelude::MODULES {
+            if !crate::prelude::public(module) {
+                continue;
+            }
+            for name in crate::prelude::exports(source) {
+                let name: &'static str = Box::leak(format!("{module}.{name}").into_boxed_str());
+                all.push(runs("library", name, ""));
+            }
+        }
+        all
+    })
+}
 
 /// Whether a form of this kind and name is run.
 pub fn row(kind: &str, name: &str) -> Option<&'static Row> {
@@ -341,15 +795,48 @@ pub fn runs_form(kind: &str, name: &str) -> bool {
 /// The table, as the tests and the docs read it.
 pub fn json() -> serde_json::Value {
     serde_json::Value::Array(
-        ROWS.iter()
+        rows()
+            .iter()
             .map(|row| {
                 serde_json::json!({
                     "kind": row.kind,
                     "name": row.name,
                     "runs": row.runs,
                     "what": row.what,
+                    "instead": row.instead(),
                 })
             })
             .collect(),
     )
+}
+
+/// What the engine runs of a module of the library, by its name: what is there to write in
+/// place of a member it does not run.
+pub fn others(module: &str) -> Vec<&'static str> {
+    let mut all: Vec<&'static str> = rows()
+        .iter()
+        .filter(|row| row.kind == "library" && row.runs)
+        .filter_map(|row| row.name.split_once('.'))
+        .filter(|(of, member)| *of == module && *member != "*")
+        .map(|(_, member)| member)
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever wrote what the engine refuses is told what to write.
+    #[test]
+    fn every_form_refused_says_what_to_write() {
+        let silent: Vec<&str> = ROWS
+            .iter()
+            .filter(|row| !row.runs && row.instead().is_none())
+            .map(|row| row.name)
+            .collect();
+        assert_eq!(silent, Vec::<&str>::new());
+    }
 }

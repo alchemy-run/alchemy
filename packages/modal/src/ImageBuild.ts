@@ -126,7 +126,7 @@ const contextMount = Effect.fn(function* (
     entries.push({
       filename: `/${file.filename.replace(/^\/+/, "")}`,
       sha256Hex,
-      size: String(file.data.length),
+      size: BigInt(file.data.length),
       mode: 0o100000 | ((file.mode ?? 0o644) & 0o7777),
     });
   }
@@ -142,6 +142,15 @@ const contextMount = Effect.fn(function* (
   }
   return mountId;
 });
+
+/**
+ * The reference `deleteImageName` takes for a published tag. Modal deletes
+ * only an explicit `name:tag`; a bare name is `name:latest`.
+ */
+export const imageReference = (tag: string, environment: string | undefined): string => {
+  const named = /:[^/]*$/.test(tag) ? tag : `${tag}:latest`;
+  return environment ? `${environment}/${named}` : named;
+};
 
 const FINISHED = (status: string | undefined) =>
   status !== undefined && status !== "GENERIC_STATUS_UNSPECIFIED";

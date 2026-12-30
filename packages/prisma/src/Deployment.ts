@@ -1,8 +1,8 @@
 import { Retry } from "@distilled.cloud/prisma";
+import { createServiceDeployment } from "@distilled.cloud/prisma/management";
 import {
   type GetServiceDeploymentsResponse,
   getServiceDeployments,
-  createServiceDeployment,
 } from "@distilled.cloud/prisma/unstable/management";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";

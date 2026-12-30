@@ -116,8 +116,8 @@ export type Bucket = Resource<
     domainName: string | undefined;
     /** Tigris accelerate. */
     accelerate: boolean;
-    /** Tigris SSO dashboard URL, if the API returned one. */
-    ssoLink: string | undefined;
+    /** Redacted Tigris SSO dashboard URL, if the API returned one. */
+    ssoLink: Redacted.Redacted<string> | undefined;
     /** RFC3339 creation timestamp. */
     createdAt: string | undefined;
     /**
@@ -766,7 +766,14 @@ export const BucketProvider = () =>
       const nameChanged = nextName !== undefined && sanitizeFlyBucketName(nextName) !== output.name;
       const nextOrgSlug = isResolved(fields.orgSlug) ? fields.orgSlug : undefined;
       const org = yield* AddOns.diffOrganization(nextOrgSlug, output.orgSlug);
-      if (!nameChanged && !org.changed) return undefined;
+      if (!nameChanged && !org.changed) {
+        // State written before `ssoLink` became `Redacted` holds it as a plain
+        // string. Re-observe so it is stored redacted without mutating the bucket.
+        if (output.ssoLink !== undefined && !Redacted.isRedacted(output.ssoLink)) {
+          return { action: "update" as const };
+        }
+        return undefined;
+      }
       // Tigris bucket names are globally unique: a replacement that keeps (or
       // may keep) a pinned name must delete the old bucket first.
       const deleteFirst = fields.name !== undefined && !nameChanged;

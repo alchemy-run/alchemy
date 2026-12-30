@@ -11,10 +11,9 @@ export class WorkspaceBase extends Cloudflare.Container<WorkspaceBase>()("Worksp
 }) {}
 
 /** Sandboxes that keep only `/workspace`, in their Durable Object's storage. */
-const SandboxLive = AICloudflare.Sandboxes(WorkspaceBase, {
-  snapshot: false,
-  workspace: "/workspace",
-}).pipe(Layer.provide(AI.EphemeralWorkspaces));
+const SandboxLive = AICloudflare.Sandboxes(WorkspaceBase).pipe(
+  Layer.provide(AICloudflare.DurableObjectWorkspaces({ directory: "/workspace" })),
+);
 
 export class WorkspaceDesk extends Cloudflare.DurableObject<WorkspaceDesk>()(
   "WorkspaceDesk",

@@ -181,7 +181,7 @@ export const AutoscalePoolProvider = () =>
       if (olds.name !== undefined) return undefined;
       const generatedName = yield* physicalName(id);
       const named = yield* observeByName(generatedName);
-      return Option.getOrUndefined(Option.map(named, toAttrs));
+      return named.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     reconcile: Effect.fn(function* ({ id, news, output }) {
       const name = news.name ?? (yield* physicalName(id));

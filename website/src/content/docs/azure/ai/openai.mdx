@@ -135,6 +135,42 @@ Provide `Azure.CognitiveServices.OpenAICreateEmbeddingHttp`. It assigns a
 role with only `OpenAI/deployments/embeddings/action`.
 `text-embedding-3-small` returns 1536 dimensions.
 
+## Back an AI model with it
+
+In an [AI process](/ai/processes), back a [model](/ai/models) with the account and the deployment's name:
+
+```typescript
+import * as AI from "@alchemy.run/ai";
+import * as AIAzure from "@alchemy.run/ai/Azure";
+import { CHAT_DEPLOYMENT, OpenAI } from "./resources.ts";
+
+export class Fast extends AI.Model<Fast>()("fast") {}
+
+export const FastLive = AIAzure.OpenAIModel(Fast, {
+  model: "gpt-4.1-mini",
+  account: OpenAI,
+  deployment: CHAT_DEPLOYMENT,
+});
+```
+
+It takes the same `parameters` as [`AIOpenAI.Model`](/ai/models#use-openai). Nothing in it refers to the deployment itself, so `yield* Chat` in your Stack.
+
+## Call the Responses API
+
+`OpenAICreateResponse` is the binding under it. It takes a request as OpenAI's Responses API does and returns the HTTP response, so any OpenAI client can sit on top:
+
+```typescript
+// init
+const createResponse = yield* Azure.CognitiveServices.OpenAICreateResponse(account);
+
+// runtime
+const { status, body } = yield* createResponse({
+  body: JSON.stringify({ model: CHAT_DEPLOYMENT, input: prompt, store: false }),
+});
+```
+
+Provide `Azure.CognitiveServices.OpenAICreateResponseHttp`. It assigns a role with only `OpenAI/responses/write`. Azure stores each response for 30 days unless `store` is `false`.
+
 ## Handle rejected prompts
 
 A bad parameter or a content-filtered prompt fails with `BadRequest`. A

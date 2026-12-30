@@ -2,6 +2,7 @@ import * as rtb from "@distilled.cloud/gcp/realtimebidding_v1";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 
 export const MAX_DISPLAY_NAME_LENGTH = 255;
@@ -355,23 +356,23 @@ export const specOf = (input: PretargetingSpec): PretargetingSpec => ({
 export const specFromRow = (row: rtb.PretargetingConfig): PretargetingSpec =>
   specOf({
     allowedUserTargetingModes: row.allowedUserTargetingModes,
-    excludedContentLabelIds: row.excludedContentLabelIds,
+    excludedContentLabelIds: int64Strings(row.excludedContentLabelIds),
     includedLanguages: row.includedLanguages,
     webTargeting: row.webTargeting,
     includedPlatforms: row.includedPlatforms,
     includedFormats: row.includedFormats,
-    maximumQps: row.maximumQps,
-    geoTargeting: row.geoTargeting,
+    maximumQps: int64Strings(row.maximumQps),
+    geoTargeting: int64Strings(row.geoTargeting),
     includedEnvironments: row.includedEnvironments,
-    userListTargeting: row.userListTargeting,
+    userListTargeting: int64Strings(row.userListTargeting),
     publisherTargeting: row.publisherTargeting,
     includedUserIdTypes: row.includedUserIdTypes,
     minimumViewabilityDecile: row.minimumViewabilityDecile,
-    verticalTargeting: row.verticalTargeting,
-    includedCreativeDimensions: row.includedCreativeDimensions,
+    verticalTargeting: int64Strings(row.verticalTargeting),
+    includedCreativeDimensions: int64Strings(row.includedCreativeDimensions),
     interstitialTargeting: row.interstitialTargeting,
-    appTargeting: row.appTargeting,
-    includedMobileOperatingSystemIds: row.includedMobileOperatingSystemIds,
+    appTargeting: int64Strings(row.appTargeting),
+    includedMobileOperatingSystemIds: int64Strings(row.includedMobileOperatingSystemIds),
   });
 
 export const mergeSpec = (
@@ -413,23 +414,23 @@ export const toConfigBody = (
 ): rtb.PretargetingConfig => ({
   displayName,
   allowedUserTargetingModes: spec.allowedUserTargetingModes,
-  excludedContentLabelIds: spec.excludedContentLabelIds,
+  excludedContentLabelIds: int64Input(spec.excludedContentLabelIds),
   includedLanguages: spec.includedLanguages,
   webTargeting: spec.webTargeting,
   includedPlatforms: spec.includedPlatforms,
   includedFormats: spec.includedFormats,
-  maximumQps: spec.maximumQps,
-  geoTargeting: spec.geoTargeting,
+  maximumQps: int64Input(spec.maximumQps),
+  geoTargeting: int64Input(spec.geoTargeting),
   includedEnvironments: spec.includedEnvironments,
-  userListTargeting: spec.userListTargeting,
+  userListTargeting: int64Input(spec.userListTargeting),
   publisherTargeting: spec.publisherTargeting,
   includedUserIdTypes: spec.includedUserIdTypes,
   minimumViewabilityDecile: spec.minimumViewabilityDecile,
-  verticalTargeting: spec.verticalTargeting,
-  includedCreativeDimensions: spec.includedCreativeDimensions,
+  verticalTargeting: int64Input(spec.verticalTargeting),
+  includedCreativeDimensions: int64Input(spec.includedCreativeDimensions),
   interstitialTargeting: spec.interstitialTargeting,
-  appTargeting: spec.appTargeting,
-  includedMobileOperatingSystemIds: spec.includedMobileOperatingSystemIds,
+  appTargeting: int64Input(spec.appTargeting),
+  includedMobileOperatingSystemIds: int64Input(spec.includedMobileOperatingSystemIds),
 });
 
 const PATCH_FIELDS = [

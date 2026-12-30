@@ -37,7 +37,7 @@ import { granting, Sandbox, Sandboxes, sandboxOf } from "../Sandbox.ts";
 import type { QueuedMessage, SessionEntry, SessionItem } from "../Session.ts";
 import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
 import { ToolCall, type ToolTagClass } from "../Tool.ts";
-import { type RuntimeCommand, runtimeSessionSandbox } from "./Sandboxes.ts";
+import { type RuntimeCommand, runtimeSessionSandbox } from "./internal/RuntimeSession.ts";
 import { HarnessStorage } from "./Storage.ts";
 
 /** The name this harness's own tools are provided under. */
@@ -511,9 +511,12 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
             if (at >= 0) state.queue.splice(at, 1);
           }),
         prompt: (text, sent) =>
-          Effect.map(Effect.flatMap(submit(text, sent), Deferred.await), (answer) => ({
-            text: answer,
-          })),
+          submit(text, sent).pipe(
+            Effect.flatMap(Deferred.await),
+            Effect.map((answer) => ({
+              text: answer,
+            })),
+          ),
         // Closing the request's stream is how a request of the harness is stopped.
         interrupt: Effect.suspend(() =>
           state.current === undefined ? Effect.void : Fiber.interrupt(state.current),
@@ -542,7 +545,9 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
           // The transcript is stored as the turn runs, by whichever host runs it.
           return Stream.fromEffect(round).pipe(
             Stream.concat(
-              Stream.fromEffect(Effect.andThen(Effect.sleep("1 second"), round)).pipe(
+              Effect.sleep("1 second").pipe(
+                Effect.andThen(round),
+                Stream.fromEffect,
                 Stream.repeat(Schedule.forever),
               ),
             ),

@@ -1,6 +1,7 @@
 import type * as lambda from "aws-lambda";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { Api } from "./Api.ts";
 
 /**
@@ -31,7 +32,7 @@ export type WebSocketEventSourceService = <Req = never>(
   api: Api,
   props: WebSocketRouteProps,
   handler: (event: WebSocketEvent) => Effect.Effect<WebSocketResult, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source connecting a WebSocket {@link Api} route to the hosting
@@ -118,6 +119,6 @@ export function onWebSocketRoute<Req = never>(
   api: Api,
   props: WebSocketRouteProps,
   handler: (event: WebSocketEvent) => Effect.Effect<WebSocketResult, never, Req>,
-): Effect.Effect<void, never, WebSocketEventSource> {
+): Effect.Effect<void, never, WebSocketEventSource | HandlerRequirements<Req>> {
   return WebSocketEventSource.use((source) => source(api, props, handler));
 }

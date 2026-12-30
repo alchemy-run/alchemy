@@ -61,7 +61,7 @@ const senderKey = (
       hybridConnectionName,
       authorizationRuleName: "defaultSender",
     });
-    return keys.primaryKey ?? "";
+    return keys.primaryKey === undefined ? "" : Redacted.value(keys.primaryKey);
   });
 
 const program = (connection: { key: string; port: number; slot: boolean } | undefined) =>

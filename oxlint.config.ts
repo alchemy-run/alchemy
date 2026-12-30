@@ -17,6 +17,10 @@ export default defineConfig({
     "examples/**",
     "demos/**",
     "**/fixtures/**",
+    // The library as the engine runs it: written in the engine's own dialect, with names
+    // the engine supplies. `cargo test` holds it to what the engine reads.
+    "crates/symbolic/prelude/**",
+    "crates/symbolic/ports/**",
     "**/*.test.ts",
   ],
   rules: {
@@ -288,8 +292,8 @@ export default defineConfig({
       rules: { "effecttsgo/experimental-api-usage": "off" },
     },
     {
-      // Effect UI marks its whole API experimental; the adapter has no stable API to use instead.
-      files: ["packages/domain/src/EffectUI.ts"],
+      // Effect UI marks its whole API experimental; the adapters have no stable API to use instead.
+      files: ["packages/convex/src/EffectUI.ts", "packages/domain/src/EffectUI.ts"],
       rules: { "effecttsgo/experimental-api-usage": "off" },
     },
   ],

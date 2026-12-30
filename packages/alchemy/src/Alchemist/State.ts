@@ -126,9 +126,9 @@ export const providerContext = Effect.fn(function* (
 export const store = Effect.fn("Alchemist.state.store")(function* (source: StateSource) {
   switch (source.type) {
     case "local":
-      return yield* Effect.provide(
-        Effect.flatten(State.State),
-        yield* Layer.build(State.localState()),
+      return yield* State.State.pipe(
+        Effect.flatten,
+        Effect.provide(yield* Layer.build(State.localState())),
       );
     case "provider": {
       const { provider, store } = yield* findBackend(source.backend);
@@ -137,7 +137,7 @@ export const store = Effect.fn("Alchemist.state.store")(function* (source: State
       const context = yield* Layer.build(
         layer(options).pipe(Layer.provide(yield* providerContext(provider, source))),
       ).pipe(isolated);
-      return yield* Effect.provide(Effect.flatten(State.State), context);
+      return yield* State.State.pipe(Effect.flatten, Effect.provide(context));
     }
     case "configured": {
       // The configured store lives in the stack entrypoint; this is the one
@@ -160,14 +160,14 @@ export const store = Effect.fn("Alchemist.state.store")(function* (source: State
             ),
         ),
       );
-      return yield* Effect.provide(Effect.flatten(State.State), built.context);
+      return yield* State.State.pipe(Effect.flatten, Effect.provide(built.context));
     }
   }
 });
 
 /** The chosen store as a `State` layer. */
 export const layer = (source: StateSource) =>
-  Layer.effect(State.State, Effect.map(store(source), Effect.succeed));
+  store(source).pipe(Effect.map(Effect.succeed), Layer.effect(State.State));
 
 /** A provider store's lifecycle operation, with the context to run it under. */
 const lifecycleOperation = Effect.fn(function* <K extends keyof Contributions.StateStoreLifecycle>(
@@ -220,7 +220,7 @@ export const bootstrapConfigured = Effect.fn("Alchemist.state.bootstrapConfigure
       }),
     ),
   );
-  const store = yield* Effect.provide(Effect.flatten(State.State), built.context);
+  const store = yield* State.State.pipe(Effect.flatten, Effect.provide(built.context));
   return { version: yield* store.getVersion() };
 });
 
@@ -264,11 +264,12 @@ export const logs = Effect.fn("Alchemist.state.logs")(function* ({
 
 /** Live log entries from a state store. */
 export const tailLogs = (source: ProviderSource) =>
-  Stream.unwrap(
-    Effect.map(lifecycleOperation(source, "tailLogs"), ({ run, options, context }) =>
+  lifecycleOperation(source, "tailLogs").pipe(
+    Effect.map(({ run, options, context }) =>
       run(options).pipe(
         Stream.provide(context),
         Stream.provideServiceEffect(Layer.CurrentMemoMap, Layer.makeMemoMap),
       ),
     ),
+    Stream.unwrap,
   );

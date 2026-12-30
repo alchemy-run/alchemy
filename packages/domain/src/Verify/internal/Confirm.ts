@@ -1,7 +1,11 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Script from "../../Explore/internal/Script.ts";
+import * as ExternalSystem from "../../ExternalSystem.ts";
+import { revived } from "../../internal/Wire.ts";
+import { timesOf } from "../../Native.ts";
 import { loose, probe, Story } from "../../Story.ts";
 import * as Histories from "./Histories.ts";
 
@@ -34,15 +38,6 @@ interface AModel {
 }
 
 /** A value a report wrote, as it was: the numbers JSON has no way to write are named. */
-const revived = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(revived);
-  if (value !== null && typeof value === "object") {
-    const fields = Object.entries(value);
-    if (fields.length === 1 && fields[0]![0] === "$number") return Number(fields[0]![1]);
-    return Object.fromEntries(fields.map(([name, held]) => [name, revived(held)]));
-  }
-  return value;
-};
 
 /**
  * Every key of a model's views that holds a state, by view, as the platform holds it now
@@ -125,6 +120,7 @@ const stepOf = (
   | { readonly command: string; readonly input: unknown; readonly as?: unknown }
   | { readonly passes: number }
   | "reaction"
+  | "read"
   | undefined => {
   const text = line.trim();
   // Time passes, by as much as the engine says: later commands are stamped with it.
@@ -138,6 +134,8 @@ const stepOf = (
   // One thing that reacts, by its name alone: one handled again, or run late, is a way
   // delivery goes wrong that a real run is not driven to.
   if (/^↳ [A-Za-z_]\w*$/.test(text)) return "reaction";
+  // One that reads, some time before what it does next.
+  if (/^↳ [A-Za-z_]\w* reads [A-Za-z_]\w*$/.test(text)) return "read";
   // A view given an event it was behind on: one more thing a platform does in its turn.
   if (/^⟳ [A-Za-z_]\w* catches up$/.test(text)) return "reaction";
   const found = /^([A-Za-z_]\w*) (\{.*?\})(?: as (\{.*\}))?$/.exec(text);
@@ -157,6 +155,21 @@ const stepOf = (
 };
 
 /**
+ * An answer the engine tried, made through the schema it was picked from: the engine
+ * gives a class's fields, and the class is what the model is answered with. A value the
+ * schema does not take is given as it is, for the stub's own check to refuse.
+ */
+const made = (schema: Schema.Top, value: unknown): unknown =>
+  Option.getOrElse(
+    (
+      Schema.decodeUnknownOption(Schema.toCodecJson(schema) as never) as (
+        value: unknown,
+      ) => Option.Option<unknown>
+    )(value),
+    () => value,
+  );
+
+/**
  * The external systems a model asks, each answering with one of the answers the engine
  * tried: `pick` says which, each time one is asked. A success it gives, an error it fails with.
  */
@@ -174,9 +187,14 @@ const answering = (
             () =>
               Effect.suspend((): Effect.Effect<unknown, unknown> => {
                 const tries = tried?.externals?.[system.systemName]?.[op];
+                const spec = system.ops[op] as ExternalSystem.OpSpec;
                 const all: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
-                  ...(tries?.success ?? []).map((value) => Effect.succeed(revived(value))),
-                  ...(tries?.errors ?? []).map((value) => Effect.fail(revived(value))),
+                  ...(tries?.success ?? []).map((value) =>
+                    Effect.succeed(made(ExternalSystem.successSchema(spec), revived(value))),
+                  ),
+                  ...(tries?.errors ?? []).map((value) =>
+                    Effect.fail(made(ExternalSystem.errorSchema(spec), revived(value))),
+                  ),
                 ];
                 return all.length === 0
                   ? Effect.die(`${system.systemName}.${op} has no answer the engine tried`)
@@ -236,6 +254,11 @@ export const send = (
      * everything that reacts.
      */
     readonly through?: boolean;
+    /**
+     * The times the engine was given, in milliseconds after its clock starts: a sequence
+     * starts at the first. The engine's own times where left out.
+     */
+    readonly times?: ReadonlyArray<number>;
   },
 ): Effect.Effect<Sent> =>
   Effect.suspend(() => {
@@ -314,8 +337,13 @@ export const send = (
                 }
               });
             let at = 0;
+            // The engine starts a sequence at the first of its times, which need not be where
+            // a story's clock starts.
+            probed.advance((options.times?.length ? options.times : timesOf({}))[0]!);
             for (const step of steps) {
-              if (step === "reaction") {
+              // A reaction that is run whole reads as it does what it does.
+              if (step === "read" && !apart) continue;
+              if (step === "reaction" || step === "read") {
                 if (options.through) {
                   for (let round = 0; round < 16; round++) {
                     yield* control.drain;

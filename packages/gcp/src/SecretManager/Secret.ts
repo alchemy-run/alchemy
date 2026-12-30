@@ -12,6 +12,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { DeleteNotConfirmed } from "../Errors.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -393,7 +394,7 @@ const toAttrs = (secret: secretmanager.Secret, project: string, version?: string
     etag: secret.etag,
     topics: toTopics(secret.topics),
     rotation: toRotation(secret.rotation),
-    versionAliases: userAliases(secret.versionAliases),
+    versionAliases: userAliases(int64Strings(secret.versionAliases)),
     versionDestroyTtl: secret.versionDestroyTtl,
     version,
   };
@@ -454,7 +455,7 @@ const toCreateBody = (news: SecretProps, labels: Record<string, string>): secret
   ttl: news.expireTime === undefined ? news.ttl : undefined,
   topics: news.topics,
   rotation: news.rotation,
-  versionAliases: news.versionAliases,
+  versionAliases: int64Input(news.versionAliases),
   versionDestroyTtl: news.versionDestroyTtl,
 });
 
@@ -584,7 +585,10 @@ export const SecretProvider = () =>
         userAnnotations(current.annotations),
         desiredAnnotations,
       );
-      const aliasesChanged = !recordsEqual(userAliases(current.versionAliases), desiredAliases);
+      const aliasesChanged = !recordsEqual(
+        userAliases(int64Strings(current.versionAliases)),
+        desiredAliases,
+      );
       const topicsChanged = !topicsEqual(toTopics(current.topics), desiredTopics);
       const rotationChanged = !rotationEqual(toRotation(current.rotation), desiredRotation);
       const destroyTtlChanged = (current.versionDestroyTtl ?? "") !== (desiredDestroyTtl ?? "");
@@ -611,7 +615,7 @@ export const SecretProvider = () =>
         current = yield* secretmanager.patchProjectsSecrets({
           labels: desiredLabels,
           annotations: desiredAnnotations,
-          versionAliases: desiredAliases,
+          versionAliases: int64Input(desiredAliases),
           topics: desiredTopics,
           rotation: desiredRotation,
           versionDestroyTtl: desiredDestroyTtl,

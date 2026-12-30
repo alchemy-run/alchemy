@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { replaceSecurityGroupRules } from "../internal/SecurityGroupRules.ts";
 import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { SecurityGroupArn, SecurityGroupId, SecurityGroupRuleData } from "./SecurityGroup.ts";
@@ -176,6 +177,8 @@ export interface DefaultSecurityGroup extends Resource<
  * place, and removing a description clears it. Equivalent protocol names,
  * canonical CIDRs, rule order, and duplicate rules do not cause rule churn.
  * Duplicates with conflicting descriptions are rejected before any writes.
+ * New rules are authorized before old ones are revoked, unless both together
+ * exceed the group's quota, so replacing a rule doesn't interrupt traffic.
  * A rule with several source fields expands into one AWS rule per source.
  *
  * ### Restoring Default Inline Rules
@@ -299,24 +302,6 @@ export const DefaultSecurityGroupProvider = () =>
         } satisfies DefaultSecurityGroup["Attributes"];
       });
 
-      const toPermission = (rule: SecurityGroupRuleData): ec2.IpPermission => ({
-        IpProtocol: rule.ipProtocol,
-        FromPort: rule.fromPort,
-        ToPort: rule.toPort,
-        IpRanges: rule.cidrIpv4
-          ? [{ CidrIp: rule.cidrIpv4, Description: rule.description }]
-          : undefined,
-        Ipv6Ranges: rule.cidrIpv6
-          ? [{ CidrIpv6: rule.cidrIpv6, Description: rule.description }]
-          : undefined,
-        UserIdGroupPairs: rule.referencedGroupId
-          ? [{ GroupId: rule.referencedGroupId, Description: rule.description }]
-          : undefined,
-        PrefixListIds: rule.prefixListId
-          ? [{ PrefixListId: rule.prefixListId, Description: rule.description }]
-          : undefined,
-      });
-
       const desiredRules = Effect.fn(function* (rules: SecurityGroupRuleData[]) {
         if (
           rules.some(
@@ -373,22 +358,7 @@ export const DefaultSecurityGroupProvider = () =>
         );
         for (const [key, rule] of current) {
           const wanted = desired.get(key);
-          if (!wanted) {
-            const request = {
-              GroupId: groupId,
-              SecurityGroupRuleIds: [rule.SecurityGroupRuleId!],
-              DryRun: false,
-            };
-            yield* Effect.gen(function* () {
-              if (isEgress) yield* ec2.revokeSecurityGroupEgress(request);
-              else yield* ec2.revokeSecurityGroupIngress(request);
-            }).pipe(
-              Effect.catchTag(
-                ["InvalidPermission.NotFound", "InvalidSecurityGroupRuleId.NotFound"],
-                () => Effect.void,
-              ),
-            );
-          } else if ((wanted.description ?? "") !== (rule.Description ?? "")) {
+          if (wanted && (wanted.description ?? "") !== (rule.Description ?? "")) {
             yield* ec2
               .modifySecurityGroupRules({
                 GroupId: groupId,
@@ -415,24 +385,17 @@ export const DefaultSecurityGroupProvider = () =>
               );
           }
         }
-        for (const [key, rule] of desired) {
-          if (current.has(key)) continue;
-          const request = {
-            GroupId: groupId,
-            IpPermissions: [toPermission(rule)],
-            DryRun: false,
-          };
-          yield* (
-            isEgress
-              ? ec2.authorizeSecurityGroupEgress(request)
-              : ec2.authorizeSecurityGroupIngress(request)
-          ).pipe(
-            // Re-observe a racing authorization rather than assuming its description.
-            Effect.catchTag("InvalidPermission.Duplicate", () =>
-              Effect.fail(new DefaultSecurityGroupRulesNotConverged({ groupId })),
-            ),
-          );
-        }
+        yield* replaceSecurityGroupRules({
+          groupId,
+          isEgress,
+          added: [...desired].filter(([key]) => !current.has(key)).map(([, rule]) => rule),
+          removed: [...current].filter(([key]) => !desired.has(key)).map(([, rule]) => rule),
+        }).pipe(
+          // Re-observe a racing authorization rather than assuming its description.
+          Effect.catchTag("InvalidPermission.Duplicate", () =>
+            Effect.fail(new DefaultSecurityGroupRulesNotConverged({ groupId })),
+          ),
+        );
       });
 
       return {

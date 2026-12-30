@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -152,14 +153,16 @@ export type FeatureOnlineStoresFeatureView = Resource<
     bigQuerySource: aiplatform.GoogleCloudAiplatformV1FeatureViewBigQuerySource | undefined;
     /** Feature Registry source. */
     featureRegistrySource:
-      | aiplatform.GoogleCloudAiplatformV1FeatureViewFeatureRegistrySource
+      | Int64Strings<aiplatform.GoogleCloudAiplatformV1FeatureViewFeatureRegistrySource>
       | undefined;
     /** Vertex RAG source. */
-    vertexRagSource: aiplatform.GoogleCloudAiplatformV1FeatureViewVertexRagSource | undefined;
+    vertexRagSource:
+      | Int64Strings<aiplatform.GoogleCloudAiplatformV1FeatureViewVertexRagSource>
+      | undefined;
     /** Sync config. */
     syncConfig: aiplatform.GoogleCloudAiplatformV1FeatureViewSyncConfig | undefined;
     /** Vector index config. */
-    indexConfig: aiplatform.GoogleCloudAiplatformV1FeatureViewIndexConfig | undefined;
+    indexConfig: Int64Strings<aiplatform.GoogleCloudAiplatformV1FeatureViewIndexConfig> | undefined;
     /** Optimized replica config. */
     optimizedConfig: aiplatform.GoogleCloudAiplatformV1FeatureViewOptimizedConfig | undefined;
     /** Service agent type. */
@@ -276,10 +279,10 @@ const toAttrs = (view: aiplatform.GoogleCloudAiplatformV1FeatureView, project: s
     location: parsed.location,
     labels: userLabels(view.labels),
     bigQuerySource: view.bigQuerySource,
-    featureRegistrySource: view.featureRegistrySource,
-    vertexRagSource: view.vertexRagSource,
+    featureRegistrySource: int64Strings(view.featureRegistrySource),
+    vertexRagSource: int64Strings(view.vertexRagSource),
     syncConfig: view.syncConfig,
-    indexConfig: view.indexConfig,
+    indexConfig: int64Strings(view.indexConfig),
     optimizedConfig: view.optimizedConfig,
     serviceAgentType: view.serviceAgentType,
     serviceAccountEmail: view.serviceAccountEmail,
@@ -448,10 +451,10 @@ export const FeatureOnlineStoresFeatureViewProvider = () =>
           .createProjectsLocationsFeatureOnlineStoresFeatureViews({
             labels: desiredLabels,
             bigQuerySource: news.bigQuerySource,
-            featureRegistrySource: news.featureRegistrySource,
-            vertexRagSource: news.vertexRagSource,
+            featureRegistrySource: int64Input(news.featureRegistrySource),
+            vertexRagSource: int64Input(news.vertexRagSource),
             syncConfig: news.syncConfig,
-            indexConfig: news.indexConfig,
+            indexConfig: int64Input(news.indexConfig),
             optimizedConfig: news.optimizedConfig,
             serviceAgentType: news.serviceAgentType,
             parent,
@@ -477,7 +480,7 @@ export const FeatureOnlineStoresFeatureViewProvider = () =>
         !specifiedEquals(news.bigQuerySource, current.bigQuerySource);
       const registryChanged =
         news.featureRegistrySource !== undefined &&
-        !specifiedEquals(news.featureRegistrySource, current.featureRegistrySource);
+        !specifiedEquals(news.featureRegistrySource, int64Strings(current.featureRegistrySource));
       const syncChanged =
         news.syncConfig !== undefined &&
         stablePrunedJson(current.syncConfig) !== stablePrunedJson(news.syncConfig);
@@ -509,7 +512,7 @@ export const FeatureOnlineStoresFeatureViewProvider = () =>
           .patchProjectsLocationsFeatureOnlineStoresFeatureViews({
             labels: desiredLabels,
             bigQuerySource: news.bigQuerySource,
-            featureRegistrySource: news.featureRegistrySource,
+            featureRegistrySource: int64Input(news.featureRegistrySource),
             syncConfig: news.syncConfig,
             optimizedConfig: news.optimizedConfig,
             serviceAgentType: news.serviceAgentType,

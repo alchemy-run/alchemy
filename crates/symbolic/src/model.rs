@@ -75,14 +75,32 @@ pub struct Request {
     /// Whether to prove what can be proved: the rules an aggregate declares of itself.
     #[serde(default = "yes")]
     pub proofs: bool,
+    /// How many of the calls of each handler and each rule a search makes to write down,
+    /// with what each was given and what it gave: for holding them to the code as it runs.
+    #[serde(default)]
+    pub samples: usize,
     /// The ways of proving to try, each by its name in `prove::PASSES`: all of them, left
     /// out. For holding each to what it proves by itself.
     pub passes: Option<Vec<String>>,
+    /// Ways of proving to try each by itself as well, once every rule has been: the report
+    /// says which rules each proves. For holding each to that without asking for it apart.
+    #[serde(default)]
+    pub alone: Vec<String>,
+    /// How it is found which rules nobody declared a proof leans on. Left out, the solver
+    /// says with each answer which it used, and nothing is proved again unless it named
+    /// one. `proved` proves everything again with them left out, whatever the solver
+    /// named: for holding the first to the second.
+    pub leans: Option<String>,
     /// Take whole numbers to stay ones JavaScript holds exactly where no step is shown to
     /// keep them so. Left out, a rule of an aggregate whose numbers are not shown to stay
-    /// exact is not proved: the proof would be of numbers the real code does not have.
+    /// exact says so of its proof, or with `strict` is not proved.
     #[serde(default)]
     pub exact: bool,
+    /// Prove nothing that leans on that: a rule that holds only of whole numbers that are
+    /// exact is not proved, and is searched for with the most that is. Left out, such a rule
+    /// is proved, and says so.
+    #[serde(default)]
+    pub strict: bool,
     /// The solver's program. Left out, it is the one this program carries, then `z3` on
     /// the path, then `fallback`.
     pub solver: Option<String>,
@@ -135,10 +153,19 @@ pub struct AnswerShapes {
 #[derive(Deserialize, Clone, PartialEq)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Type {
-    String,
+    /// A text, and how long its schema holds it to be, in the halves of sixteen bits that
+    /// JavaScript counts.
+    String {
+        min: Option<usize>,
+        max: Option<usize>,
+    },
     Bool,
     Null,
     Undef,
+    /// A field that may not be there at all: said only of a field, in a union with what it is
+    /// where it is there. One that is there and holds `undefined` is `Undef`, and is not the
+    /// same to a spread, or to `Object.keys`.
+    Absent,
     Lit {
         value: serde_json::Value,
     },
@@ -152,6 +179,15 @@ pub enum Type {
         max: Option<f64>,
         xmin: Option<f64>,
         xmax: Option<f64>,
+    },
+    /// A `BigDecimal`: a proof reads it as the exact number it is, and its scale.
+    Decimal,
+    /// A `bigint`, and the bounds its schema holds it to, each a whole number written out.
+    Big {
+        min: Option<String>,
+        max: Option<String>,
+        xmin: Option<String>,
+        xmax: Option<String>,
     },
     Struct {
         fields: indexmap::IndexMap<String, Type>,
@@ -169,6 +205,11 @@ pub enum Type {
     },
     /// Something a proof does not read: nothing is proved of an aggregate that holds one.
     Any,
+}
+
+impl Type {
+    /// Any text at all.
+    pub const TEXT: Type = Type::String { min: None, max: None };
 }
 
 /// The most things tried of one aggregate that nobody wrote: see where they are made.
@@ -329,8 +370,16 @@ pub struct CommandRequest {
 #[derive(Deserialize)]
 pub struct PolicyRequest {
     pub name: String,
-    /// The aggregate whose events it reacts to.
-    pub from: String,
+    /// The aggregates and views whose events it reacts to.
+    pub from: Vec<String>,
+    /// Those of them keyed as it is: an event from one goes to the key of its instance.
+    #[serde(default)]
+    pub own: Vec<String>,
+    /// The aggregate its keys are instances of: none where a value keys it.
+    pub key: Option<String>,
+    /// It says what its keys are: one that does not has a key for each source instance.
+    #[serde(default)]
+    pub keyed: bool,
     /// The events it reacts to, each by its class's name.
     pub on: Vec<String>,
 }
@@ -397,10 +446,22 @@ pub struct Command {
     pub fields: Vec<(Sym, Vec<Value>)>,
 }
 
+/// What a policy does about the events of one of its sources: a policy with several is here
+/// once for each, all of one name.
 pub struct Reaction {
     pub name: Sym,
     pub from: Sym,
+    /// It is one of several of its name.
+    pub split: bool,
     pub on: Vec<Sym>,
+    /// It says what its keys are: one that does not has a key for each source instance.
+    pub keyed: bool,
+    /// The aggregate its keys are instances of: none where a value keys it.
+    pub key: Option<Sym>,
+    /// Its source is keyed as it is.
+    pub own: bool,
+    /// Which key each event goes to, where it is not its source's own.
+    pub key_of: Arc<Obj>,
     /// What handles an event: the function its Layer was built with.
     pub handler: Value,
 }
@@ -438,6 +499,15 @@ pub struct View {
     pub key_of: Arc<Obj>,
     /// The tags of the events it declares it emits.
     pub declared: Option<Vec<Sym>>,
+}
+
+/// How what a view tells of an event turns on what it was given first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Telling {
+    /// It emits something else.
+    Otherwise,
+    /// It emits the same, holding something else.
+    Holding,
 }
 
 pub struct Projection {
@@ -487,6 +557,11 @@ pub struct Model {
     /// The aggregates, decisions and sagas that can come to something a rule still open
     /// reads: a search sends nothing to any other. Everything, left out.
     pub relevant: Option<Vec<Sym>>,
+    /// The commands callers send, each by what a report shows of it: all of them, left out.
+    pub sent: Option<Vec<String>>,
+    /// The states a proof failed from: a search says whether each is reached, and what the
+    /// fields of its aggregate held.
+    pub watch: Vec<Watch>,
     pub faults: Faults,
     pub walks: usize,
     pub seed: u64,
@@ -514,10 +589,18 @@ pub struct Model {
     pub histories: Vec<Sym>,
     /// Some code reads a `version`: each instance keeps how many events it has recorded.
     pub versioned: bool,
+    /// How many calls of each handler and rule to write down: see `Request.samples`.
+    pub samples: usize,
     /// The views some policy or saga reads, each with what reads it. A platform gives a view
     /// an event a moment after it is recorded, so what reads one of these can read it as it
     /// was before: a search has such a view catch up as a step of its own.
     pub lagged: Vec<(Sym, Vec<Sym>)>,
+    /// The views that can hold something else where they are given what two instances
+    /// recorded the other way round: see `prove::unordered`.
+    pub unordered: Vec<Sym>,
+    /// The views that hold the same either way, and tell a projection something else on the
+    /// way there: see `prove::telling`.
+    pub telling: Vec<(Sym, Telling)>,
     /// The times a command can be handled at: one where nothing in the model reads the time.
     pub times: Vec<f64>,
 }
@@ -540,6 +623,230 @@ pub struct RuleReport {
     /// found: what is not shown to keep it, or what of the model the proof does not follow.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unproved: Option<String>,
+    /// The same as data: what kind of reason, what was being run, the state and the input
+    /// the solver gave, and what would change it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<Why>,
+    /// What a search saw break it: said in `why`.
+    #[serde(skip)]
+    pub fault: Option<Fault>,
+    /// It is `proved`, and only with these taken of the state a command finds: rules nobody
+    /// declared, that the engine tried or the solver found. Each is one a proof needs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inferred: Vec<Suggested>,
+    /// It is `proved` of whole numbers that stay ones JavaScript holds exactly, and a
+    /// command can take one past them: what the proof takes for granted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub given: Option<&'static str>,
+}
+
+/// Code the engine did not run.
+#[derive(Serialize, Clone)]
+pub struct NotRun {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// What it is: `the operator **`.
+    pub code: String,
+    /// `throws`: the real code throws there too, so it is the model that is at fault.
+    /// `unsupported`: the engine has no way to run it, and the real code may be right.
+    /// `left-out`: a part of the model no search was given what it needs for.
+    pub kind: &'static str,
+    /// The rule that reads it, where it is a rule that did not run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// What to do about it.
+    pub instead: String,
+}
+
+/// Where in the model's files a piece of code is.
+#[derive(Serialize, Clone, PartialEq)]
+pub struct At {
+    pub file: String,
+    pub line: u32,
+    /// The code, in a few words: `.length`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub code: String,
+}
+
+/// A state and an input a rule is not kept from.
+#[derive(Serialize, Clone, Default)]
+pub struct Example {
+    /// The command, decision or rewrite that was being run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// The way through it: `records Paid`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub way: Option<String>,
+    /// Each field of the state the solver named, with its value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<serde_json::Value>,
+    /// Each field of the command it named.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<serde_json::Value>,
+}
+
+/// What broke a rule, where a search saw it break.
+#[derive(Clone)]
+pub enum Fault {
+    /// A command one instance took: what it held before and after, and what it recorded.
+    Step {
+        /// The instance, or nothing for a decision, which is given several.
+        id: Option<Arc<str>>,
+        before: Value,
+        after: Value,
+        /// Nothing where what was recorded was rewritten.
+        command: Option<Value>,
+        events: Vec<Value>,
+    },
+    /// What was held once a sequence ended: each instance or view the rule was given, under
+    /// what it is known by.
+    Held(Vec<(String, Value)>),
+}
+
+/// Why a rule is broken, or is not proved, as data.
+#[derive(Serialize, Clone, Default)]
+pub struct Why {
+    /// `not-inductive`, `schema-not-kept`, `starts-false`, `not-followed`,
+    /// `unbounded-whole-number`, `solver-gave-up`, `unreached` for what the model says can
+    /// happen, or `broken`.
+    pub reason: &'static str,
+    #[serde(flatten)]
+    pub example: Example,
+    /// For a rule that is broken, what it is false of: the state the command left, or each
+    /// instance and view it was given, under what it is known by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<serde_json::Value>,
+    /// The instance that took the last command, by its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The rule itself: where it is written, and as what, where that is one expression.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<At>,
+    /// Whether a search reached the state: `true` with the commands that get there,
+    /// `false` where the search reached every model there is and it was none of them.
+    /// Nothing where the search stopped before that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reached: Option<bool>,
+    /// The commands that reach the state, where a search did.
+    #[serde(rename = "reachedBy", skip_serializing_if = "Vec::is_empty")]
+    pub reached_by: Vec<String>,
+    /// The values each field of the aggregate's state took in the search: the first few,
+    /// and for a number the least and the most.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen: Option<serde_json::Value>,
+    /// How many models the search that says so reached, and whether those are all there are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub searched: Option<Searched>,
+    /// The code a proof does not follow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<At>,
+    /// The rules nobody declared that were tried of the aggregate, and whether each is kept.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tried: Vec<Tried>,
+    /// What would change it, the likeliest first.
+    pub fixes: Vec<Fix>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Searched {
+    pub states: usize,
+    /// No sequence of any length leaves a model that was not reached.
+    pub complete: bool,
+    /// The most commands in a sequence, where the request named one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u32>,
+}
+
+/// A rule nobody declared, that the engine tried.
+#[derive(Serialize, Clone)]
+pub struct Tried {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// Every command keeps it, together with the rest that are kept.
+    pub kept: bool,
+}
+
+/// A rule to declare, as source.
+#[derive(Serialize, Clone)]
+pub struct Suggested {
+    /// The aggregate to declare it under, in its `invariants`.
+    pub aggregate: String,
+    /// A name for it, made from what it says. None for one the solver found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The rule as TypeScript: `(wallet) => wallet.held <= wallet.balance`. None where it
+    /// could not be written so, or where the rule written out did not carry the proof.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// `guess`: a simple thing tried of whole numbers. `kind`: a declared rule said of
+    /// another kind of state. `solver`: what the solver found the rule rests on.
+    pub from: &'static str,
+    /// What breaks the rule where this is not taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub without: Option<Example>,
+}
+
+/// One thing that would change how a rule stands.
+#[derive(Serialize, Clone)]
+#[serde(tag = "fix", rename_all = "kebab-case")]
+pub enum Fix {
+    /// Declare a rule of the aggregate: the one given, or one that rules out `state`.
+    Declare {
+        aggregate: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rule: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        excludes: Option<serde_json::Value>,
+    },
+    /// Give a field of a command a most.
+    Bound {
+        command: String,
+        field: String,
+        /// `Schema.isLessThanOrEqualTo(4294967296)`.
+        check: String,
+    },
+    /// Write the code another way.
+    Rewrite {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at: Option<At>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        instead: Option<String>,
+    },
+    /// Search further: the option of `Verify.model` to change.
+    Search { option: &'static str },
+    /// Start an instance where the rule holds.
+    Initial { aggregate: String },
+    /// Install a solver, or give it longer.
+    Solver,
+    /// Have a command refused where it breaks the rule, or what it records leave another
+    /// state: where the command is decided.
+    Refuse {
+        command: String,
+        by: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at: Option<At>,
+    },
+    /// Change what the last thing to happen does, or what reacts to it.
+    React { step: String },
+    /// Add what is missing: nothing is left to react, and what has to be so in the end is not.
+    Settle,
+    /// Send this from the state named, which is reached: it breaks the rule, or the code
+    /// does something there the proof does not follow.
+    Try {
+        command: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        input: Option<serde_json::Value>,
+    },
+    /// Change the rule, where the business allows what breaks it.
+    Relax {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at: Option<At>,
+    },
 }
 
 /// How much a run's proofs asked.
@@ -570,6 +877,10 @@ pub struct Report {
     /// What the request chose to leave out, such as what an operator runs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<String>,
+    /// The same as data: each with the file and the line it is at, and what to write
+    /// instead where that is known.
+    #[serde(rename = "notRun", skip_serializing_if = "Vec::is_empty")]
+    pub not_run: Vec<NotRun>,
     /// How many questions the proofs came to, and how many of them the solver was asked:
     /// the rest were asked before, in this run or one whose answers were kept.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -580,10 +891,17 @@ pub struct Report {
     /// The rules a proof settled that a search then broke: each stands `broken`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refuted: Vec<String>,
+    /// The rules each way of proving the request names in `alone` proves by itself.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub alone: BTreeMap<String, Vec<String>>,
     /// What a search sends: each command a caller can send with the values tried for each
     /// of its fields, and who sends them.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub tried: serde_json::Value,
+    /// Calls of the model's handlers and rules a search made, each with what it was given
+    /// and what it gave, where the request asks for some.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<serde_json::Value>,
     /// What the commands sent came to, where the request asks: each event a command
     /// recorded, each rejection it was refused with and each state an instance came to be
     /// in, with the shortest sequence found that gets there.
@@ -591,6 +909,60 @@ pub struct Report {
     pub reach: Option<Reach>,
     #[serde(skip)]
     pub reached: Vec<Reached>,
+    /// What the search saw of each state it was asked to watch for: see `Model::watch`.
+    #[serde(skip)]
+    pub watched: Vec<Watched>,
+}
+
+/// A state a proof failed from, for a search to say whether it is reached: the aggregate,
+/// and each field of its state the solver named. With `exact`, every field it named is one
+/// a search can hold a state against.
+pub struct Watch {
+    pub aggregate: Sym,
+    pub state: Vec<(Sym, Value)>,
+    pub exact: bool,
+    /// The state as a report says it.
+    pub said: serde_json::Value,
+}
+
+/// What a search saw of a state it watched for.
+#[derive(Clone, Default)]
+pub struct Watched {
+    /// The commands that reach it, where some sequence did.
+    pub met: Option<Vec<String>>,
+    /// What each field of the aggregate's state held, in the models reached.
+    pub seen: Vec<(Sym, Seen)>,
+}
+
+/// The values one field took: the first few, and the least and the most of its numbers.
+#[derive(Clone, Default)]
+pub struct Seen {
+    pub values: Vec<Value>,
+    pub more: bool,
+    pub least: Option<f64>,
+    pub most: Option<f64>,
+}
+
+/// The most values of one field that are kept to be said.
+pub const SEEN: usize = 12;
+
+impl Seen {
+    pub fn note(&mut self, value: &Value) {
+        if let Value::Num(number) = value
+            && !number.is_nan()
+        {
+            self.least = Some(self.least.map_or(*number, |least| least.min(*number)));
+            self.most = Some(self.most.map_or(*number, |most| most.max(*number)));
+        }
+        if self.values.contains(value) {
+            return;
+        }
+        if self.values.len() < SEEN {
+            self.values.push(value.clone());
+        } else {
+            self.more = true;
+        }
+    }
 }
 
 /// What a search of everything the callers can send came to.
@@ -782,7 +1154,10 @@ fn field(program: &Program, obj: &Obj, name: &str) -> Value {
 /// A command as a request describes it: its class, and the values to try for each field.
 fn command_of(program: &Program, command: &CommandRequest, source: &str) -> Result<Command, String> {
     let Some(class) = program.names.find(&command.name) else {
-        return Err(format!("{source} declares no command {}", command.name));
+        return Err(format!(
+            "{source} declares no command {}: export its class from there, or from a file it imports",
+            command.name
+        ));
     };
     let Some(declared) = program
         .module
@@ -807,15 +1182,15 @@ fn command_of(program: &Program, command: &CommandRequest, source: &str) -> Resu
             .fields
             .iter()
             .map(|(name, values)| {
-                (
+                Ok((
                     program.names.find(name).unwrap(),
                     values
                         .iter()
-                        .map(|value| value_of(value, &program.names))
-                        .collect(),
-                )
+                        .map(|value| value_of(value, program))
+                        .collect::<Result<_, _>>()?,
+                ))
             })
-            .collect(),
+            .collect::<Result<_, String>>()?,
     })
 }
 
@@ -909,29 +1284,76 @@ pub fn unwritable(json: &serde_json::Value) -> Option<f64> {
     }
 }
 
-fn value_of(json: &serde_json::Value, names: &Names) -> Value {
-    match json {
+/// A value of the request: a whole number of any size is written `{"$bigint": "12"}`, and
+/// something the library makes as the call that makes it, `{"$library": ["BigDecimal",
+/// "make"], "args": [...]}`, which the library's own code is run for.
+fn value_of(json: &serde_json::Value, program: &Program) -> Result<Value, String> {
+    let names = &program.names;
+    Ok(match json {
         serde_json::Value::String(text) => Value::str(text),
         serde_json::Value::Bool(value) => Value::Bool(*value),
         serde_json::Value::Number(number) => Value::Num(number.as_f64().unwrap_or(f64::NAN)),
-        serde_json::Value::Array(items) => {
-            Value::Arr(Arc::new(items.iter().map(|item| value_of(item, names)).collect()))
-        }
-        serde_json::Value::Object(fields) if unwritable(json).is_some() => {
-            let _ = fields;
+        serde_json::Value::Array(items) => Value::Arr(Arc::new(
+            items
+                .iter()
+                .map(|item| value_of(item, program))
+                .collect::<Result<_, _>>()?,
+        )),
+        serde_json::Value::Object(_) if unwritable(json).is_some() => {
             Value::Num(unwritable(json).unwrap_or(f64::NAN))
         }
+        serde_json::Value::Object(fields)
+            if fields.len() == 1 && fields.get("$bigint").is_some_and(|digits| digits.is_string()) =>
+        {
+            let digits = fields["$bigint"].as_str().unwrap_or_default();
+            Value::big(
+                digits
+                    .parse()
+                    .map_err(|_| format!("{digits} is no whole number"))?,
+            )
+        }
+        serde_json::Value::Object(fields) if fields.contains_key("$library") => {
+            let call = fields["$library"]
+                .as_array()
+                .and_then(|call| match call.as_slice() {
+                    [module, member] => Some((module.as_str()?, member.as_str()?)),
+                    _ => None,
+                })
+                .ok_or("a value made by the library names no module and function")?;
+            let function = program
+                .library_of(names.met(call.0), names.met(call.1))
+                .and_then(Result::ok)
+                .ok_or_else(|| format!("the engine has no {}.{}", call.0, call.1))?;
+            match fields.get("args") {
+                None => function,
+                Some(serde_json::Value::Array(args)) => {
+                    let args = args
+                        .iter()
+                        .map(|arg| value_of(arg, program))
+                        .collect::<Result<_, _>>()?;
+                    program
+                        .call(&function, args, 0, &mut None)
+                        .map_err(|_| format!("{}.{} of what it was given does not run", call.0, call.1))?
+                }
+                Some(_) => return Err(format!("{}.{} is given no list", call.0, call.1)),
+            }
+        }
         serde_json::Value::Object(fields) => {
-            let mut fields: Vec<(Sym, Value)> = fields
-                .iter()
-                .filter_map(|(name, value)| names.find(name).map(|name| (name, value_of(value, names))))
-                .collect();
+            let mut made: Vec<(Sym, Value)> = Vec::with_capacity(fields.len());
+            for (name, value) in fields {
+                if let Some(name) = names.find(name) {
+                    made.push((name, value_of(value, program)?));
+                }
+            }
             // In the order it was written in, as the request gives it.
-            fields.dedup_by_key(|(name, _)| *name);
-            Value::Obj(Arc::new(Obj { class: None, fields }))
+            made.dedup_by_key(|(name, _)| *name);
+            Value::Obj(Arc::new(Obj {
+                class: None,
+                fields: made,
+            }))
         }
         serde_json::Value::Null => Value::Null,
-    }
+    })
 }
 
 /// Every name a value of the request holds is one the program can look up.
@@ -1050,7 +1472,19 @@ impl Model {
         names.of("aggregate");
         names.of("state");
         names.of("events");
-        let program = Program::new(names, module);
+        let mut program = Program::new(names, module);
+        for aggregate in &request.aggregates {
+            let events = aggregate.events.iter().map(|one| (&one.name, Some(&one.input)));
+            let commands = aggregate
+                .commands
+                .iter()
+                .map(|one| (&one.name, one.input.as_ref()));
+            for (name, shape) in events.chain(commands) {
+                if let (Some(class), Some(shape)) = (program.names.find(name), shape) {
+                    program.shapes.insert(class, shape.clone());
+                }
+            }
+        }
         let stopped = |stop: Stop, what: &str| match stop {
             Stop::Unread(unread) => program.place(&unread),
             _ => format!("{what} does not build"),
@@ -1061,11 +1495,16 @@ impl Model {
                 .find(name)
                 .and_then(|sym| program.module.classes.get(&sym));
             let Some(expr) = class.and_then(|declared| declared.definition.as_ref()) else {
-                return Err(format!("{} declares no {name}", request.source));
+                return Err(format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ));
             };
             // Only what an engine runs is built: a schema is declared with much it never reads.
             let Expr::Object(fields) = expr else {
-                return Err(format!("{name} is declared with something that is no object"));
+                return Err(format!(
+                    "{name} is declared with something that is no object: write its definition where it is declared, `{{ … }}`"
+                ));
             };
             let read = |key: Sym| {
                 matches!(
@@ -1123,7 +1562,7 @@ impl Model {
             let defined = definition(&requested.name)?;
             let Value::Obj(evolve) = field(&program, &defined, "evolve") else {
                 return Err(format!(
-                    "{} has no evolve written where it is declared",
+                    "{} has no evolve written where it is declared: write `evolve: {{ … }}` in its definition, with a function for each event",
                     requested.name
                 ));
             };
@@ -1182,7 +1621,10 @@ impl Model {
                 .find(name)
                 .and_then(|sym| program.module.layers.get(&sym))
             else {
-                return Err(format!("{} has no {name}.toLayer(...)", request.source));
+                return Err(format!(
+                    "{} has no {name}.toLayer(...): write its handler as one, in the file `source` names or one it imports",
+                    request.source
+                ));
             };
             let built = program
                 .eval(layer, &Env::default(), &mut None)
@@ -1202,30 +1644,80 @@ impl Model {
             }
         };
         let mut policies = Vec::new();
+        let mut astray: Vec<String> = Vec::new();
         for requested in &request.policies {
             let sym = |name: &str| {
                 program
                     .names
                     .find(name)
-                    .ok_or_else(|| format!("{} declares no {name}", request.source))
+                    .ok_or_else(|| format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ))
             };
-            policies.push(Reaction {
-                name: sym(&requested.name)?,
-                from: sym(&requested.from)?,
-                on: requested
+            let name = sym(&requested.name)?;
+            let mut handler = handler(&requested.name);
+            let key = requested.key.as_ref().and_then(|key| program.names.find(key));
+            let mut key_of = Arc::new(Obj {
+                class: None,
+                fields: Vec::new(),
+            });
+            if requested.keyed {
+                match definition(&requested.name).map(|defined| field(&program, &defined, "keyOf")) {
+                    Ok(Value::Obj(routes)) => key_of = routes,
+                    Ok(Value::Undef) => {}
+                    // Which events it takes one at a time is not known: it is not run.
+                    other => {
+                        let why = other
+                            .err()
+                            .unwrap_or_else(|| "its keyOf is no object".to_string());
+                        astray.push(format!("{} is left out: {why}", requested.name));
+                        handler = Value::Undef;
+                    }
+                }
+            }
+            for from in &requested.from {
+                let recorded = request.aggregates.iter().find(|one| one.name == *from);
+                if recorded.is_none() && !request.views.iter().any(|one| one.name == *from) {
+                    astray.push(format!(
+                        "{} is left out: it reacts to {from}, which is no aggregate or view of the model",
+                        requested.name
+                    ));
+                    continue;
+                }
+                let on = requested
                     .on
                     .iter()
-                    .map(|name| sym(name))
-                    .collect::<Result<_, _>>()?,
-                handler: handler(&requested.name),
-            });
+                    // An event one source of several does not record comes from another.
+                    .filter(|class| {
+                        requested.from.len() == 1
+                            || recorded.is_none_or(|one| one.events.iter().any(|event| event.name == **class))
+                    })
+                    .map(|class| sym(class))
+                    .collect::<Result<_, _>>()?;
+                policies.push(Reaction {
+                    name,
+                    from: sym(from)?,
+                    split: requested.from.len() > 1,
+                    on,
+                    keyed: requested.keyed,
+                    key,
+                    own: requested.own.contains(from),
+                    key_of: key_of.clone(),
+                    handler: handler.clone(),
+                });
+            }
         }
         let mut sagas = Vec::new();
         let mut unstarted: Vec<String> = Vec::new();
+        unstarted.append(&mut astray);
         let mut left: Vec<String> = Vec::new();
         for name in &request.sagas {
             let Some(sym) = program.names.find(name) else {
-                return Err(format!("{} declares no {name}", request.source));
+                return Err(format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ));
             };
             // A saga nothing in the model starts is one an operator starts.
             let started = program
@@ -1269,7 +1761,10 @@ impl Model {
             program
                 .names
                 .find(name)
-                .ok_or_else(|| format!("{} declares no {name}", request.source))
+                .ok_or_else(|| format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ))
         };
         let mut decisions = Vec::new();
         for requested in &request.decisions {
@@ -1414,17 +1909,14 @@ impl Model {
         let mut externals = Vec::new();
         for (system, operations) in &request.externals {
             for (operation, answers) in operations {
-                let read = |values: &[serde_json::Value]| -> Vec<Value> {
-                    values
-                        .iter()
-                        .map(|value| value_of(value, &program.names))
-                        .collect()
+                let read = |values: &[serde_json::Value]| -> Result<Vec<Value>, String> {
+                    values.iter().map(|value| value_of(value, &program)).collect()
                 };
                 externals.push((
                     sym(system)?,
                     program.names.find(operation).unwrap(),
-                    read(&answers.success),
-                    read(&answers.errors),
+                    read(&answers.success)?,
+                    read(&answers.errors)?,
                 ));
             }
         }
@@ -1508,16 +2000,14 @@ impl Model {
             .iter()
             .filter_map(|(name, values)| {
                 program.names.find(name).map(|sym| {
-                    (
-                        sym,
-                        values
-                            .iter()
-                            .map(|value| value_of(value, &program.names))
-                            .collect(),
-                    )
+                    values
+                        .iter()
+                        .map(|value| value_of(value, &program))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map(|values| (sym, values))
                 })
             })
-            .collect();
+            .collect::<Result<_, String>>()?;
         // Time passing changes nothing where nothing reads it: it is not searched then.
         let reads = |handlers: &Obj, from: usize| {
             handlers
@@ -1778,11 +2268,14 @@ impl Model {
                         .filter_map(|(name, values)| {
                             let values = values
                                 .iter()
-                                .map(|value| value_of(value, &program.names))
-                                .collect();
-                            program.names.find(name).map(|name| (name, values))
+                                .map(|value| value_of(value, &program))
+                                .collect::<Result<Vec<_>, _>>();
+                            program
+                                .names
+                                .find(name)
+                                .map(|name| values.map(|values| (name, values)))
                         })
-                        .collect(),
+                        .collect::<Result<_, String>>()?,
                     handlers: match field(&program, &defined, "events") {
                         Value::Obj(handlers) => handlers,
                         _ => Arc::new(Obj {
@@ -1851,6 +2344,8 @@ impl Model {
         Ok(Model {
             run_rewrites: request.run_rewrites,
             replayed,
+            unordered: Vec::new(),
+            telling: Vec::new(),
             rewritten,
             checker: request.checker.clone().unwrap_or_else(|| "warpspec".to_string()),
             compactions,
@@ -1863,6 +2358,7 @@ impl Model {
                 .collect(),
             histories,
             versioned: program.module.versioned,
+            samples: request.samples,
             lagged: views
                 .iter()
                 .map(|view| {
@@ -1903,6 +2399,8 @@ impl Model {
             reach: false,
             settled: Vec::new(),
             relevant: None,
+            sent: None,
+            watch: Vec::new(),
         })
     }
 }

@@ -4,7 +4,7 @@ import type * as blob from "@distilled.cloud/azure/storage-blob";
 /**
  * Errors a blob container client operation can fail with: the typed
  * `@distilled.cloud/azure/storage-blob` errors, e.g.
- * `SchemaRegistryStorageAccessDenied` (`AuthorizationPermissionMismatch`)
+ * `StorageAuthorizationFailure` (`AuthorizationPermissionMismatch`)
  * while a new role assignment propagates.
  */
 export type BlobContainerError =

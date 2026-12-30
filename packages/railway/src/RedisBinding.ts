@@ -59,9 +59,9 @@ export const makeRedisBinding = <Client>(options: { makeClient: (url: Url) => Cl
           // reference. Same Output-in-env pattern as ConnectPostgres.
           yield* host.bind`${redis}`({
             env: {
-              [REDIS_URL_ENV]: Output.map(
-                Output.asOutput(redis.name as Output.Output<string>),
-                (name) => `\${{${name}.${REDIS_URL_ENV}}}`,
+              [REDIS_URL_ENV]: (redis.name as Output.Output<string>).pipe(
+                Output.asOutput,
+                Output.map((name) => `\${{${name}.${REDIS_URL_ENV}}}`),
               ),
             },
           });

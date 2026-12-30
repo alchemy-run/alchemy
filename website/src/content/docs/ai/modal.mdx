@@ -1,11 +1,11 @@
 ---
 title: Modal
-description: Run a harness's sandboxes on Modal with AIModal.Sandboxes, each started from a Modal image and named by its key. Modal has no pause, so an idle sandbox ends.
+description: Run a harness's sandboxes on Modal with AIModal.Sandboxes, each started from a Modal image and named by its key. Modal has no pause, so an idle sandbox ends; AIModal.VolumeWorkspaces, SnapshotWorkspaces and BucketWorkspaces keep its files.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
 
-Run a harness's [sandboxes](/ai/sandboxes) on [Modal](/modal). Each sandbox starts from a Modal image. Modal has no pause: an idle sandbox ends, and its files with it.
+Run a harness's [sandboxes](/ai/sandboxes) on [Modal](/modal). Each sandbox starts from a Modal image. Modal has no pause: an idle sandbox ends, and its files with it unless a Volume, a snapshot or a bucket keeps them.
 
 ## Install
 
@@ -62,9 +62,102 @@ const Base = Effect.gen(function* () {
 +}).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
+## Keep a sandbox's files
+
+A sandbox's own disk goes when Modal ends it. `AIModal.VolumeWorkspaces` keeps each sandbox's files on a [Modal Volume](/modal/storage/volumes) instead, which lasts until you delete it:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+-import * as AI from "@alchemy.run/ai";
+import * as AIModal from "@alchemy.run/ai/Modal";
+import * as Modal from "@alchemy.run/modal";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+const Base = Effect.gen(function* () {
+  const app = yield* Modal.App("App", {});
+  return yield* Modal.Image("Base", {
+    app,
+    image: "node:22-bookworm",
+  });
+});
+
++const Files = Modal.Volume("MyWorkspaces", {});
++
+-export const Sandbox = AIModal.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
++export const Sandbox = AIModal.Sandboxes(Base).pipe(
++  Layer.provide(AIModal.VolumeWorkspaces(Files)),
++);
+```
+
+Modal mounts a Volume when it creates a sandbox, so `AIModal.Sandboxes` creates each one with the Volume at `/mnt/workspaces`, or the `path` you give. The sandbox `key` works in `/mnt/workspaces/<key>`, and `remove` deletes that directory.
+
+The files outlive the sandbox, a deploy and a new image. Every sandbox mounts the same Volume, so a command can read another sandbox's directory: keep one tenant's sandboxes on one Volume.
+
+Only `AIModal.Sandboxes` can create a sandbox with a Modal Volume. Any other `Sandboxes` Layer given these workspaces fails its deploy and says so.
+
+## Keep the whole disk in a snapshot
+
+`AIModal.SnapshotWorkspaces` keeps a sandbox's whole disk instead of one directory. `suspend` saves the disk as a [snapshot](/modal/sandboxes/snapshots) and ends the sandbox, and the next `open` starts one from it:
+
+```typescript title="src/Sandbox.ts"
+import * as AIModal from "@alchemy.run/ai/Modal";
+import * as Modal from "@alchemy.run/modal";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+const Base = Effect.gen(function* () {
+  const app = yield* Modal.App("App", {});
+  return yield* Modal.Image("Base", {
+    app,
+    image: "node:22-bookworm",
+  });
+});
+
+export const Sandbox = AIModal.Sandboxes(Base).pipe(
+  Layer.provide(AIModal.SnapshotWorkspaces()),
+);
+```
+
+Everything on the disk comes back, including what was installed outside the working directory. Each sandbox has a disk of its own, so sessions can't read each other's files, and `remove` deletes the snapshot.
+
+A snapshot is saved only by `suspend`. A sandbox Modal ends by itself, at its idle timeout or its one-day limit, starts again from the last snapshot. A session that has a snapshot keeps the image it started from, so a new base image reaches new sessions only.
+
+## Keep files in a bucket
+
+`AIModal.BucketWorkspaces` keeps each sandbox's files in a bucket of another cloud, which Modal mounts as a directory. It takes an AWS S3 Bucket, a Cloudflare R2 Bucket or a bucket name, and a `Modal.Secret` holding the bucket's keys:
+
+```typescript title="src/Sandbox.ts"
+import * as AIModal from "@alchemy.run/ai/Modal";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Modal from "@alchemy.run/modal";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { Keys } from "./Keys.ts";
+
+const Base = Effect.gen(function* () {
+  const app = yield* Modal.App("App", {});
+  return yield* Modal.Image("Base", {
+    app,
+    image: "node:22-bookworm",
+  });
+});
+
+const Files = Cloudflare.R2.Bucket("MyWorkspaces", {});
+
+export const Sandbox = AIModal.Sandboxes(Base).pipe(
+  Layer.provide(AIModal.BucketWorkspaces(Files, { secret: Keys })),
+);
+```
+
+`Keys` is a `Modal.Secret` with the bucket's `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Modal reads the bucket with them, and they never enter the sandbox. See [Mount a cloud bucket](/modal/storage/volumes#mount-a-cloud-bucket) for the mount's other options.
+
+A bucket is not a file system: a file is written once, whole, and nothing can append to it, edit it in place or rename it. `git` and package installs fail there, so use a bucket for reports and uploads that other programs read as objects, and a Volume for a checkout.
+
 ## Keys and suspending
 
-Modal names a sandbox by its key. `open` returns the running sandbox of that name, or creates it. `suspend` does nothing, because Modal can't pause a sandbox. Once Modal has ended an idle one, the next `open` creates an empty one.
+Modal names a sandbox by its key. `open` returns the running sandbox of that name, or creates it. Modal can't pause a sandbox, so `suspend` does nothing with `AI.EphemeralWorkspaces`, and once Modal has ended an idle sandbox the next `open` creates an empty one.
+
+With any of the three workspaces above, `suspend` ends the sandbox, and the next `open` starts a new one on the same files. Processes that were running don't come back.
 
 ## The image
 

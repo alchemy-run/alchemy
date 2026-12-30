@@ -1,0 +1,7 @@
+# The kind cluster's own kube-proxy image: --version succeeds, an unknown flag fails.
+image: ""
+payload: first
+# Make the migrate Job fail, or never start.
+migrate: succeed
+# Render objects of the kind crds/ defines.
+widgets: false

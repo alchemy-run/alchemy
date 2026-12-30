@@ -11,7 +11,7 @@ import { withEnvironmentConfigLock } from "@alchemy.run/railway/transient";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
-import { Railway as RailwayApi } from "@distilled.cloud/railway";
+import { type EnvironmentConfig, Railway as RailwayApi } from "@distilled.cloud/railway";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
@@ -99,8 +99,12 @@ const readServiceDomains = Query.fn(
 );
 
 const environmentPatchCommit = Query.fn(
-  (args: { environmentId: string; commitMessage: string; patch: unknown; skipDeploys?: boolean }) =>
-    RailwayApi.environmentPatchCommit(args),
+  (args: {
+    environmentId: string;
+    commitMessage: string;
+    patch: EnvironmentConfig;
+    skipDeploys?: boolean;
+  }) => RailwayApi.environmentPatchCommit(args),
 );
 
 const readAutoDeploy = Query.fn(

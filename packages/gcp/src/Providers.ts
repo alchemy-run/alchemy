@@ -41,6 +41,8 @@ import { Agent, AgentProvider } from "./AIPlatform/Agent.ts";
 import { BatchPredictionJob, BatchPredictionJobProvider } from "./AIPlatform/BatchPredictionJob.ts";
 import { CachedContent, CachedContentProvider } from "./AIPlatform/CachedContent.ts";
 import { CancelTrainingPipelineHttp } from "./AIPlatform/CancelTrainingPipelineHttp.ts";
+import { CreateMessageHttp } from "./AIPlatform/CreateMessageHttp.ts";
+import { CreateResponseHttp } from "./AIPlatform/CreateResponseHttp.ts";
 import { CustomJob, CustomJobProvider } from "./AIPlatform/CustomJob.ts";
 import { DataLabelingJob, DataLabelingJobProvider } from "./AIPlatform/DataLabelingJob.ts";
 import {
@@ -520,7 +522,6 @@ import { GetAttestorHttp } from "./BinaryAuthorization/GetAttestorHttp.ts";
 import { GetPlatformsPolicyHttp } from "./BinaryAuthorization/GetPlatformsPolicyHttp.ts";
 import { PlatformsPolicy, PlatformsPolicyProvider } from "./BinaryAuthorization/PlatformsPolicy.ts";
 import { ValidateAttestationHttp } from "./BinaryAuthorization/ValidateAttestationHttp.ts";
-import { BlockchainNode, BlockchainNodeProvider } from "./BlockchainNodeEngine/BlockchainNode.ts";
 import { Certificate, CertificateProvider } from "./CertificateManager/Certificate.ts";
 import {
   CertificateIssuanceConfig,
@@ -3482,7 +3483,6 @@ const makeProviders = () =>
           LocationsOccurrence,
           BinaryauthorizationAttestor,
           PlatformsPolicy,
-          BlockchainNode,
           BuyersClientsUser,
           AccountTypesUserList,
           BiddersPretargetingConfig,
@@ -4555,7 +4555,6 @@ const makeProviders = () =>
                 LocationsOccurrenceProvider(),
                 BinaryauthorizationAttestorProvider(),
                 PlatformsPolicyProvider(),
-                BlockchainNodeProvider(),
                 BillingBudgetProvider(),
               ),
               Layer.mergeAll(
@@ -4906,6 +4905,8 @@ const makeProviders = () =>
           GetKeyStringHttp,
           RecaptchaenterpriseCreateAssessmentHttp,
           CancelTrainingPipelineHttp,
+          CreateMessageHttp,
+          CreateResponseHttp,
           GenerateContentHttp,
           GetReasoningEngineHttp,
           GetSandboxEnvironmentHttp,

@@ -5,11 +5,17 @@ import * as Core from "@alchemy.run/test/Core";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
-import AwsSandboxesFunctionLive, { AwsSandboxesFunction } from "./fixtures/aws-sandboxes/handler";
+import AwsSandboxesFunctionLive, {
+  AwsSandboxesFunction,
+  RefusedFunction,
+  RefusedFunctionLive,
+} from "./fixtures/aws-sandboxes/handler";
+import { conformance, refuses } from "./workspaces/conformance.ts";
 
 const testOptions = { providers: AWS.providers() };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
 const sharedStack = Core.scratchStack(testOptions, "AwsSandboxes");
+const refusedStack = Core.scratchStack(testOptions, "AwsSandboxesRefused");
 
 let baseUrl: string;
 
@@ -48,7 +54,10 @@ describe.skipIf(!!process.env.FAST).sequential(
       { timeout: 900_000 },
     );
 
-    afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 600_000 });
+    afterAll.skipIf(!!process.env.NO_DESTROY)(
+      Effect.andThen(refusedStack.destroy(), sharedStack.destroy()),
+      { timeout: 600_000 },
+    );
 
     test(
       "a sandbox runs commands and keeps files from one call to the next",
@@ -63,6 +72,7 @@ describe.skipIf(!!process.env.FAST).sequential(
         });
         // A later request reaches the same sandbox.
         expect(yield* call("exists")).toEqual({ exists: true });
+        yield* call("remove");
       }),
       { timeout: 180_000 },
     );
@@ -80,24 +90,27 @@ describe.skipIf(!!process.env.FAST).sequential(
       { timeout: 180_000 },
     );
 
-    test(
-      "a suspended sandbox keeps its files, and opens again with them",
-      Effect.gen(function* () {
-        expect(yield* call("suspend")).toEqual({ suspended: true });
-        // A new container of the same session: the working directory came with it.
-        expect(yield* call("exists")).toEqual({ exists: true });
-      }),
-      { timeout: 180_000 },
-    );
+    // AgentCore session storage, mounted on the runtime the sandboxes are sessions of.
+    conformance({
+      test,
+      url: Effect.sync(() => baseUrl),
+      lasting: true,
+      tags: ["live"],
+      timeout: 240_000,
+    });
 
-    test(
-      "a removed sandbox is gone, and its key opens an empty one",
-      Effect.gen(function* () {
-        expect(yield* call("remove")).toEqual({ removed: true });
-        expect(yield* call("exists")).toEqual({ exists: false });
-        yield* call("remove");
-      }),
-      { timeout: 180_000 },
-    );
+    refuses({
+      test,
+      pairing: "a bucket workspace on a Lambda Function",
+      deploy: refusedStack.deploy(
+        Effect.gen(function* () {
+          const fn = yield* RefusedFunction;
+          return { functionUrl: fn.functionUrl };
+        }).pipe(Effect.provide(RefusedFunctionLive)),
+      ),
+      message: "bucket mounts are supported on AWS.BedrockAgentCore.Runtime",
+      tags: ["live"],
+      timeout: 240_000,
+    });
   },
 );

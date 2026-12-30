@@ -2911,8 +2911,9 @@ const searchWith = Effect.fn(function* (
         wait?._tag === "Num"
           ? wait.value
           : wait?._tag === "Str"
-            ? Option.getOrUndefined(
-                Option.map(Duration.fromInput(wait.value as Duration.Input), Duration.toMillis),
+            ? Duration.fromInput(wait.value as Duration.Input).pipe(
+                Option.map(Duration.toMillis),
+                Option.getOrUndefined,
               )
             : undefined;
       const last = sequence.trail[sequence.trail.length - 1];

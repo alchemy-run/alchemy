@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -15,11 +16,11 @@ import { waitGlobalOperation } from "./operations.ts";
 
 export type HttpRedirectAction = compute.HttpRedirectAction;
 export type HostRule = compute.HostRule;
-export type PathMatcher = compute.PathMatcher;
-export type PathRule = compute.PathRule;
+export type PathMatcher = Int64Strings<compute.PathMatcher>;
+export type PathRule = Int64Strings<compute.PathRule>;
 export type UrlMapTest = compute.UrlMapTest;
 export type HttpHeaderAction = compute.HttpHeaderAction;
-export type HttpRouteAction = compute.HttpRouteAction;
+export type HttpRouteAction = Int64Strings<compute.HttpRouteAction>;
 export type CustomErrorResponsePolicy = compute.CustomErrorResponsePolicy;
 
 export type UrlMapProps = {
@@ -259,9 +260,9 @@ const toBody = (
   description: encodeDescription(ownership, props.description),
   defaultService: props.defaultService,
   defaultUrlRedirect: props.defaultUrlRedirect,
-  defaultRouteAction: props.defaultRouteAction,
+  defaultRouteAction: int64Input(props.defaultRouteAction),
   hostRules: props.hostRules,
-  pathMatchers: props.pathMatchers,
+  pathMatchers: int64Input(props.pathMatchers),
   headerAction: props.headerAction,
   defaultCustomErrorResponsePolicy: props.defaultCustomErrorResponsePolicy,
   tests: props.tests,
@@ -270,19 +271,19 @@ const toBody = (
 const toAttrs = (urlMap: compute.UrlMap, project: string) => {
   const parsed = parseDescription(urlMap.description);
   return {
-    urlMapName: urlMap.name ?? urlMap.id ?? "",
+    urlMapName: urlMap.name ?? int64Strings(urlMap.id) ?? "",
     project,
     description: parsed.description,
     defaultService: urlMap.defaultService,
     defaultUrlRedirect: urlMap.defaultUrlRedirect,
-    defaultRouteAction: urlMap.defaultRouteAction,
+    defaultRouteAction: int64Strings(urlMap.defaultRouteAction),
     hostRules: urlMap.hostRules ?? [],
-    pathMatchers: urlMap.pathMatchers ?? [],
+    pathMatchers: int64Strings(urlMap.pathMatchers ?? []),
     headerAction: urlMap.headerAction,
     defaultCustomErrorResponsePolicy: urlMap.defaultCustomErrorResponsePolicy,
     tests: urlMap.tests ?? [],
     selfLink: urlMap.selfLink,
-    urlMapId: urlMap.id,
+    urlMapId: int64Strings(urlMap.id),
     fingerprint: urlMap.fingerprint,
     creationTimestamp: urlMap.creationTimestamp,
     kind: urlMap.kind,
@@ -318,9 +319,12 @@ const needsUpdate = (current: compute.UrlMap, desired: compute.UrlMap) =>
   (current.description ?? "") !== (desired.description ?? "") ||
   !subsetEqual(current.defaultService, desired.defaultService) ||
   !subsetEqual(current.defaultUrlRedirect, desired.defaultUrlRedirect) ||
-  !subsetEqual(current.defaultRouteAction, desired.defaultRouteAction) ||
+  !subsetEqual(
+    int64Strings(current.defaultRouteAction),
+    int64Strings(desired.defaultRouteAction),
+  ) ||
   !subsetEqual(current.hostRules, desired.hostRules) ||
-  !subsetEqual(current.pathMatchers, desired.pathMatchers) ||
+  !subsetEqual(int64Strings(current.pathMatchers), int64Strings(desired.pathMatchers)) ||
   !subsetEqual(current.headerAction, desired.headerAction) ||
   !subsetEqual(
     current.defaultCustomErrorResponsePolicy,

@@ -3,6 +3,7 @@ import * as AIAWS from "@alchemy.run/ai/AWS";
 import { sandboxOf } from "@alchemy.run/ai/Sandbox";
 import * as Bedrock from "@alchemy.run/aws/Bedrock";
 import * as Lambda from "@alchemy.run/aws/Lambda";
+import * as S3 from "@alchemy.run/aws/S3";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -10,6 +11,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import path from "pathe";
+import { workspaceRoutes } from "../../workspaces/app.ts";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
@@ -17,7 +19,7 @@ const Base = Bedrock.ToolRunner("SandboxBase", {});
 
 // Each sandbox works on session storage, mounted on the runtime it is a
 // session of, so its files outlive a container.
-const SandboxesLive = AIAWS.Sandboxes(Base).pipe(
+const SandboxesLive = AIAWS.AgentCoreSandboxes(Base).pipe(
   Layer.provide(AIAWS.AgentCoreWorkspaces({ path: "/mnt/workspace" })),
 );
 
@@ -35,6 +37,8 @@ export default AwsSandboxesFunction.make(
         const request = yield* HttpServerRequest;
         const url = new URL(request.originalUrl);
         if (url.pathname === "/ping") return yield* HttpServerResponse.json({ ok: true });
+        const workspace = workspaceRoutes(sandboxes, url);
+        if (workspace !== undefined) return yield* workspace;
         const key = url.searchParams.get("key")!;
 
         if (url.pathname === "/files") {
@@ -102,4 +106,24 @@ export default AwsSandboxesFunction.make(
       }).pipe(Effect.orDie),
     };
   }).pipe(Effect.provide(SandboxesLive)),
+);
+
+/**
+ * A pairing AWS cannot serve: a bucket mounts in an AgentCore Runtime's
+ * sessions only, and this program is a Lambda Function.
+ */
+export class RefusedFunction extends Lambda.Function<Lambda.Function>()("RefusedFunction") {}
+
+export const RefusedFunctionLive = RefusedFunction.make(
+  { main, functionUrl: true },
+  Effect.gen(function* () {
+    yield* AI.Sandboxes;
+    return { fetch: Effect.succeed(HttpServerResponse.text("never served")) };
+  }).pipe(
+    Effect.provide(
+      AI.LocalSandboxes().pipe(
+        Layer.provide(AIAWS.BucketWorkspaces(S3.Bucket("RefusedOutputs", {}))),
+      ),
+    ),
+  ),
 );

@@ -155,16 +155,23 @@ export const make = (kit: Kit, tools: Tools) => {
     const inner =
       (f: V | undefined) =>
       (...args: ReadonlyArray<V>): Real =>
-        Channel.unwrap(Effect.map(fn(f)(...args), chan));
+        fn(f)(...args).pipe(Effect.map(chan), Channel.unwrap);
     const eff = (v: V | undefined): Effect.Effect<V, Held> =>
       tools.effectOf(timeline, v, site) ?? wrong();
     const read = <A>(self: Eval<A>): Effect.Effect<A, Held> => Timeline.real(timeline, self);
     /** A cause the library gives, as the code holds one. */
     const cause = (failed: Cause.Cause<unknown>): Effect.Effect<V, Held> =>
       // A failure is an exit that holds its cause.
-      Effect.map(
-        read(tools.exitOf(timeline, Exit.failCause(failed))),
-        (exit) => (exit as V & { readonly _tag: "Obj" }).fields.cause!,
+      tools.exitOf(timeline, Exit.failCause(failed)).pipe(
+        read,
+        Effect.map(
+          (exit) =>
+            (
+              exit as V & {
+                readonly _tag: "Obj";
+              }
+            ).fields.cause!,
+        ),
       );
     const exit = (ended: Exit.Exit<unknown, unknown>): Effect.Effect<V, Held> =>
       read(tools.exitOf(timeline, ended));
@@ -334,16 +341,17 @@ export const make = (kit: Kit, tools: Tools) => {
     size: number | undefined,
     each: (items: ReadonlyArray<V>) => A,
   ): Channel.Channel<A, unknown, V> =>
-    Channel.fromPull(
-      Effect.flatMap(iterator, (made_) => {
+    iterator.pipe(
+      Effect.flatMap((made_) => {
         const next = host.stepper(made_);
         if (!next) return to.read(wrongArguments(to.site, to.name));
         const step = Effect.suspend(() => to.read(next()));
         if (size === undefined)
-          return Effect.succeed(
-            Effect.flatMap(step, (got) =>
+          return step.pipe(
+            Effect.flatMap((got) =>
               got.done ? Cause.done(got.value) : Effect.succeed(each([got.value])),
             ),
+            Effect.succeed,
           );
         let ended: V | undefined;
         return Effect.succeed(
@@ -365,6 +373,7 @@ export const make = (kit: Kit, tools: Tools) => {
           }),
         );
       }),
+      Channel.fromPull,
     );
 
   /** A pull the library made, as an effect of the code. */
@@ -553,7 +562,7 @@ export const make = (kit: Kit, tools: Tools) => {
     ),
     "effect/Channel:fail": from("Channel.fail", (_, [error]) => failing(error ?? Value.undef)),
     "effect/Channel:failSync": from("Channel.failSync", (to, [f]) =>
-      Channel.unwrap(Effect.map(to.fn(f)(), failing)),
+      to.fn(f)().pipe(Effect.map(failing), Channel.unwrap),
     ),
     "effect/Channel:failCause": from("Channel.failCause", (to, [cause]) =>
       to.read(failed(cause)).pipe(Channel.fromEffectDrain, ours),
@@ -580,7 +589,9 @@ export const make = (kit: Kit, tools: Tools) => {
       to.eff(effect).pipe(Channel.fromEffectDone, ours),
     ),
     "effect/Channel:fromEffectTake": from("Channel.fromEffectTake", (to, [effect]) =>
-      Channel.fromEffectTake(Effect.flatMap(to.eff(effect), (given_) => take(to, given_))).pipe(
+      to.eff(effect).pipe(
+        Effect.flatMap((given_) => take(to, given_)),
+        Channel.fromEffectTake,
         Channel.map((items): V => arr(items)),
       ),
     ),
@@ -641,7 +652,7 @@ export const make = (kit: Kit, tools: Tools) => {
       ),
     ),
     "effect/Channel:unwrap": from("Channel.unwrap", (to, [effect]) =>
-      Channel.unwrap(Effect.map(to.eff(effect), to.chan)),
+      to.eff(effect).pipe(Effect.map(to.chan), Channel.unwrap),
     ),
     "effect/Channel:fromQueue": from("Channel.fromQueue", (to, [queue]) => {
       const held = tools.heldOf<Queue.Queue<V, Held | Cause.Done>>("Queue", queue);
@@ -678,11 +689,9 @@ export const make = (kit: Kit, tools: Tools) => {
     // The same, giving what is in the queue a chunk at a time, as a list.
     "effect/Channel:callbackArray": from("Channel.callbackArray", (to, [f, options]) =>
       to.plain<{ readonly bufferSize?: number }>(options, (read) =>
-        ours(
-          Channel.map(
-            Channel.callbackArray<V, Held>((queue) => to.fn(f)(tools.wrap("Queue", queue)), read),
-            (chunk): V => arr(chunk),
-          ),
+        Channel.callbackArray<V, Held>((queue) => to.fn(f)(tools.wrap("Queue", queue)), read).pipe(
+          Channel.map((chunk): V => arr(chunk)),
+          ours,
         ),
       ),
     ),
@@ -694,10 +703,11 @@ export const make = (kit: Kit, tools: Tools) => {
       const name = "Channel.acquireRelease";
       const build = (acquire: V | undefined, release: V | undefined, at: Site): V =>
         made(name, at, (to) =>
-          ours(
-            Channel.acquireRelease(to.eff(acquire), (value, ended) =>
+          to.eff(acquire).pipe(
+            Channel.acquireRelease((value, ended) =>
               tools.sure(Effect.flatMap(to.exit(ended), (exit) => to.fn(release)(value, exit))),
             ),
+            ours,
           ),
         );
       return args[0]?._tag === "Effect"
@@ -775,21 +785,28 @@ export const make = (kit: Kit, tools: Tools) => {
       const read = tools.plainOf(options);
       return read === undefined || typeof read !== "object" || read === null
         ? to.bad
-        : Channel.mergeAll(
-            Channel.map(self, to.chan),
-            read as { readonly concurrency: number | "unbounded" },
+        : self.pipe(
+            Channel.map(to.chan),
+            Channel.mergeAll(
+              read as {
+                readonly concurrency: number | "unbounded";
+              },
+            ),
           );
     }),
     "effect/Channel:flatten": over("Channel.flatten", (to, self) =>
-      Channel.flatten(Channel.map(self, to.chan)),
+      self.pipe(Channel.map(to.chan), Channel.flatten),
     ),
     "effect/Channel:flattenArray": over("Channel.flattenArray", (to, self) =>
-      Channel.flattenArray(
-        Channel.mapEffect(self, (chunk) => to.read(tools.items(to.name, chunk, to.site))),
+      self.pipe(
+        Channel.mapEffect((chunk) => to.read(tools.items(to.name, chunk, to.site))),
+        Channel.flattenArray,
       ),
     ),
     "effect/Channel:flattenTake": over("Channel.flattenTake", (to, self) =>
-      Channel.flattenTake(Channel.mapEffect(self, (given_) => take(to, given_))).pipe(
+      self.pipe(
+        Channel.mapEffect((given_) => take(to, given_)),
+        Channel.flattenTake,
         Channel.map((items): V => arr(items)),
       ),
     ),
@@ -818,7 +835,9 @@ export const make = (kit: Kit, tools: Tools) => {
         ) as unknown as Real,
     ),
     "effect/Channel:mapInputError": over("Channel.mapInputError", (to, self, [f]) =>
-      Channel.catch(self, (error) => Channel.unwrap(Effect.map(to.fn(f)(seen(error)), failing))),
+      Channel.catch(self, (error) =>
+        to.fn(f)(seen(error)).pipe(Effect.map(failing), Channel.unwrap),
+      ),
     ),
     "effect/Channel:mergeEffect": over("Channel.mergeEffect", (to, self, [effect]) =>
       Channel.mergeEffect(self, to.eff(effect)),
@@ -883,31 +902,32 @@ export const make = (kit: Kit, tools: Tools) => {
       Channel.catchDefect(self, (defect) => to.inner(f)(tools.defectOf(defect))),
     ),
     "effect/Channel:tapCause": over("Channel.tapCause", (to, self, [f]) =>
-      ours(
-        Channel.tapCause(self, (cause) =>
-          Effect.flatMap(to.cause(cause), (held) => to.fn(f)(held)),
-        ),
+      self.pipe(
+        Channel.tapCause((cause) => Effect.flatMap(to.cause(cause), (held) => to.fn(f)(held))),
+        ours,
       ),
     ),
     "effect/Channel:catchCauseIf": over("Channel.catchCauseIf", (to, self, [test, f]) =>
       Channel.catchCause(self, (cause) =>
-        Channel.unwrap(
-          Effect.flatMap(to.cause(cause), (held) =>
+        to.cause(cause).pipe(
+          Effect.flatMap((held) =>
             Effect.flatMap(to.test(test)(held), (holds) =>
               holds
                 ? Effect.map(to.fn(f)(held), to.chan)
                 : cause.pipe(Channel.failCause, Effect.succeed),
             ),
           ),
+          Channel.unwrap,
         ),
       ),
     ),
     "effect/Channel:ignoreCause": over("Channel.ignoreCause", (to, self) =>
-      ours(
-        Channel.catchCause(self, (cause) =>
+      self.pipe(
+        Channel.catchCause((cause) =>
           // What stopped the prover is not a failure of the code to pass over.
-          Channel.unwrap(Effect.as(to.cause(cause), Channel.empty)),
+          to.cause(cause).pipe(Effect.as(Channel.empty), Channel.unwrap),
         ),
+        ours,
       ),
     ),
     "effect/Channel:orElseIfEmpty": over("Channel.orElseIfEmpty", (to, self, [f]) =>
@@ -995,18 +1015,20 @@ export const make = (kit: Kit, tools: Tools) => {
     ),
     "effect/Channel:catchCause": over("Channel.catchCause", (to, self, [f]) =>
       Channel.catchCause(self, (cause) =>
-        Channel.unwrap(
-          Effect.flatMap(to.cause(cause), (held) => Effect.map(to.fn(f)(held), to.chan)),
+        to.cause(cause).pipe(
+          Effect.flatMap((held) => Effect.map(to.fn(f)(held), to.chan)),
+          Channel.unwrap,
         ),
       ),
     ),
     "effect/Channel:catchIf": over("Channel.catchIf", (to, self, [test, f]) =>
       Channel.catch(self, (error) =>
-        Channel.unwrap(
-          Effect.map(to.test(test)(seen(error)), (holds) =>
-            holds ? to.inner(f)(seen(error)) : failing(seen(error)),
+        to
+          .test(test)(seen(error))
+          .pipe(
+            Effect.map((holds) => (holds ? to.inner(f)(seen(error)) : failing(seen(error)))),
+            Channel.unwrap,
           ),
-        ),
       ),
     ),
     "effect/Channel:catchTag": over("Channel.catchTag", (to, self, [tag, f]) => {
@@ -1020,10 +1042,15 @@ export const make = (kit: Kit, tools: Tools) => {
       });
     }),
     "effect/Channel:mapError": over("Channel.mapError", (to, self, [f]) =>
-      Channel.catch(self, (error) => Channel.unwrap(Effect.map(to.fn(f)(seen(error)), failing))),
+      Channel.catch(self, (error) =>
+        to.fn(f)(seen(error)).pipe(Effect.map(failing), Channel.unwrap),
+      ),
     ),
     "effect/Channel:tapError": over("Channel.tapError", (to, self, [f]) =>
-      ours(Channel.tapError(self, (error) => to.fn(f)(seen(error)))),
+      self.pipe(
+        Channel.tapError((error) => to.fn(f)(seen(error))),
+        ours,
+      ),
     ),
     "effect/Channel:orDie": over("Channel.orDie", (_, self) =>
       Channel.catch(self, (error) => Channel.die(new Timeline.Defect(seen(error)))),
@@ -1037,7 +1064,7 @@ export const make = (kit: Kit, tools: Tools) => {
 
   const ends: Models = {
     "effect/Channel:runCount": runs("Channel.runCount", (_, self) =>
-      Effect.map(Channel.runCount(self), Value.num),
+      self.pipe(Channel.runCount, Effect.map(Value.num)),
     ),
     "effect/Channel:runDrain": runs("Channel.runDrain", (_, self) => Channel.runDrain(self)),
     "effect/Channel:mkUint8Array": runs("Channel.mkUint8Array", (to, self) =>
@@ -1060,24 +1087,24 @@ export const make = (kit: Kit, tools: Tools) => {
       ),
     ),
     "effect/Channel:runCollect": runs("Channel.runCollect", (_, self) =>
-      Effect.map(Channel.runCollect(self), arr),
+      self.pipe(Channel.runCollect, Effect.map(arr)),
     ),
     "effect/Channel:runHead": runs("Channel.runHead", (_, self) =>
-      Effect.map(Channel.runHead(self), option),
+      self.pipe(Channel.runHead, Effect.map(option)),
     ),
     "effect/Channel:runLast": runs("Channel.runLast", (_, self) =>
-      Effect.map(Channel.runLast(self), option),
+      self.pipe(Channel.runLast, Effect.map(option)),
     ),
     "effect/Channel:runForEach": runs("Channel.runForEach", (to, self, [f]) =>
-      Effect.as(
-        Channel.runForEach(self, (item) => to.fn(f)(item)),
-        Value.undef,
+      self.pipe(
+        Channel.runForEach((item) => to.fn(f)(item)),
+        Effect.as(Value.undef),
       ),
     ),
     "effect/Channel:runForEachWhile": runs("Channel.runForEachWhile", (to, self, [f]) =>
-      Effect.as(
-        Channel.runForEachWhile(self, (item) => to.test(f)(item)),
-        Value.undef,
+      self.pipe(
+        Channel.runForEachWhile((item) => to.test(f)(item)),
+        Effect.as(Value.undef),
       ),
     ),
     "effect/Channel:runFold": runs("Channel.runFold", (to, self, [initial, f]) =>
@@ -1131,21 +1158,29 @@ export const make = (kit: Kit, tools: Tools) => {
         ) as unknown as Real,
     ),
     "effect/Channel:toPull": opens("Channel.toPull", (to, self) =>
-      Effect.map(Channel.toPull(self), (made_) => pull(to.timeline, to.site, made_)),
+      self.pipe(
+        Channel.toPull,
+        Effect.map((made_) => pull(to.timeline, to.site, made_)),
+      ),
     ),
     "effect/Channel:runIntoQueue": runs("Channel.runIntoQueue", (to, self, [queue]) => {
       const held = tools.heldOf<Queue.Queue<V, unknown>>("Queue", queue);
       return held
-        ? Effect.as(Channel.runIntoQueue(self, held), Value.undef)
+        ? self.pipe(Channel.runIntoQueue(held), Effect.as(Value.undef))
         : to.read(wrongArguments(to.site, to.name));
     }),
     "effect/Channel:runIntoPubSub": runs("Channel.runIntoPubSub", (to, self, [pubsub, options]) => {
       const held = tools.heldOf<PubSub.PubSub<V>>("PubSub", pubsub);
       const read = options === undefined || options._tag === "Undef" ? {} : tools.plainOf(options);
       return held && read !== undefined
-        ? Effect.as(
-            Channel.runIntoPubSub(self, held, read as { readonly shutdownOnEnd?: boolean }),
-            Value.undef,
+        ? self.pipe(
+            Channel.runIntoPubSub(
+              held,
+              read as {
+                readonly shutdownOnEnd?: boolean;
+              },
+            ),
+            Effect.as(Value.undef),
           )
         : to.read(wrongArguments(to.site, to.name));
     }),
@@ -1153,15 +1188,20 @@ export const make = (kit: Kit, tools: Tools) => {
       const read = tools.plainOf(options);
       return read === undefined || typeof read !== "object" || read === null
         ? to.read(wrongArguments(to.site, to.name))
-        : Effect.map(Channel.toPubSub(self, read as { readonly capacity: "unbounded" }), (hub) =>
-            tools.wrap("PubSub", hub),
+        : self.pipe(
+            Channel.toPubSub(
+              read as {
+                readonly capacity: "unbounded";
+              },
+            ),
+            Effect.map((hub) => tools.wrap("PubSub", hub)),
           );
     }),
     // A channel of arrays, each item of each one into the queue or the PubSub.
     "effect/Channel:runIntoQueueArray": runs("Channel.runIntoQueueArray", (to, self, [queue]) => {
       const held = tools.heldOf<Queue.Queue<V, unknown>>("Queue", queue);
       return held
-        ? Effect.as(Channel.runIntoQueueArray(filled(to, self), held), Value.undef)
+        ? filled(to, self).pipe(Channel.runIntoQueueArray(held), Effect.as(Value.undef))
         : to.read(wrongArguments(to.site, to.name));
     }),
     "effect/Channel:runIntoPubSubArray": runs(
@@ -1171,13 +1211,14 @@ export const make = (kit: Kit, tools: Tools) => {
         const read =
           options === undefined || options._tag === "Undef" ? {} : tools.plainOf(options);
         return held && read !== undefined
-          ? Effect.as(
+          ? filled(to, self).pipe(
               Channel.runIntoPubSubArray(
-                filled(to, self),
                 held,
-                read as { readonly shutdownOnEnd?: boolean },
+                read as {
+                  readonly shutdownOnEnd?: boolean;
+                },
               ),
-              Value.undef,
+              Effect.as(Value.undef),
             )
           : to.read(wrongArguments(to.site, to.name));
       },
@@ -1186,9 +1227,13 @@ export const make = (kit: Kit, tools: Tools) => {
       const read = tools.plainOf(options);
       return read === undefined || typeof read !== "object" || read === null
         ? to.read(wrongArguments(to.site, to.name))
-        : Effect.map(
-            Channel.toPubSubArray(filled(to, self), read as { readonly capacity: "unbounded" }),
-            (hub) => tools.wrap("PubSub", hub),
+        : filled(to, self).pipe(
+            Channel.toPubSubArray(
+              read as {
+                readonly capacity: "unbounded";
+              },
+            ),
+            Effect.map((hub) => tools.wrap("PubSub", hub)),
           );
     }),
     "effect/Channel:toPubSubTake": opens("Channel.toPubSubTake", (to, self, [options]) =>
@@ -1206,9 +1251,9 @@ export const make = (kit: Kit, tools: Tools) => {
               "calls Stream.toPubSubTake outside Effect.scoped",
             );
           const to = given(timeline, "Stream.toPubSubTake", site);
-          const arrays = Channel.map(
-            Stream.toChannel(tools.real(timeline, self as Flow)),
-            (chunk) => arr(chunk),
+          const arrays = tools.real(timeline, self as Flow).pipe(
+            Stream.toChannel,
+            Channel.map((chunk) => arr(chunk)),
           );
           return yield* Timeline.back(
             timeline,
@@ -1222,17 +1267,26 @@ export const make = (kit: Kit, tools: Tools) => {
       const read = tools.plainOf(options);
       return read === undefined || typeof read !== "object" || read === null
         ? to.read(wrongArguments(to.site, to.name))
-        : Effect.map(
-            Channel.toQueueArray(filled(to, self), read as { readonly capacity: "unbounded" }),
-            (queue) => tools.wrap("Queue", queue),
+        : filled(to, self).pipe(
+            Channel.toQueueArray(
+              read as {
+                readonly capacity: "unbounded";
+              },
+            ),
+            Effect.map((queue) => tools.wrap("Queue", queue)),
           );
     }),
     "effect/Channel:toQueue": opens("Channel.toQueue", (to, self, [options]) => {
       const read = tools.plainOf(options);
       return read === undefined || typeof read !== "object" || read === null
         ? to.read(wrongArguments(to.site, to.name))
-        : Effect.map(Channel.toQueue(self, read as { readonly capacity: "unbounded" }), (queue) =>
-            tools.wrap("Queue", queue),
+        : self.pipe(
+            Channel.toQueue(
+              read as {
+                readonly capacity: "unbounded";
+              },
+            ),
+            Effect.map((queue) => tools.wrap("Queue", queue)),
           );
     }),
   };
@@ -1282,7 +1336,10 @@ export const make = (kit: Kit, tools: Tools) => {
               const to = given(timeline, "Stream.fromChannel", site);
               return tools.flow(
                 timeline,
-                Stream.fromChannel(Channel.mapDone(filled(to, made_(timeline)), () => undefined)),
+                filled(to, made_(timeline)).pipe(
+                  Channel.mapDone(() => undefined),
+                  Stream.fromChannel,
+                ),
                 site,
                 (item) => item,
               ).open;
@@ -1335,16 +1392,20 @@ export const make = (kit: Kit, tools: Tools) => {
           const to = given(timeline, "Stream.fromPull", site);
           return tools.flow(
             timeline,
-            Stream.fromPull(
-              Effect.map(to.eff(effect), (made_) =>
-                Effect.flatMap(ending(pulled(timeline, made_, site, to.name)), (chunk) =>
-                  Effect.flatMap(to.read(tools.items(to.name, chunk, site)), (items) =>
-                    items.length > 0
-                      ? Effect.succeed(items as readonly [V, ...Array<V>])
-                      : to.read(wrongArguments(site, to.name)),
+            to.eff(effect).pipe(
+              Effect.map((made_) =>
+                pulled(timeline, made_, site, to.name).pipe(
+                  ending,
+                  Effect.flatMap((chunk) =>
+                    Effect.flatMap(to.read(tools.items(to.name, chunk, site)), (items) =>
+                      items.length > 0
+                        ? Effect.succeed(items as readonly [V, ...Array<V>])
+                        : to.read(wrongArguments(site, to.name)),
+                    ),
                   ),
                 ),
               ),
+              Stream.fromPull,
             ),
             site,
             (item) => item,
@@ -1365,11 +1426,9 @@ export const make = (kit: Kit, tools: Tools) => {
                 );
               return yield* Timeline.back(
                 timeline,
-                Effect.provideService(
-                  Stream.toPull(tools.real(timeline, given_)),
-                  Scope.Scope,
-                  scope.value,
-                ),
+                tools
+                  .real(timeline, given_)
+                  .pipe(Stream.toPull, Effect.provideService(Scope.Scope, scope.value)),
                 (pulling) =>
                   pull(
                     timeline,
@@ -1456,29 +1515,36 @@ export const make = (kit: Kit, tools: Tools) => {
     ),
     "effect/Channel:catchFilter": over("Channel.catchFilter", (to, self, [filter, f, orElse]) =>
       Channel.catch(self, (error) =>
-        Channel.unwrap(
-          Effect.map(
-            Effect.flatMap(straight(to, filter)(seen(error)), (made_) => sorted(to, made_)),
-            (made_): Real => {
-              if (Result.isSuccess(made_)) return to.inner(f)(made_.success);
-              return unset(orElse) ? failing(made_.failure) : to.inner(orElse)(made_.failure);
-            },
-          ),
+        straight(
+          to,
+          filter,
+        )(seen(error)).pipe(
+          Effect.flatMap((made_) => sorted(to, made_)),
+          Effect.map((made_): Real => {
+            if (Result.isSuccess(made_)) return to.inner(f)(made_.success);
+            return unset(orElse) ? failing(made_.failure) : to.inner(orElse)(made_.failure);
+          }),
+          Channel.unwrap,
         ),
       ),
     ),
     "effect/Channel:catchCauseFilter": over("Channel.catchCauseFilter", (to, self, [filter, f]) =>
       Channel.catchCause(self, (cause) =>
-        Channel.unwrap(
-          Effect.flatMap(to.cause(cause), (held) =>
-            Effect.map(
-              Effect.flatMap(straight(to, filter)(held), (made_) => sorted(to, made_)),
-              (made_): Real =>
+        to.cause(cause).pipe(
+          Effect.flatMap((held) =>
+            straight(
+              to,
+              filter,
+            )(held).pipe(
+              Effect.flatMap((made_) => sorted(to, made_)),
+              Effect.map((made_): Real =>
                 Result.isSuccess(made_)
                   ? to.inner(f)(made_.success, held)
                   : Channel.failCause(tools.realCause(made_.failure) ?? cause),
+              ),
             ),
           ),
+          Channel.unwrap,
         ),
       ),
     ),
@@ -1542,29 +1608,28 @@ export const make = (kit: Kit, tools: Tools) => {
         isChannel(self) && isChannel(that) && initial && f
           ? Effect.succeed(
               made("Channel.combine", at, (to) =>
-                Channel.unwrap(
-                  Effect.map(
-                    Effect.suspend(() => to.read(host.call(initial, [], at))),
-                    (state) =>
-                      ours(
-                        Channel.combine(
-                          to.chan(self),
-                          to.chan(that),
-                          () => state,
-                          (s: V, pullLeft: unknown, pullRight: unknown) =>
-                            endingWith(
-                              Effect.flatMap(
-                                to.fn(f)(
-                                  s,
-                                  pull(to.timeline, at, asPull(pullLeft)),
-                                  pull(to.timeline, at, asPull(pullRight)),
-                                ),
-                                (pair) => stepOf(to, pair),
-                              ),
+                Effect.suspend(() => to.read(host.call(initial, [], at))).pipe(
+                  Effect.map((state) =>
+                    ours(
+                      Channel.combine(
+                        to.chan(self),
+                        to.chan(that),
+                        () => state,
+                        (s: V, pullLeft: unknown, pullRight: unknown) =>
+                          to
+                            .fn(f)(
+                              s,
+                              pull(to.timeline, at, asPull(pullLeft)),
+                              pull(to.timeline, at, asPull(pullRight)),
+                            )
+                            .pipe(
+                              Effect.flatMap((pair) => stepOf(to, pair)),
+                              endingWith,
                             ),
-                        ) as never,
-                      ),
+                      ) as never,
+                    ),
                   ),
+                  Channel.unwrap,
                 ),
               ),
             )
@@ -1736,12 +1801,14 @@ export const make = (kit: Kit, tools: Tools) => {
           const before = [...host.provided.entries()];
           host.provided.clear();
           for (const [service, value] of held) host.provided.set(service, value);
-          return Effect.ensuring(
-            asPull(upstream),
-            Effect.sync(() => {
-              host.provided.clear();
-              for (const [service, value] of before) host.provided.set(service, value);
-            }),
+          return upstream.pipe(
+            asPull,
+            Effect.ensuring(
+              Effect.sync(() => {
+                host.provided.clear();
+                for (const [service, value] of before) host.provided.set(service, value);
+              }),
+            ),
           );
         }),
       ),
@@ -1754,34 +1821,32 @@ export const make = (kit: Kit, tools: Tools) => {
     tag?._tag === "Host" ? Effect.succeed(tag.value) : to.read(wrongArguments(to.site, to.name));
   Object.assign(models, {
     "effect/Channel:provideService": over("Channel.provideService", (to, self, [tag, value]) =>
-      Channel.unwrap(
-        Effect.map(serviceOf(to, tag), (service) =>
-          providing_(self, [[service, value ?? Value.undef]]),
-        ),
+      serviceOf(to, tag).pipe(
+        Effect.map((service) => providing_(self, [[service, value ?? Value.undef]])),
+        Channel.unwrap,
       ),
     ),
     "effect/Channel:provideServiceEffect": over(
       "Channel.provideServiceEffect",
       (to, self, [tag, effect]) =>
-        Channel.unwrap(
-          Effect.flatMap(serviceOf(to, tag), (service) =>
+        serviceOf(to, tag).pipe(
+          Effect.flatMap((service) =>
             Effect.map(to.eff(effect), (value) => providing_(self, [[service, value]])),
           ),
+          Channel.unwrap,
         ),
     ),
     "effect/Channel:provideContext": over("Channel.provideContext", (to, self, [given_]) =>
-      Channel.unwrap(
-        Effect.map(to.read(tools.provides("Channel.provideContext", given_, to.site)), (held) =>
-          providing_(self, held),
-        ),
+      to.read(tools.provides("Channel.provideContext", given_, to.site)).pipe(
+        Effect.map((held) => providing_(self, held)),
+        Channel.unwrap,
       ),
     ),
     "effect/Channel:provide": over("Channel.provide", (to, self, [given_, options]) =>
       options === undefined || options._tag === "Undef"
-        ? Channel.unwrap(
-            Effect.map(to.read(tools.provides("Channel.provide", given_, to.site)), (held) =>
-              providing_(self, held),
-            ),
+        ? to.read(tools.provides("Channel.provide", given_, to.site)).pipe(
+            Effect.map((held) => providing_(self, held)),
+            Channel.unwrap,
           )
         : to.bad,
     ),
@@ -1793,22 +1858,21 @@ export const make = (kit: Kit, tools: Tools) => {
     "effect/Channel:updateContext": over("Channel.updateContext", (to, self, [f]) =>
       Channel.unwrap(
         Effect.suspend(() =>
-          Effect.map(
-            Effect.flatMap(
-              to.read(
-                f ? host.call(f, [tools.context()], to.site) : wrongArguments(to.site, to.name),
+          to
+            .read(f ? host.call(f, [tools.context()], to.site) : wrongArguments(to.site, to.name))
+            .pipe(
+              Effect.flatMap((made_) =>
+                to.read(tools.provides("Channel.updateContext", made_, to.site)),
               ),
-              (made_) => to.read(tools.provides("Channel.updateContext", made_, to.site)),
+              Effect.map((held) => replacingChannel(self, held)),
             ),
-            (held) => replacingChannel(self, held),
-          ),
         ),
       ),
     ),
     // The service is what the function makes of it while the channel runs.
     "effect/Channel:updateService": over("Channel.updateService", (to, self, [tag, f]) =>
-      Channel.unwrap(
-        Effect.flatMap(serviceOf(to, tag), (service) => {
+      serviceOf(to, tag).pipe(
+        Effect.flatMap((service) => {
           const before = host.provided.get(service);
           if (!before)
             return to.read(
@@ -1822,6 +1886,7 @@ export const make = (kit: Kit, tools: Tools) => {
             (next) => providing_(self, [[service, next]]),
           );
         }),
+        Channel.unwrap,
       ),
     ),
   });
@@ -1935,29 +2000,29 @@ export const make = (kit: Kit, tools: Tools) => {
                 ];
                 const first = Effect.suspend(() => to.read(host.call(initial, [], at)));
                 return arrays
-                  ? Stream.unwrap(
-                      Effect.map(first, (state) =>
+                  ? first.pipe(
+                      Effect.map((state) =>
                         Stream.combineArray(
                           left,
                           right,
                           () => state,
                           (s, pullLeft, pullRight) =>
-                            ending_(
-                              Effect.flatMap(
-                                to.fn(f)(
-                                  s,
-                                  pull(
-                                    to.timeline,
-                                    at,
-                                    Effect.map(pullLeft, (items): V => arr(items)),
-                                  ),
-                                  pull(
-                                    to.timeline,
-                                    at,
-                                    Effect.map(pullRight, (items): V => arr(items)),
-                                  ),
+                            to
+                              .fn(f)(
+                                s,
+                                pull(
+                                  to.timeline,
+                                  at,
+                                  Effect.map(pullLeft, (items): V => arr(items)),
                                 ),
-                                (pair) =>
+                                pull(
+                                  to.timeline,
+                                  at,
+                                  Effect.map(pullRight, (items): V => arr(items)),
+                                ),
+                              )
+                              .pipe(
+                                Effect.flatMap((pair) =>
                                   Effect.flatMap(stepOf(to, pair), ([out, next]) =>
                                     Effect.flatMap(to.read(tools.items(name, out, at)), (items) =>
                                       items.length > 0
@@ -1968,30 +2033,33 @@ export const make = (kit: Kit, tools: Tools) => {
                                         : to.read(wrongArguments(at, name)),
                                     ),
                                   ),
+                                ),
+                                ending_,
                               ),
-                            ),
                         ),
                       ),
+                      Stream.unwrap,
                     )
-                  : Stream.unwrap(
-                      Effect.map(first, (state) =>
+                  : first.pipe(
+                      Effect.map((state) =>
                         Stream.combine(
                           left,
                           right,
                           () => state,
                           (s, pullLeft, pullRight) =>
-                            ending_(
-                              Effect.flatMap(
-                                to.fn(f)(
-                                  s,
-                                  pull(to.timeline, at, pullLeft),
-                                  pull(to.timeline, at, pullRight),
-                                ),
-                                (pair) => stepOf(to, pair),
+                            to
+                              .fn(f)(
+                                s,
+                                pull(to.timeline, at, pullLeft),
+                                pull(to.timeline, at, pullRight),
+                              )
+                              .pipe(
+                                Effect.flatMap((pair) => stepOf(to, pair)),
+                                ending_,
                               ),
-                            ),
                         ),
                       ),
+                      Stream.unwrap,
                     );
               }),
             )
@@ -2097,7 +2165,10 @@ export const make = (kit: Kit, tools: Tools) => {
               site,
               (to) =>
                 Stream.flattenTake(
-                  Stream.mapEffect(Stream.fromPubSub(held), (item) => take(to, item)) as never,
+                  held.pipe(
+                    Stream.fromPubSub,
+                    Stream.mapEffect((item) => take(to, item)),
+                  ) as never,
                 ) as Stream.Stream<V, unknown>,
             ),
           )

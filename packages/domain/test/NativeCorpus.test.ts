@@ -40,8 +40,25 @@ const notConfirmed: ReadonlyArray<string> = [
   // event first, every time. With both patrons counted before either is seen to, both are
   // turned away: it does not follow that one. The other way, where each attendant reads a
   // count that is behind and two are seated, it does, and that is confirmed.
-  'Foyer.Foyer AHallThatHadPatronsSeatedOne: the engine says broken and the real model Held by ComeIn {"_tag":"ComeIn","hall":"turnstile-1","id":"patron-1"} ; ComeIn {"_tag":"ComeIn","hall":"turnstile-1","id":"patron-2"} ; ⟳ Turnstile catches up ; ↳ Attendant ; ↳ Attendant',
-  'Usher.Theatre AHallThatHadGuestsSeatedOne: the engine says broken and the real model Held by Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-1"} ; Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-2"} ; ⟳ Doors catches up ; ↳ Usher ; ↳ Usher',
+  'Foyer.Foyer AHallThatHadPatronsSeatedOne: the engine says broken and the real model Held by ComeIn {"_tag":"ComeIn","hall":"turnstile-1","id":"patron-1"} ; ComeIn {"_tag":"ComeIn","hall":"turnstile-1","id":"patron-2"} ; ⟳ Turnstile catches up ; ↳ Attendant reads Turnstile ; ↳ Attendant ; ↳ Attendant reads Turnstile ; ↳ Attendant',
+  'Usher.Theatre AHallThatHadGuestsSeatedOne: the engine says broken and the real model Held by Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-1"} ; Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-2"} ; ⟳ Doors catches up ; ↳ Usher reads Doors ; ↳ Usher ; ↳ Usher reads Doors ; ↳ Usher',
+  // Two reactions to two callers, each looking before either acts. The platform in memory
+  // ends the first before it begins the second.
+  'Turns.Gapped ARoomIsTakenOnce: the engine says broken and the real model Held by Ask {"_tag":"Ask","id":"visitor-1","room":"room-1"} ; ↳ Gap reads Room ; Ask {"_tag":"Ask","id":"visitor-2","room":"room-1"} ; ↳ Gap reads Room ; ↳ Gap ; ↳ Gap ; ↳ Gap ; ↳ Gap',
+  // Two cards of one dealer, each under a key of its own: the second is shown first. The
+  // platform in memory gives a policy what one instance recorded in order, whatever its keys.
+  'Turns.OutOfOrder NoCardComesBack: the engine says broken and the real model Held by Deal {"_tag":"Deal","card":1,"id":"table-1"} ; Deal {"_tag":"Deal","card":1,"id":"table-1"} ; ↳ Scattered ; ↳ Scattered',
+];
+
+/** The kinds of reason a rule left checked gives: `Native.Why["reason"]`, less what a search says. */
+const REASONS: ReadonlyArray<string> = [
+  "not-inductive",
+  "schema-not-kept",
+  "starts-false",
+  "not-followed",
+  "order-matters",
+  "unbounded-whole-number",
+  "solver-gave-up",
 ];
 
 interface Judged {
@@ -70,6 +87,7 @@ it.effect(
         .filter((name) => name.endsWith(".model.ts"))
         .sort();
       const out: Array<Judged> = [];
+      const unnamed: Array<string> = [];
       // Every external system a fixture declares, by the name a model asks for it by.
       const systems = new Map<string, AnExternal>();
       for (const file of files) {
@@ -201,9 +219,29 @@ it.effect(
               `${id} ${rule.name}: ${ended._tag === wanted ? "confirmed" : ended._tag === "NotSent" ? `not replayed, ${ended.why}` : `the engine says ${rule.standing} and the real model ${ended._tag} by ${(rule.trace ?? []).map((step) => step.trim()).join(" ; ")}`}`,
             );
           }
+          // A rule left checked says why, in words and as data: a kind of reason out of the
+          // few a reader is told of, and something to do about it.
           const silent = report.rules
-            .filter((rule) => rule.standing === "checked" && rule.unproved === undefined)
+            .filter(
+              (rule) =>
+                rule.standing === "checked" &&
+                (rule.unproved === undefined ||
+                  rule.why === undefined ||
+                  !REASONS.includes(rule.why.reason) ||
+                  rule.why.fixes.length === 0),
+            )
             .map((rule) => `${id} ${rule.name}`);
+          // And one proved with rules nobody declared names each: a rule to paste, unless
+          // it is one the solver found and could not be written out.
+          unnamed.push(
+            ...report.rules.flatMap((rule) =>
+              (rule.inferred ?? []).flatMap((one) =>
+                rule.standing === "proved" && (one.rule !== undefined || one.from === "solver")
+                  ? []
+                  : [`${id} ${rule.name}: ${one.name ?? one.from}`],
+              ),
+            ),
+          );
           // Why a rule is not proved is its first line: what follows is an example the
           // solver picked, and another solver picks another.
           const first = (text: string) => text.split("\n")[0]!;
@@ -211,9 +249,17 @@ it.effect(
             Object.fromEntries(
               report.rules.map((rule) => [
                 rule.name,
-                rule.unproved === undefined
-                  ? rule.standing
-                  : `${rule.standing}: ${first(rule.unproved)}`,
+                rule.unproved !== undefined
+                  ? `${rule.standing} (${rule.why?.reason}): ${first(rule.unproved)}`
+                  : // What a proof leans on that nobody declared: a proof that comes to lean
+                    // on something, or stops, is a change to see.
+                    (rule.inferred ?? []).length > 0
+                    ? `${rule.standing}${rule.given === undefined ? "" : `, given ${rule.given}`}, assuming ${rule
+                        .inferred!.map((one) => one.name ?? "what the solver found")
+                        .join(", ")}`
+                    : rule.given === undefined
+                      ? rule.standing
+                      : `${rule.standing}, given ${rule.given}`,
               ]),
             );
           // A search cut short stops wherever its workers had got to: only one that ended is counted.
@@ -243,8 +289,9 @@ it.effect(
       ).toEqual([]);
       expect(
         out.flatMap((one) => one.silent ?? []),
-        "a rule is left checked and does not say why it is not proved",
+        "a rule is left checked and does not say why it is not proved, or what to do about it",
       ).toEqual([]);
+      expect(unnamed, "a proof leans on a rule nobody declared, and does not give it").toEqual([]);
       expect(
         Object.fromEntries(out.flatMap((one) => (one.notRun ? [[one.model, one.notRun]] : []))),
       ).toEqual(notRun);
@@ -270,5 +317,7 @@ it.effect(
       expect(out.filter((one) => !one.notRun).length).toBeGreaterThan(50);
       expect(out.reduce((sum, one) => sum + one.judged, 0)).toBeGreaterThan(200);
     }).pipe(Effect.provide(NodeServices.layer)),
-  900_000,
+  // An engine built to count what it runs, as the coverage job builds it, is several times
+  // slower than a release build.
+  1_800_000,
 );

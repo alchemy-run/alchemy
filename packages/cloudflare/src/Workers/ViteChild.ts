@@ -107,9 +107,15 @@ export const startViteChild = (
         alchemyContext,
         () => base.alchemyContext as AlchemyContext["Service"],
       ),
-      stack: Option.getOrElse(
-        Option.map(stack, (s) => ({ name: s.name, stage: s.stage })),
-        () => base.stack as { name: string; stage: string },
+      stack: stack.pipe(
+        Option.map((s) => ({ name: s.name, stage: s.stage })),
+        Option.getOrElse(
+          () =>
+            base.stack as {
+              name: string;
+              stage: string;
+            },
+        ),
       ),
     };
     // The child runs from `config.rootDir`, so give it the resolved runtime

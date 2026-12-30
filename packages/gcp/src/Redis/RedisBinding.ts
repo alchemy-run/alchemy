@@ -102,7 +102,7 @@ export const makeRedisBinding = <Client>(options: {
                 typeof name === "string" && name.length > 0
                   ? yield* getAuthString({ name })
                   : undefined;
-              cachedPassword = auth?.authString ?? "";
+              cachedPassword = auth?.authString ? Redacted.value(auth.authString) : "";
               return cachedPassword;
             }),
       );
