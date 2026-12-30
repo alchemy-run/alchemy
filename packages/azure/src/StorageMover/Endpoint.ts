@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -43,7 +44,7 @@ export interface EndpointCredentials {
    * Key Vault secret URI holding the SMB password (`SmbMount`).
    * @default not set
    */
-  passwordUri?: Redacted.Redacted<string>;
+  passwordUri?: string | Redacted.Redacted<string>;
   /**
    * Key Vault secret URI holding the S3 access key (`S3WithHMAC`).
    * @default not set
@@ -303,8 +304,9 @@ const desiredCredentials = (props: EndpointProps) =>
     : {
         type: credentialType(props.endpointType),
         ...props.credentials,
-        // The SDK marks the password and secret-key Key Vault URIs sensitive.
-        passwordUri: props.credentials.passwordUri,
+        // The SDK marks the secret-key Key Vault URI sensitive; the password URI
+        // is a plain string.
+        passwordUri: reveal(props.credentials.passwordUri),
         secretKeyUri: props.credentials.secretKeyUri,
       };
 

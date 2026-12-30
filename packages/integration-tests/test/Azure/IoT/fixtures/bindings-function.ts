@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { distilledFromSource } from "../../Functions/fixtures/distilled-source.ts";
 
 // Resources the fixture binds. Module-scope so the test stack yields the
@@ -113,7 +114,9 @@ export default class DpsFunction extends Azure.Functions.Function<DpsFunction>()
             return yield* respond(
               Effect.map(groupAttestation({ id: ids.group }), (a) => ({
                 type: a.type,
-                hasKey: (a.symmetricKey?.primaryKey?.length ?? 0) > 0,
+                hasKey:
+                  a.symmetricKey?.primaryKey !== undefined &&
+                  Redacted.value(a.symmetricKey.primaryKey).length > 0,
               })),
             );
           case "/groups/bulk-create":
@@ -166,7 +169,9 @@ export default class DpsFunction extends Azure.Functions.Function<DpsFunction>()
             return yield* respond(
               Effect.map(enrollmentAttestation({ id: ids.enrollment }), (a) => ({
                 type: a.type,
-                hasKey: (a.symmetricKey?.primaryKey?.length ?? 0) > 0,
+                hasKey:
+                  a.symmetricKey?.primaryKey !== undefined &&
+                  Redacted.value(a.symmetricKey.primaryKey).length > 0,
               })),
             );
           case "/enrollments/bulk-create":

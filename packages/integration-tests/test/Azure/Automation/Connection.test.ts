@@ -62,9 +62,10 @@ test.provider(
           getConnection(where.resourceGroup, where.automationAccount, name);
         expect(connection.connectionType).toEqual(type.connectionTypeName);
         const observed = yield* get(connection.connectionName);
-        expect(observed.properties?.fieldDefinitionValues?.Endpoint).toEqual(
-          "https://a.example.com",
-        );
+        expect(
+          observed.properties?.fieldDefinitionValues?.Endpoint &&
+            Redacted.value(observed.properties.fieldDefinitionValues.Endpoint),
+        ).toEqual("https://a.example.com");
 
         // In-place: field value and description.
         const updated = yield* stack.deploy(
@@ -72,9 +73,10 @@ test.provider(
         );
         expect(updated.connection.connectionId).toEqual(connection.connectionId);
         const reobserved = yield* get(connection.connectionName);
-        expect(reobserved.properties?.fieldDefinitionValues?.Endpoint).toEqual(
-          "https://b.example.com",
-        );
+        expect(
+          reobserved.properties?.fieldDefinitionValues?.Endpoint &&
+            Redacted.value(reobserved.properties.fieldDefinitionValues.Endpoint),
+        ).toEqual("https://b.example.com");
         expect(reobserved.properties?.description).toEqual("b");
 
         // Replacement: the name is immutable.

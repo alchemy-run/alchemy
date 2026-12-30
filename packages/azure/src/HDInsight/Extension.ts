@@ -183,7 +183,7 @@ export const ExtensionProvider = () =>
           clusterName: cluster,
           extensionName,
           workspaceId: news.workspaceId,
-          primaryKey: Redacted.value(news.primaryKey),
+          primaryKey: news.primaryKey,
         });
       }
 

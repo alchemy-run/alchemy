@@ -258,8 +258,8 @@ const toAttrs = (
     poolQuota: props?.poolQuota,
     autoStorageAccountId: props?.autoStorage?.storageAccountId,
     principalId: account.identity?.principalId,
-    primaryKey: keys?.primary ? Redacted.make(keys.primary) : undefined,
-    secondaryKey: keys?.secondary ? Redacted.make(keys.secondary) : undefined,
+    primaryKey: keys?.primary,
+    secondaryKey: keys?.secondary,
     tags: userTags(account.tags),
   };
 };

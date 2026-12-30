@@ -2,6 +2,7 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
@@ -62,7 +63,7 @@ export interface IdentityProviderProps {
    * Password reset policy name (`aadB2C` only).
    * @default not set
    */
-  passwordResetPolicyName?: Redacted.Redacted<string>;
+  passwordResetPolicyName?: string | Redacted.Redacted<string>;
   /**
    * Client library used by the developer portal (`MSAL` or `MSAL-2`).
    * @default not set (Azure's default applies)
@@ -144,7 +145,7 @@ const desiredOf = (news: IdentityProviderProps) => ({
   signupPolicyName: news.signupPolicyName,
   signinPolicyName: news.signinPolicyName,
   profileEditingPolicyName: news.profileEditingPolicyName,
-  passwordResetPolicyName: news.passwordResetPolicyName,
+  passwordResetPolicyName: reveal(news.passwordResetPolicyName),
   clientLibrary: news.clientLibrary,
 });
 
