@@ -3,8 +3,10 @@
  * without touching any other fixture's calls. Its alarm handler records
  * the node running it; `arm`'s hangs on its first run and finishes on
  * every run after, and `armHeld`'s comes due while a transaction keeps it
- * from being claimed. `writeUntilStopped` keeps writing until its storage
- * fails.
+ * from being claimed. `armRefused`'s comes due while the storage refuses
+ * RivetKit's schedule writes, as an overloaded engine does, and `loseAlarm`
+ * leaves an overdue alarm that nothing will fire. `writeUntilStopped` keeps
+ * writing until its storage fails.
  */
 import * as Rivet from "@alchemy.run/rivet";
 import * as Cause from "effect/Cause";
@@ -49,6 +51,47 @@ export default class AbandonedAlarm extends Rivet.DurableObject<AbandonedAlarm>(
           Effect.gen(function* () {
             yield* state.storage.setAlarm((yield* Effect.sync(() => Date.now())) + 100);
             yield* state.storage.transaction(Effect.sleep("25 seconds"));
+          }),
+        // SQLite refuses the next `times` schedules, then takes them again:
+        // `FAIL` keeps the trigger's own update, so each refusal counts.
+        armRefused: (times: number, transactional: boolean) =>
+          Effect.gen(function* () {
+            const { sql } = state.storage;
+            const refuse = Effect.gen(function* () {
+              yield* sql.exec("CREATE TABLE refusals (remaining INTEGER NOT NULL)");
+              yield* sql.exec("INSERT INTO refusals VALUES (?)", times);
+              yield* sql.exec(
+                `CREATE TRIGGER refuse_schedule BEFORE INSERT ON _rivet_schedule_events
+                 WHEN (SELECT remaining FROM refusals) > 0
+                 BEGIN
+                   UPDATE refusals SET remaining = remaining - 1;
+                   SELECT RAISE(FAIL, 'schedule refused');
+                 END`,
+              );
+            });
+            const set = Effect.flatMap(
+              Effect.sync(() => Date.now()),
+              (now) => state.storage.setAlarm(now + 1_000),
+            );
+            // In a transaction, the schedule is written once that commits.
+            if (transactional) {
+              yield* refuse;
+              yield* state.storage.transaction(set);
+            } else {
+              yield* set;
+              yield* refuse;
+            }
+          }),
+        // An alarm two minutes overdue whose schedule is gone.
+        loseAlarm: () =>
+          Effect.gen(function* () {
+            const now = yield* Effect.sync(() => Date.now());
+            yield* state.storage.setAlarm(now + 600_000);
+            yield* state.storage.sql.exec("DELETE FROM _rivet_schedule_events");
+            yield* state.storage.sql.exec(
+              "UPDATE _alchemy_meta SET value = json_set(value, '$.at', ?) WHERE key = 'alarm'",
+              now - 120_000,
+            );
           }),
         alarmState: () =>
           Effect.gen(function* () {

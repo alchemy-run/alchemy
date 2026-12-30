@@ -463,6 +463,59 @@ describe.skipIf(!!process.env.FAST)(
       );
     });
 
+    describe("an alarm whose storage fails", () => {
+      interface AlarmState {
+        runs: number;
+        done: number;
+        alarm: number | null;
+      }
+      const step = <T>(name: string, path: string) =>
+        Effect.gen(function* () {
+          const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+          const response = yield* client.get(`${baseUrl}/abandoned-alarm/${name}/${path}`);
+          return (yield* response.json) as T;
+        });
+      const finished = (name: string) =>
+        step<AlarmState>(name, "state").pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("1 second"),
+            until: (state) => state.done > 0,
+            times: 45,
+          }),
+        );
+
+      test(
+        "it runs once the storage takes writes again, when they fail as it fires",
+        Effect.gen(function* () {
+          const name = crypto.randomUUID();
+          yield* step(name, "arm-refused?times=3");
+          expect(yield* finished(name)).toMatchObject({ runs: 1, done: 1, alarm: null });
+        }),
+        { timeout: 120_000 },
+      );
+
+      test(
+        "it is set, when they fail after the transaction that set it commits",
+        Effect.gen(function* () {
+          const name = crypto.randomUUID();
+          yield* step(name, "arm-refused?times=3&transaction");
+          expect(yield* finished(name)).toMatchObject({ runs: 1, done: 1, alarm: null });
+        }),
+        { timeout: 120_000 },
+      );
+
+      test(
+        "one left with nothing to fire it doesn't read as set, and still runs",
+        Effect.gen(function* () {
+          const name = crypto.randomUUID();
+          yield* step(name, "lose");
+          expect(yield* step<AlarmState>(name, "state")).toMatchObject({ runs: 0, alarm: null });
+          expect(yield* finished(name)).toMatchObject({ runs: 1, done: 1, alarm: null });
+        }),
+        { timeout: 120_000 },
+      );
+    });
+
     // Each case kills or stops the one node of the pool the fixture runs on.
     describe.sequential("on a node that dies", () => {
       test(

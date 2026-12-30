@@ -32,7 +32,9 @@ import {
   DurableObjectState,
   makeDurableObjectState,
   migrateStorage,
+  rescueWakes,
   runFiredAlarm,
+  untilStored,
   type ActorContextLike,
 } from "../DurableObjectState.ts";
 import type { WebSocket } from "../WebSocket.ts";
@@ -57,6 +59,11 @@ import {
 interface ActivationVars {
   instance: DurableObjectInstance | undefined;
   activation: Activation | undefined;
+  /**
+   * Aborted once the actor starts to stop. The actor's own: the signal of a
+   * request's or an action's context also aborts when that ends.
+   */
+  readonly stopping: AbortSignal;
   sockets: SocketRegistry | undefined;
   /** What runs when the instance's callbacks are due. */
   callbacks: CallbackWakeHandler;
@@ -64,8 +71,6 @@ interface ActivationVars {
 
 type ActivationContext = ActorContextLike & {
   readonly vars: ActivationVars;
-  /** Aborted once the actor starts to stop: it's going to sleep, being destroyed, or its node is shutting down. */
-  readonly abortSignal: AbortSignal;
   /** The request a WebSocket was opened with. */
   readonly request?: Request | undefined;
 };
@@ -103,7 +108,6 @@ const handleRequest = (
   instance: DurableObjectInstance,
   activation: Activation,
   request: Request,
-  stopping: AbortSignal,
 ) => {
   const awaiting = receive(request.headers.get(AWAITING_HEADER));
   // The instance's construction waits on this call, and the call can't
@@ -153,7 +157,7 @@ const handleRequest = (
     async (exit) =>
       // Checked once the call ends: a write can fail an instant before
       // RivetKit marks the actor as stopping.
-      storage.failed && stopping.aborted
+      storage.failed && activation.stopping.aborted
         ? stopped()
         : Exit.isSuccess(exit)
           ? (exit.value as Response)
@@ -292,7 +296,7 @@ const durableObjectActors = (
       const instanceOf = (c: ActivationContext) => {
         let instance = c.vars.instance;
         if (instance === undefined) {
-          const activation = makeActivation();
+          const activation = makeActivation(c.vars.stopping);
           const sockets = makeSocketRegistry();
           c.vars.activation = activation;
           c.vars.sockets = sockets;
@@ -322,6 +326,13 @@ const durableObjectActors = (
             dispatch: "static",
           });
           c.vars.instance = instance;
+          void instance.execute(() =>
+            rescueWakes(c, activation).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logError("Durable Object wakes could not be checked", cause),
+              ),
+            ),
+          );
         }
         const activation = c.vars.activation!;
         // Construction has finished once a call starts, or fails.
@@ -362,7 +373,8 @@ const durableObjectActors = (
       use[name] = actor({
         ...(options === undefined ? {} : { options }),
         db: db({ onMigrate: (database) => migrateStorage(database) }),
-        createVars: (): ActivationVars => ({
+        createVars: (c: { readonly abortSignal: AbortSignal }): ActivationVars => ({
+          stopping: c.abortSignal,
           instance: undefined,
           activation: undefined,
           sockets: undefined,
@@ -372,7 +384,7 @@ const durableObjectActors = (
         onDestroy: (c: ActivationContext) => runLifecycle(c, "onDestroy"),
         onRequest: (c: ActivationContext, request: Request) => {
           const { instance, activation } = instanceOf(c);
-          return handleRequest(instance, activation, request, c.abortSignal);
+          return handleRequest(instance, activation, request);
         },
         // A WebSocket through the gateway: the instance's `fetch` accepts it
         // with `Rivet.upgrade()`.
@@ -385,14 +397,19 @@ const durableObjectActors = (
           // Building the instance registers them, so a wake that started the
           // actor finds them.
           [CALLBACKS_ACTION]: (c: ActivationContext) => {
-            const { instance } = instanceOf(c);
+            const { instance, activation } = instanceOf(c);
             void c.keepAwake(
               instance.execute(() =>
-                Effect.gen(function* () {
-                  yield* clearCallbackWake(c);
-                  const fire = c.vars.callbacks.fire;
-                  if (fire !== undefined) yield* fire;
-                }).pipe(
+                // A callback that fails is stored to run again; only storage
+                // fails this, before or between them.
+                untilStored(
+                  activation,
+                  Effect.gen(function* () {
+                    yield* clearCallbackWake(c);
+                    const fire = c.vars.callbacks.fire;
+                    if (fire !== undefined) yield* fire;
+                  }),
+                ).pipe(
                   Effect.provideService(Awaiting, receive(undefined)),
                   Effect.catchCause((cause) =>
                     Effect.logError("Durable Object callbacks could not run", cause),
@@ -404,7 +421,7 @@ const durableObjectActors = (
           // RivetKit times an action out after 60 seconds, and an alarm can
           // wait out a transaction before its handler runs as long as it
           // takes: the action only starts it, kept awake until it's done.
-          [ALARM_ACTION]: (c: ActivationContext, token: unknown) => {
+          [ALARM_ACTION]: (c: ActivationContext, token: string) => {
             const { instance, activation } = instanceOf(c);
             void c.keepAwake(
               instance.execute((shape) =>

@@ -243,7 +243,9 @@ export default class Front extends Docker.Service<Front>()(
           });
         }
         // `/abandoned-alarm/<name>/<step>`: `arm` sets an alarm whose first
-        // run hangs, `arm-held` one that comes due inside a transaction, `node` names the node running the instance, `busy`
+        // run hangs, `arm-held` one that comes due inside a transaction,
+        // `arm-refused` one whose schedule writes are refused `times` times, `lose`
+        // leaves one nothing will fire, `node` names the node running the instance, `busy`
         // writes until storage fails, and `state` reads its runs, finished
         // runs and alarm.
         if (group === "abandoned-alarm" && name !== undefined) {
@@ -255,6 +257,17 @@ export default class Front extends Docker.Service<Front>()(
           }
           if (step === "arm-held") {
             yield* instance.armHeld();
+            return yield* HttpServerResponse.json({ ok: true });
+          }
+          if (step === "arm-refused") {
+            yield* instance.armRefused(
+              Number(url.searchParams.get("times") ?? "1"),
+              url.searchParams.has("transaction"),
+            );
+            return yield* HttpServerResponse.json({ ok: true });
+          }
+          if (step === "lose") {
+            yield* instance.loseAlarm();
             return yield* HttpServerResponse.json({ ok: true });
           }
           if (step === "node") {
