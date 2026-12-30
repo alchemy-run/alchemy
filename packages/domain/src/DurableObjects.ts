@@ -2099,11 +2099,12 @@ const aggregateObject = Effect.fn(function* (
               sent: [],
             });
             yield* state.storage.put("meta", { ...(yield* currentMeta), held: true });
+            // In the same commit: an instance is never held with nothing to wake it.
+            yield* rewriteWaker
+              .schedule("rewrite", { after: "10 seconds", payload: {} })
+              .pipe(Effect.orDie);
           }),
         );
-        yield* rewriteWaker
-          .schedule("rewrite", { after: "10 seconds", payload: {} })
-          .pipe(Effect.orDie);
         return undefined;
       }),
     );
@@ -2206,11 +2207,12 @@ const aggregateObject = Effect.fn(function* (
             const removed = (yield* state.storage.get<number>("removed")) ?? 0;
             yield* state.storage.put("removed", Math.max(removed, through));
             yield* persist(id, before, rolled);
+            // In the same commit: events are never left to hand over with nothing to do it.
+            yield* compactionWaker
+              .schedule("compact", { after: "10 seconds", payload: {} })
+              .pipe(Effect.orDie);
           }),
         );
-        yield* compactionWaker
-          .schedule("compact", { after: "10 seconds", payload: {} })
-          .pipe(Effect.orDie);
         return done(rolled.version, left);
       }),
     );
@@ -2370,12 +2372,13 @@ const aggregateObject = Effect.fn(function* (
                 at: yield* Clock.currentTimeMillis,
               });
               yield* state.storage.put("meta", { ...current, held: true });
+              // Should this call die, the wake-up finishes the plan from storage.
+              // In the same commit: the instance is never held with nothing to wake it.
+              yield* wake(id);
               return undefined;
             }),
           );
           if (checked !== undefined) return checked;
-          // Should this call die, the wake-up finishes the plan from storage.
-          yield* wake(id);
           return { _tag: "Held" } as const;
         }),
       ).pipe(provided),
@@ -2640,15 +2643,21 @@ const aggregateObject = Effect.fn(function* (
         }
         const token = yield* random.uuidV4();
         const at = "at" in due ? due.at : (yield* Clock.currentTimeMillis) + due.afterMillis;
-        yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });
-        yield* state.storage.put(`scheduled:${name}`, token);
-        // An instance that has only scheduled a command holds data too: it keeps its
-        // key and is listed in the directory, like one that has committed.
-        yield* listAfterCommit(runtime.jobs, id);
-        yield* timers.schedule(name, {
-          at,
-          payload: { id, command, meta, token, name },
-        });
+        // One commit: an arming recorded without its timer would never run, as
+        // whoever arms it again finds the record and changes nothing.
+        yield* state.storage.transaction(
+          Effect.gen(function* () {
+            yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });
+            yield* state.storage.put(`scheduled:${name}`, token);
+            // An instance that has only scheduled a command holds data too: it keeps its
+            // key and is listed in the directory, like one that has committed.
+            yield* listAfterCommit(runtime.jobs, id);
+            yield* timers.schedule(name, {
+              at,
+              payload: { id, command, meta, token, name },
+            });
+          }),
+        );
         return { at };
       },
       exclusively,
@@ -2752,12 +2761,13 @@ const aggregateObject = Effect.fn(function* (
                 at: yield* Clock.currentTimeMillis,
               });
               yield* state.storage.put("meta", { ...current, held: true });
+              // Should the outcome never arrive, it wakes and asks the primary.
+              // In the same commit, as on the primary.
+              yield* wake(id);
               return undefined;
             }),
           );
           if (checked !== undefined) return checked;
-          // Should the outcome never arrive, it wakes and asks the primary.
-          yield* wake(id);
           return { _tag: "Prepared" };
         }),
       );

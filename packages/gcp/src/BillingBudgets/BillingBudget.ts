@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   billingAccountIdOf,
@@ -290,7 +291,7 @@ const toMoney = (money: billingbudgets.GoogleTypeMoney | Money | undefined): Mon
     return undefined;
   }
   return compact({
-    units: money.units,
+    units: int64Strings(money.units),
     currencyCode: money.currencyCode,
     nanos: money.nanos === 0 ? undefined : money.nanos,
   });
@@ -412,11 +413,13 @@ const desiredAmount = (
   }
   const specified = news.specifiedAmount ?? {};
   return {
-    specifiedAmount: compact({
-      units: specified.units,
-      currencyCode: specified.currencyCode ?? observed?.specifiedAmount?.currencyCode ?? "USD",
-      nanos: specified.nanos,
-    }),
+    specifiedAmount: int64Input(
+      compact({
+        units: specified.units,
+        currencyCode: specified.currencyCode ?? observed?.specifiedAmount?.currencyCode ?? "USD",
+        nanos: specified.nanos,
+      }),
+    ),
   };
 };
 

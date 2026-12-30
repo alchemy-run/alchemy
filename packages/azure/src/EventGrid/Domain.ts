@@ -329,7 +329,7 @@ const toAttrs = (
   resourceGroup: string,
   name: string,
   domain: ObservedDomain,
-  keys: { key1?: string; key2?: string } | undefined,
+  keys: { key1?: Redacted.Redacted<string>; key2?: Redacted.Redacted<string> } | undefined,
 ): Domain["Attributes"] => ({
   domainName: name,
   domainId: domain.id ?? "",

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -305,7 +306,7 @@ const toAttrs = (
     producerRejectLists: attachment.producerRejectLists ?? [],
     connectionEndpoints: attachment.connectionEndpoints ?? [],
     fingerprint: attachment.fingerprint,
-    networkAttachmentId: attachment.id,
+    networkAttachmentId: int64Strings(attachment.id),
     selfLink,
     selfLinkWithId: attachment.selfLinkWithId ?? selfLink,
     creationTimestamp: attachment.creationTimestamp,

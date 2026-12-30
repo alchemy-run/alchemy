@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -265,7 +266,7 @@ const toAttrs = (
   const parsed = parseDescription(check.description);
   const host = check.host && check.host.length > 0 ? check.host : undefined;
   return {
-    httpHealthCheckName: check.name ?? check.id ?? "",
+    httpHealthCheckName: check.name ?? int64Strings(check.id) ?? "",
     project,
     description: parsed.description,
     checkIntervalSec: check.checkIntervalSec ?? DEFAULT_CHECK_INTERVAL,
@@ -276,7 +277,7 @@ const toAttrs = (
     requestPath: check.requestPath ?? DEFAULT_REQUEST_PATH,
     host,
     selfLink: check.selfLink,
-    httpHealthCheckId: check.id,
+    httpHealthCheckId: int64Strings(check.id),
     creationTimestamp: check.creationTimestamp,
     kind: check.kind,
   };

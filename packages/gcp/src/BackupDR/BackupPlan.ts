@@ -8,6 +8,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -343,7 +344,7 @@ const toAttrs = (item: backupdr.BackupPlan, project: string, region: string) => 
     resourceType: item.resourceType,
     supportedResourceTypes: item.supportedResourceTypes ?? [],
     backupRules: toRules(item.backupRules),
-    logRetentionDays: item.logRetentionDays,
+    logRetentionDays: int64Strings(item.logRetentionDays),
     maxCustomOnDemandRetentionDays: item.maxCustomOnDemandRetentionDays,
     diskBackupPlanProperties: item.diskBackupPlanProperties,
     computeInstanceBackupPlanProperties: item.computeInstanceBackupPlanProperties,
@@ -461,7 +462,7 @@ export const BackupPlanProvider = () =>
             backupVault,
             resourceType: news.resourceType,
             backupRules: news.backupRules,
-            logRetentionDays: news.logRetentionDays,
+            logRetentionDays: int64Input(news.logRetentionDays),
             maxCustomOnDemandRetentionDays: news.maxCustomOnDemandRetentionDays,
             diskBackupPlanProperties: news.diskBackupPlanProperties,
             computeInstanceBackupPlanProperties: news.computeInstanceBackupPlanProperties,
@@ -497,7 +498,7 @@ export const BackupPlanProvider = () =>
         stablePrunedJson(toRules(current.backupRules)) !==
           stablePrunedJson(toRules(news.backupRules)) && "backupRules",
         news.logRetentionDays !== undefined &&
-          !sameText(current.logRetentionDays, news.logRetentionDays) &&
+          !sameText(int64Strings(current.logRetentionDays), news.logRetentionDays) &&
           "logRetentionDays",
         news.maxCustomOnDemandRetentionDays !== undefined &&
           current.maxCustomOnDemandRetentionDays !== news.maxCustomOnDemandRetentionDays &&
@@ -517,7 +518,7 @@ export const BackupPlanProvider = () =>
           etag: current.etag,
           description: news.description,
           backupRules: news.backupRules,
-          logRetentionDays: news.logRetentionDays,
+          logRetentionDays: int64Input(news.logRetentionDays),
           maxCustomOnDemandRetentionDays: news.maxCustomOnDemandRetentionDays,
           diskBackupPlanProperties: news.diskBackupPlanProperties,
           computeInstanceBackupPlanProperties: news.computeInstanceBackupPlanProperties,

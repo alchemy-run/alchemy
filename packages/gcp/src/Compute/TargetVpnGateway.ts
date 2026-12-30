@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -226,7 +227,7 @@ const toAttrs = (gateway: compute.TargetVpnGateway, project: string) => ({
   project,
   region: lastSegment(gateway.region ?? "").toLowerCase(),
   network: gateway.network,
-  targetVpnGatewayId: gateway.id,
+  targetVpnGatewayId: int64Strings(gateway.id),
   selfLink: gateway.selfLink,
   description: gateway.description,
   status: gateway.status,

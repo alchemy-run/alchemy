@@ -103,7 +103,7 @@ test.provider(
       });
       expect(replacedFetched.description).toContain("replaced backends");
       expect(replacedFetched.defaultPort).toEqual(8080);
-      expect(replacedFetched.id).toEqual(replaced.id);
+      expect(String(replacedFetched.id)).toEqual(replaced.id);
 
       yield* stack.destroy();
 

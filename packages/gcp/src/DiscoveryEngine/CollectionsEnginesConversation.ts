@@ -5,6 +5,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import { parentBefore, parseResourceName, sameJson } from "./internal.ts";
 
@@ -26,7 +27,7 @@ export type CollectionsEnginesConversationProps = {
   /**
    * Conversation messages.
    */
-  messages?: discoveryengine.GoogleCloudDiscoveryengineV1ConversationMessageList;
+  messages?: Int64Strings<discoveryengine.GoogleCloudDiscoveryengineV1ConversationMessageList>;
 };
 
 export type CollectionsEnginesConversation = Resource<
@@ -165,7 +166,7 @@ export const CollectionsEnginesConversationProvider = () =>
           .createProjectsLocationsCollectionsEnginesConversations({
             userPseudoId,
             state: news.state,
-            messages: news.messages,
+            messages: int64Input(news.messages),
             parent: news.engine,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
@@ -181,13 +182,13 @@ export const CollectionsEnginesConversationProvider = () =>
       const name = current.name ?? fallbackName;
       const userChanged = userPseudoId !== undefined && current.userPseudoId !== userPseudoId;
       const stateChanged = (current.state ?? "") !== (news.state ?? "");
-      const messagesChanged = !sameJson(current.messages, news.messages);
+      const messagesChanged = !sameJson(int64Strings(current.messages), news.messages);
 
       if (userChanged || stateChanged || messagesChanged) {
         current = yield* discoveryengine.patchProjectsLocationsCollectionsEnginesConversations({
           userPseudoId,
           state: news.state,
-          messages: news.messages,
+          messages: int64Input(news.messages),
           name,
           updateMask: [
             userChanged ? "user_pseudo_id" : undefined,

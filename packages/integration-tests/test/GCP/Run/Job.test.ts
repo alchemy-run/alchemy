@@ -261,7 +261,7 @@ test.provider(
         bucket: out.bucket,
         object: MOUNTED_OBJECT,
       });
-      expect(mounted.size).toEqual(String("staged in memory".length));
+      expect(mounted.size).toEqual(BigInt("staged in memory".length));
 
       // Running the job updates executionCount and latestCreatedExecution on
       // Cloud Run, which must not report the job as drifted.

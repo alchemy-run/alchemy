@@ -18,9 +18,9 @@ import { Base64 } from "effect/encoding";
 export const encodeValue = (value: unknown): firestore.Value => {
   if (value === null || value === undefined) return { nullValue: "NULL_VALUE" };
   if (typeof value === "boolean") return { booleanValue: value };
-  if (typeof value === "bigint") return { integerValue: value.toString() };
+  if (typeof value === "bigint") return { integerValue: value };
   if (typeof value === "number") {
-    return Number.isSafeInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
+    return Number.isSafeInteger(value) ? { integerValue: BigInt(value) } : { doubleValue: value };
   }
   if (typeof value === "string") return { stringValue: value };
   if (value instanceof Date) return { timestampValue: value.toISOString() };
@@ -50,7 +50,7 @@ export const decodeValue = (value: firestore.Value): unknown => {
   if (value.nullValue !== undefined) return null;
   if (value.booleanValue !== undefined) return value.booleanValue;
   if (value.integerValue !== undefined) {
-    const big = BigInt(value.integerValue);
+    const big = value.integerValue;
     return big >= BigInt(Number.MIN_SAFE_INTEGER) && big <= BigInt(Number.MAX_SAFE_INTEGER)
       ? Number(big)
       : big;

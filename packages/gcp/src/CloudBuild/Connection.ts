@@ -13,6 +13,7 @@ import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -497,27 +498,31 @@ const toServiceDirectory = (
 
 const toGithub = (config: GitHubConfig | undefined): cloudbuild.GitHubConfig | undefined => {
   if (config === undefined) return undefined;
-  return compact({
-    authorizerCredential: toOAuthCredential(config.authorizerCredential),
-    appInstallationId: config.appInstallationId,
-  });
+  return int64Input(
+    compact({
+      authorizerCredential: toOAuthCredential(config.authorizerCredential),
+      appInstallationId: config.appInstallationId,
+    }),
+  );
 };
 
 const toGithubEnterprise = (
   config: GitHubEnterpriseConfig | undefined,
 ): cloudbuild.GoogleDevtoolsCloudbuildV2GitHubEnterpriseConfig | undefined => {
   if (config === undefined) return undefined;
-  return compact({
-    hostUri: config.hostUri,
-    apiKey: config.apiKey,
-    appId: config.appId,
-    appSlug: config.appSlug,
-    privateKeySecretVersion: config.privateKeySecretVersion,
-    webhookSecretSecretVersion: config.webhookSecretSecretVersion,
-    appInstallationId: config.appInstallationId,
-    serviceDirectoryConfig: toServiceDirectory(config.serviceDirectoryConfig),
-    sslCa: config.sslCa,
-  });
+  return int64Input(
+    compact({
+      hostUri: config.hostUri,
+      apiKey: config.apiKey,
+      appId: config.appId,
+      appSlug: config.appSlug,
+      privateKeySecretVersion: config.privateKeySecretVersion,
+      webhookSecretSecretVersion: config.webhookSecretSecretVersion,
+      appInstallationId: config.appInstallationId,
+      serviceDirectoryConfig: toServiceDirectory(config.serviceDirectoryConfig),
+      sslCa: config.sslCa,
+    }),
+  );
 };
 
 const toGitlab = (
@@ -568,7 +573,7 @@ const fromGithub = (config: cloudbuild.GitHubConfig | undefined): GitHubConfig |
           oauthTokenSecretVersion: config.authorizerCredential.oauthTokenSecretVersion,
         })
       : undefined,
-    appInstallationId: config.appInstallationId,
+    appInstallationId: int64Strings(config.appInstallationId),
   });
 };
 
@@ -579,11 +584,11 @@ const fromGithubEnterprise = (
   return compact({
     hostUri: config.hostUri,
     apiKey: config.apiKey,
-    appId: config.appId,
+    appId: int64Strings(config.appId),
     appSlug: config.appSlug,
     privateKeySecretVersion: config.privateKeySecretVersion,
     webhookSecretSecretVersion: config.webhookSecretSecretVersion,
-    appInstallationId: config.appInstallationId,
+    appInstallationId: int64Strings(config.appInstallationId),
     serviceDirectoryConfig: config.serviceDirectoryConfig
       ? compact({ service: config.serviceDirectoryConfig.service })
       : undefined,

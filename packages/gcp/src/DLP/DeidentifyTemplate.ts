@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -24,7 +25,7 @@ import {
   updateMaskOf,
 } from "./internal.ts";
 
-type DeidentifyConfig = dlp.GooglePrivacyDlpV2DeidentifyConfig;
+type DeidentifyConfig = Int64Strings<dlp.GooglePrivacyDlpV2DeidentifyConfig>;
 
 export type DeidentifyTemplateProps = {
   /**
@@ -180,7 +181,7 @@ const toAttrs = (template: dlp.GooglePrivacyDlpV2DeidentifyTemplate, project: st
     project: projectOf(name) || project,
     displayName: template.displayName,
     description: parsed.text,
-    deidentifyConfig: template.deidentifyConfig,
+    deidentifyConfig: int64Strings(template.deidentifyConfig),
     createTime: template.createTime,
     updateTime: template.updateTime,
   };
@@ -251,7 +252,7 @@ export const DeidentifyTemplateProvider = () =>
       const body: dlp.GooglePrivacyDlpV2DeidentifyTemplate = {
         displayName: news.displayName,
         description,
-        deidentifyConfig: news.deidentifyConfig,
+        deidentifyConfig: int64Input(news.deidentifyConfig),
       };
 
       let current = yield* getByName(output?.name ?? name);
@@ -273,7 +274,10 @@ export const DeidentifyTemplateProvider = () =>
 
       const displayChanged = !sameText(current.displayName, news.displayName);
       const descriptionChanged = (current.description ?? "") !== description;
-      const configChanged = !jsonEqual(current.deidentifyConfig, news.deidentifyConfig);
+      const configChanged = !jsonEqual(
+        int64Strings(current.deidentifyConfig),
+        int64Strings(news.deidentifyConfig),
+      );
 
       if (displayChanged || descriptionChanged || configChanged) {
         current = yield* dlp.patchProjectsDeidentifyTemplates({

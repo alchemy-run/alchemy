@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -302,8 +303,8 @@ const toAttrs = (policy: networksecurity.AuthzPolicy, project: string) => {
     location: parsed.location,
     action: policy.action ?? DEFAULT_ACTION,
     target: policy.target,
-    httpRules: (policy.httpRules ?? []) as AuthzPolicyRule[],
-    networkRules: (policy.networkRules ?? []) as AuthzPolicyRule[],
+    httpRules: (int64Strings(policy.httpRules) ?? []) as AuthzPolicyRule[],
+    networkRules: (int64Strings(policy.networkRules) ?? []) as AuthzPolicyRule[],
     policyProfile: policy.policyProfile,
     customProvider: toCustomProvider(policy.customProvider),
     description: policy.description,
@@ -431,8 +432,8 @@ export const AuthzPolicyProvider = () =>
           .createProjectsLocationsAuthzPolicies({
             action,
             target: news.target,
-            httpRules: news.httpRules,
-            networkRules: news.networkRules,
+            httpRules: int64Input(news.httpRules),
+            networkRules: int64Input(news.networkRules),
             policyProfile,
             customProvider,
             description: news.description,
@@ -464,8 +465,11 @@ export const AuthzPolicyProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const actionChanged = actionOf(current.action) !== action;
       const targetChanged = !sameJson(current.target, news.target);
-      const httpChanged = !sameJson(current.httpRules ?? [], news.httpRules ?? []);
-      const networkChanged = !sameJson(current.networkRules ?? [], news.networkRules ?? []);
+      const httpChanged = !sameJson(int64Strings(current.httpRules ?? []), news.httpRules ?? []);
+      const networkChanged = !sameJson(
+        int64Strings(current.networkRules ?? []),
+        news.networkRules ?? [],
+      );
       const providerChanged = !sameJson(
         toCustomProvider(current.customProvider),
         news.customProvider,
@@ -495,8 +499,8 @@ export const AuthzPolicyProvider = () =>
           description: news.description,
           action,
           target: news.target,
-          httpRules: news.httpRules,
-          networkRules: news.networkRules,
+          httpRules: int64Input(news.httpRules),
+          networkRules: int64Input(news.networkRules),
           customProvider,
           name: current.name ?? name,
           updateMask: updateMask.join(","),

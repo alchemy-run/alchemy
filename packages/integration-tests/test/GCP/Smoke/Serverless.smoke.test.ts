@@ -353,7 +353,7 @@ describe.sequential(
             object: name,
           });
           expect(object.contentType).toBe("text/plain");
-          expect(object.size).toBe(String(body.length));
+          expect(object.size).toBe(BigInt(body.length));
 
           const direct = yield* send(HttpClientRequest.get(`${baseUrl}/files/${name}`));
           expect(direct.status).toBe(200);

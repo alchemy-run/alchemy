@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -176,7 +177,7 @@ const resourceNameOf = (parent: string, destinationId: string) =>
 const toEndpoint = (
   endpoint: DestinationEndpoint | networkconnectivity.DestinationEndpoint,
 ): DestinationEndpoint => ({
-  asn: endpoint.asn,
+  asn: int64Strings(endpoint.asn),
   csp: endpoint.csp,
   state: endpoint.state,
   updateTime: endpoint.updateTime,
@@ -340,7 +341,7 @@ export const MulticloudDataTransferConfigsDestinationProvider = () =>
         const created = yield* networkconnectivity
           .createProjectsLocationsMulticloudDataTransferConfigsDestinations({
             ipPrefix: news.ipPrefix,
-            endpoints,
+            endpoints: int64Input(endpoints),
             description: news.description,
             labels: desiredLabels,
             parent: news.parent,
@@ -382,7 +383,7 @@ export const MulticloudDataTransferConfigsDestinationProvider = () =>
             {
               labels: desiredLabels,
               description: news.description,
-              endpoints,
+              endpoints: int64Input(endpoints),
               etag: current.etag,
               name: current.name ?? name,
               updateMask: updateMask.join(","),

@@ -112,7 +112,12 @@ test.provider.skipIf(!runLifecycle)(
             buildConfig: {
               runtime: "nodejs26",
               entryPoint: "helloHttp",
-              source: { storageSource },
+              source: {
+                storageSource: {
+                  ...storageSource,
+                  generation: storageSource.generation?.toString(),
+                },
+              },
             },
             serviceConfig: {
               timeoutSeconds: 60,

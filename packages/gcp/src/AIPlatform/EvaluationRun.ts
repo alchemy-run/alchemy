@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -53,11 +54,14 @@ export type EvaluationRunProps = {
   /**
    * Candidate-to-inference config map. Immutable.
    */
-  inferenceConfigs?: Record<string, aiplatform.GoogleCloudAiplatformV1EvaluationRunInferenceConfig>;
+  inferenceConfigs?: Record<
+    string,
+    Int64Strings<aiplatform.GoogleCloudAiplatformV1EvaluationRunInferenceConfig>
+  >;
   /**
    * Metrics, rubric, and output configuration. Immutable.
    */
-  evaluationConfig?: aiplatform.GoogleCloudAiplatformV1EvaluationRunEvaluationConfig;
+  evaluationConfig?: Int64Strings<aiplatform.GoogleCloudAiplatformV1EvaluationRunEvaluationConfig>;
 };
 
 export type EvaluationRun = Resource<
@@ -79,9 +83,13 @@ export type EvaluationRun = Resource<
     /** Data source. */
     dataSource: aiplatform.GoogleCloudAiplatformV1EvaluationRunDataSource | undefined;
     /** Inference configs. */
-    inferenceConfigs: aiplatform.GoogleCloudAiplatformV1EvaluationRunInferenceConfigMap | undefined;
+    inferenceConfigs:
+      | Int64Strings<aiplatform.GoogleCloudAiplatformV1EvaluationRunInferenceConfigMap>
+      | undefined;
     /** Evaluation config. */
-    evaluationConfig: aiplatform.GoogleCloudAiplatformV1EvaluationRunEvaluationConfig | undefined;
+    evaluationConfig:
+      | Int64Strings<aiplatform.GoogleCloudAiplatformV1EvaluationRunEvaluationConfig>
+      | undefined;
     /** Snapshot evaluation set. */
     evaluationSetSnapshot: string | undefined;
     /** Results when the run succeeded. */
@@ -157,8 +165,8 @@ const toAttrs = (run: aiplatform.GoogleCloudAiplatformV1EvaluationRun, project: 
     displayName: run.displayName,
     state: run.state,
     dataSource: run.dataSource,
-    inferenceConfigs: run.inferenceConfigs,
-    evaluationConfig: run.evaluationConfig,
+    inferenceConfigs: int64Strings(run.inferenceConfigs),
+    evaluationConfig: int64Strings(run.evaluationConfig),
     evaluationSetSnapshot: run.evaluationSetSnapshot,
     evaluationResults: run.evaluationResults,
     metadata: run.metadata,
@@ -271,8 +279,8 @@ export const EvaluationRunProvider = () =>
           .createProjectsLocationsEvaluationRuns({
             displayName,
             dataSource: news.dataSource,
-            inferenceConfigs: news.inferenceConfigs,
-            evaluationConfig: news.evaluationConfig,
+            inferenceConfigs: int64Input(news.inferenceConfigs),
+            evaluationConfig: int64Input(news.evaluationConfig),
             metadata: news.metadata,
             labels: desiredLabels,
             parent: `projects/${env.project}/locations/${location}`,

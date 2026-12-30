@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -244,7 +245,7 @@ const toAttrs = (backup: bigtable.Backup, project: string) => {
     state: backup.state,
     startTime: backup.startTime,
     endTime: backup.endTime,
-    sizeBytes: backup.sizeBytes,
+    sizeBytes: int64Strings(backup.sizeBytes),
     encryptionInfo: backup.encryptionInfo,
   };
 };

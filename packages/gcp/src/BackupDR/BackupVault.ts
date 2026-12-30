@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -242,8 +243,8 @@ const toAttrs = (item: backupdr.BackupVault, project: string, region: string) =>
     labels: userLabels(item.labels),
     annotations: tagRecord(item.annotations),
     serviceAccount: item.serviceAccount,
-    backupCount: item.backupCount,
-    totalStoredBytes: item.totalStoredBytes,
+    backupCount: int64Strings(item.backupCount),
+    totalStoredBytes: int64Strings(item.totalStoredBytes),
     deletable: item.deletable,
     state: item.state,
     uid: item.uid,

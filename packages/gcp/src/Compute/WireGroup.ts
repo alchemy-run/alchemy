@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -16,7 +17,7 @@ import { waitGlobalOperation } from "./operations.ts";
 
 const MAX_NAME_LENGTH = 63;
 
-export type WireGroupWireProperties = compute.WireProperties;
+export type WireGroupWireProperties = Int64Strings<compute.WireProperties>;
 export type WireGroupEndpoint = compute.WireGroupEndpoint;
 export type WireGroupEndpointMap = compute.WireGroupEndpointMap;
 
@@ -234,7 +235,7 @@ const toBody = (
   name: wireGroupName,
   description: encodeDescription(ownership, props.description),
   adminEnabled: props.adminEnabled ?? true,
-  wireProperties: props.wireProperties,
+  wireProperties: int64Input(props.wireProperties),
   endpoints: props.endpoints,
 });
 
@@ -245,13 +246,13 @@ const toAttrs = (
 ): WireGroup["Attributes"] => {
   const parsed = parseDescription(group.description);
   return {
-    wireGroupName: group.name ?? group.id ?? "",
+    wireGroupName: group.name ?? int64Strings(group.id) ?? "",
     crossSiteNetwork: lastSegment(crossSiteNetwork),
-    wireGroupId: group.id,
+    wireGroupId: int64Strings(group.id),
     project,
     description: parsed.description,
     adminEnabled: group.adminEnabled !== false,
-    wireProperties: group.wireProperties,
+    wireProperties: int64Strings(group.wireProperties),
     endpoints: group.endpoints,
     reconciling: group.reconciling === true,
     selfLink: group.selfLink,
@@ -450,7 +451,10 @@ export const WireGroupProvider = () =>
 
       const descriptionChanged = (current.description ?? "") !== (desired.description ?? "");
       const adminChanged = (current.adminEnabled !== false) !== (desired.adminEnabled !== false);
-      const propertiesChanged = !sameJson(current.wireProperties, desired.wireProperties);
+      const propertiesChanged = !sameJson(
+        int64Strings(current.wireProperties),
+        int64Strings(desired.wireProperties),
+      );
       const endpointsChanged = !sameJson(current.endpoints, desired.endpoints);
 
       if (descriptionChanged || adminChanged || propertiesChanged || endpointsChanged) {

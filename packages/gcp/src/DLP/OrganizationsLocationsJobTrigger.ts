@@ -7,6 +7,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -31,7 +32,7 @@ import {
   updateMaskOf,
 } from "./internal.ts";
 
-export type InspectJobConfig = dlp.GooglePrivacyDlpV2InspectJobConfig;
+export type InspectJobConfig = Int64Strings<dlp.GooglePrivacyDlpV2InspectJobConfig>;
 export type JobTriggerTrigger = dlp.GooglePrivacyDlpV2Trigger;
 export type JobTriggerStatus = dlp.GooglePrivacyDlpV2JobTriggerStatusEnum | (string & {});
 
@@ -224,7 +225,7 @@ const toAttrs = (
     description: ownership.text,
     status: trigger.status ?? DEFAULT_STATUS,
     triggers: trigger.triggers ?? [],
-    inspectJob: trigger.inspectJob,
+    inspectJob: int64Strings(trigger.inspectJob),
     createTime: trigger.createTime,
     updateTime: trigger.updateTime,
     lastRunTime: trigger.lastRunTime,
@@ -342,7 +343,7 @@ export const OrganizationsLocationsJobTriggerProvider = () =>
               description,
               status,
               triggers,
-              inspectJob,
+              inspectJob: int64Input(inspectJob),
             },
             parent,
           })
@@ -359,7 +360,8 @@ export const OrganizationsLocationsJobTriggerProvider = () =>
       const descriptionChanged = !sameText(current.description, description);
       const statusChanged = !sameText(current.status, status);
       const triggersChanged = stablePrunedJson(current.triggers) !== stablePrunedJson(triggers);
-      const jobChanged = stablePrunedJson(current.inspectJob) !== stablePrunedJson(inspectJob);
+      const jobChanged =
+        stablePrunedJson(int64Strings(current.inspectJob)) !== stablePrunedJson(inspectJob);
       const updateMask = updateMaskOf(
         displayChanged ? "displayName" : undefined,
         descriptionChanged ? "description" : undefined,
@@ -376,7 +378,7 @@ export const OrganizationsLocationsJobTriggerProvider = () =>
             description,
             status,
             triggers,
-            inspectJob,
+            inspectJob: int64Input(inspectJob),
           },
           name: currentName,
         });

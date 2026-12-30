@@ -9,7 +9,7 @@ import { AzureEnvironment } from "../Environment.ts";
 import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { lower, settingsMatch } from "./common.ts";
+import { lower, redactSettings, revealSettings, settingsMatch } from "./common.ts";
 
 export interface StaticSiteEnvironmentSettingsProps {
   /** Resource group of the static site. Changing it replaces the settings. */
@@ -109,12 +109,16 @@ const observe = (where: Where, withFunctions: boolean) =>
   Effect.gen(function* () {
     const app = yield* orUndefinedIfNotFound(web.ListStaticSiteStaticSiteBuildAppSettings(where));
     if (app === undefined) return undefined;
-    if (!withFunctions) return { appSettings: app.properties ?? {}, functionAppSettings: {} };
+    if (!withFunctions)
+      return { appSettings: revealSettings(app.properties), functionAppSettings: {} };
     const fn = yield* orUndefinedIfNotFound(
       web.ListStaticSiteStaticSiteBuildFunctionAppSettings(where),
     );
     if (fn === undefined) return undefined;
-    return { appSettings: app.properties ?? {}, functionAppSettings: fn.properties ?? {} };
+    return {
+      appSettings: revealSettings(app.properties),
+      functionAppSettings: revealSettings(fn.properties),
+    };
   });
 
 const toAttrs = (
@@ -197,7 +201,7 @@ export const StaticSiteEnvironmentSettingsProvider = () =>
       if (!settingsMatch(appSettings, observed?.appSettings)) {
         yield* web.StaticSitesCreateOrUpdateStaticSiteBuildAppSettings({
           ...where,
-          properties: appSettings,
+          properties: redactSettings(appSettings),
         });
       }
       if (
@@ -206,7 +210,7 @@ export const StaticSiteEnvironmentSettingsProvider = () =>
       ) {
         yield* web.StaticSitesCreateOrUpdateStaticSiteBuildFunctionAppSettings({
           ...where,
-          properties: functionAppSettings,
+          properties: redactSettings(functionAppSettings),
         });
       }
       return toAttrs(where, appSettings, functionAppSettings ?? {});

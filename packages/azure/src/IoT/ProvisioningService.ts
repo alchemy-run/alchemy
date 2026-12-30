@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -340,10 +341,12 @@ const toAttrs = (
       (hub.name ?? hub.hostName) ? [(hub.name ?? hub.hostName)!] : [],
     ),
     principalId: service.identity?.principalId,
-    primaryKey: key ? Redacted.make(key) : undefined,
+    primaryKey: key,
     primaryConnectionString:
       key && host
-        ? Redacted.make(`HostName=${host};SharedAccessKeyName=${OWNER_KEY};SharedAccessKey=${key}`)
+        ? Redacted.make(
+            `HostName=${host};SharedAccessKeyName=${OWNER_KEY};SharedAccessKey=${Redacted.value(key)}`,
+          )
         : undefined,
     tags: userTags(service.tags),
   };
@@ -479,8 +482,14 @@ const desiredPolicies = (
         return {
           keyName: policy.keyName,
           rights: policy.rights,
-          primaryKey: policy.primaryKey ?? current?.primaryKey,
-          secondaryKey: policy.secondaryKey ?? current?.secondaryKey,
+          primaryKey:
+            policy.primaryKey !== undefined
+              ? Redacted.make(policy.primaryKey)
+              : current?.primaryKey,
+          secondaryKey:
+            policy.secondaryKey !== undefined
+              ? Redacted.make(policy.secondaryKey)
+              : current?.secondaryKey,
         };
       });
 
@@ -495,8 +504,8 @@ const policiesMatch = (
       return (
         current !== undefined &&
         lower(current.rights) === lower(policy.rights) &&
-        (policy.primaryKey === undefined || policy.primaryKey === current.primaryKey) &&
-        (policy.secondaryKey === undefined || policy.secondaryKey === current.secondaryKey)
+        (policy.primaryKey === undefined || policy.primaryKey === reveal(current.primaryKey)) &&
+        (policy.secondaryKey === undefined || policy.secondaryKey === reveal(current.secondaryKey))
       );
     }));
 
@@ -591,7 +600,8 @@ export const ProvisioningServiceProvider = () =>
             iotHubs: news.iotHubs ? hubsInput(news.iotHubs) : undefined,
             publicNetworkAccess: news.publicNetworkAccess,
             ipFilterRules: news.ipFilterRules,
-            authorizationPolicies: news.authorizationPolicies,
+            authorizationPolicies:
+              news.authorizationPolicies && desiredPolicies(news.authorizationPolicies, []),
             enableDataResidency: news.enableDataResidency,
             disableLocalAuth: news.disableLocalAuth,
           },

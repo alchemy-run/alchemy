@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -652,7 +653,7 @@ const toAttrs = (router: compute.Router, project: string): Router["Attributes"] 
     encryptedInterconnectRouter: router.encryptedInterconnectRouter === true,
     nccGateway: router.nccGateway,
     selfLink: router.selfLink,
-    routerId: router.id,
+    routerId: int64Strings(router.id),
     creationTimestamp: router.creationTimestamp,
   };
 };

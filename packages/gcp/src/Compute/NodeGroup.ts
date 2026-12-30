@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -22,7 +23,7 @@ const MAX_NAME_LENGTH = 63;
 export type NodeGroupMaintenancePolicy = compute.NodeGroupMaintenancePolicyEnum | (string & {});
 export type NodeGroupMaintenanceInterval = compute.NodeGroupMaintenanceIntervalEnum | (string & {});
 export type NodeGroupAutoscalingPolicy = compute.NodeGroupAutoscalingPolicy;
-export type NodeGroupMaintenanceWindow = compute.NodeGroupMaintenanceWindow;
+export type NodeGroupMaintenanceWindow = Int64Strings<compute.NodeGroupMaintenanceWindow>;
 export type NodeGroupShareSettings = compute.ShareSettings;
 
 export type NodeGroupProps = {
@@ -293,13 +294,13 @@ const toAttrs = (group: compute.NodeGroup, project: string): NodeGroup["Attribut
     description: parsed.description,
     size: group.size,
     maintenancePolicy: group.maintenancePolicy,
-    maintenanceWindow: group.maintenanceWindow,
+    maintenanceWindow: int64Strings(group.maintenanceWindow),
     maintenanceInterval: group.maintenanceInterval,
     autoscalingPolicy: group.autoscalingPolicy,
     shareSettings: group.shareSettings,
     status: group.status,
     fingerprint: group.fingerprint,
-    nodeGroupId: group.id,
+    nodeGroupId: int64Strings(group.id),
     selfLink: group.selfLink,
     creationTimestamp: group.creationTimestamp,
     kind: group.kind,
@@ -438,7 +439,7 @@ export const NodeGroupProvider = () =>
             description: desiredDescription,
             nodeTemplate,
             maintenancePolicy,
-            maintenanceWindow: news.maintenanceWindow,
+            maintenanceWindow: int64Input(news.maintenanceWindow),
             maintenanceInterval: news.maintenanceInterval,
             autoscalingPolicy: news.autoscalingPolicy,
             shareSettings: news.shareSettings,
@@ -478,7 +479,7 @@ export const NodeGroupProvider = () =>
         (news.maintenanceInterval !== undefined &&
           (current.maintenanceInterval ?? "") !== news.maintenanceInterval) ||
         (news.maintenanceWindow !== undefined &&
-          !sameJson(current.maintenanceWindow, news.maintenanceWindow)) ||
+          !sameJson(int64Strings(current.maintenanceWindow), news.maintenanceWindow)) ||
         (news.autoscalingPolicy !== undefined &&
           !sameJson(current.autoscalingPolicy, news.autoscalingPolicy)) ||
         (news.shareSettings !== undefined && !sameJson(current.shareSettings, news.shareSettings));
@@ -493,7 +494,9 @@ export const NodeGroupProvider = () =>
             fingerprint: latest.fingerprint,
             description: desiredDescription,
             maintenancePolicy,
-            maintenanceWindow: news.maintenanceWindow ?? current.maintenanceWindow,
+            maintenanceWindow: int64Input(
+              news.maintenanceWindow ?? int64Strings(current.maintenanceWindow),
+            ),
             maintenanceInterval: news.maintenanceInterval ?? current.maintenanceInterval,
             autoscalingPolicy: news.autoscalingPolicy ?? current.autoscalingPolicy,
             shareSettings: news.shareSettings ?? current.shareSettings,
