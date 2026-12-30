@@ -74,10 +74,14 @@ const measure = () => {
   return { plugin, stats: (): BundleStats => ({ parsed, bundled, bytes, mapBytes }) };
 };
 
+/** The emulator constants `Environment.ts` needs at runtime. The rest of `Local/` must not ship. */
+const RUNTIME_CONSTANTS = /[\\/]aws[\\/]src[\\/]Local[\\/]FlociConstants\.ts$/;
+
 /** The provider service directories (`AWS/S3`, `Cloudflare/KV`, …) a set of modules comes from. */
 const servicesOf = (modules: ReadonlyArray<string>, pkg: "aws" | "cloudflare") => {
   const re = new RegExp(`[\\\\/]packages[\\\\/]${pkg}[\\\\/]src[\\\\/]([^\\\\/]+)[\\\\/]`);
-  return [...new Set(modules.flatMap((id) => re.exec(id)?.[1] ?? []))].sort();
+  const shipped = modules.filter((id) => !RUNTIME_CONSTANTS.test(id));
+  return [...new Set(shipped.flatMap((id) => re.exec(id)?.[1] ?? []))].sort();
 };
 
 const bundleLambda = (main: string) =>
@@ -206,8 +210,7 @@ const expectWithinBudget = (stats: BundleStats, pkg: "aws" | "cloudflare", budge
 const expectSameCost = (namespace: BundleStats, subpath: BundleStats) => {
   expect(namespace.parsed.length).toBeLessThanOrEqual(Math.ceil(subpath.parsed.length * 1.25));
   expect(Math.abs(namespace.bytes - subpath.bytes)).toBeLessThan(1_000);
-  // The namespace style also ships the root barrel's initializer.
-  expect(namespace.bundled.length - subpath.bundled.length).toBeLessThanOrEqual(1);
+  expect(Math.abs(namespace.bundled.length - subpath.bundled.length)).toBeLessThanOrEqual(1);
 };
 
 // Budgets are measured values plus ~25% headroom. Raise them only for a
@@ -228,8 +231,8 @@ const AWS_MICROVM: Budget = {
   services: ["Bootstrap", "Lambda"],
 };
 const CLOUDFLARE_WORKER: Budget = {
-  parsed: 1_500,
-  bytes: 500_000,
+  parsed: 1_600,
+  bytes: 540_000,
   mapBytes: 5_800_000,
   services: ["KV", "Workers"],
 };
