@@ -66,6 +66,7 @@ export default AcmTestFunction.make(
     const listCertificates = yield* ACM.ListCertificates();
     const searchCertificates = yield* ACM.SearchCertificates();
     const importCertificate = yield* ACM.ImportCertificate();
+    const getInventoryInsights = yield* ACM.GetInventoryInsights();
 
     // Expiry event source: ACM emits "ACM Certificate Approaching
     // Expiration" daily per certificate nearing expiry — untriggerable on
@@ -124,6 +125,19 @@ export default AcmTestFunction.make(
           });
           return yield* HttpServerResponse.json({
             arns: (result.Results ?? []).map((r) => r.CertificateArn),
+          });
+        }
+
+        if (request.method === "GET" && pathname === "/inventory-insights") {
+          const result = yield* getInventoryInsights({
+            RequestedAggregates: [{ Region: {} }, { KeyAlgorithm: {} }],
+          });
+          return yield* HttpServerResponse.json({
+            certificateCount: result.CertificateCount,
+            aggregates: result.Aggregates.map((aggregate) => ({
+              aggregate: aggregate.Aggregate,
+              status: aggregate.Status,
+            })),
           });
         }
 
@@ -213,6 +227,7 @@ export default AcmTestFunction.make(
         ACM.ListCertificatesHttp,
         ACM.SearchCertificatesHttp,
         ACM.ImportCertificateHttp,
+        ACM.GetInventoryInsightsHttp,
       ),
     ),
   ),
