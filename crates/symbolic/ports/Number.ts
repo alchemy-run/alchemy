@@ -71,6 +71,9 @@ export const parse = (s) => {
   return n !== n ? Option.none() : Option.some(n);
 };
 export const round = dual(2, (self, precision) => {
+  // A whole number already has no digits past the point; scaling it could overflow. Upstream
+  // answers this for any whole precision, so it comes before the fifteen-digit limit.
+  if (precision > 0 && Internal.isInteger(precision) && Internal.isInteger(self)) return self;
   if (!Internal.isInteger(precision) || precision < 0 || precision > 15) {
     return Internal.unread(
       "Number.round to a count of digits that is not whole, or not from none to fifteen",

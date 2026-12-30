@@ -73,8 +73,9 @@ export const filterMap = dual(2, (self, f) => {
 export const filter = dual(2, (self, predicate) => {
   let out = {};
   for (const key of keys(self)) {
-    if (predicate(self[key], key)) {
-      out[key] = self[key];
+    const value = self[key];
+    if (predicate(value, key)) {
+      out[key] = value;
     }
   }
   return out;

@@ -346,14 +346,29 @@ export const Order = order.make((self, that) =>
 //= export min
 //= export max
 //= export clamp
+// Whole divisors truncate; a fractional one, written exactly as a numerator over a power of
+// two, rounds to the nearest nanosecond with ties away from zero, as `times` does.
+const divideNanos = (nanos, by) => {
+  if (Internal.isInteger(by)) return make(nanos / Internal.bigint(by));
+  let numerator = by;
+  let denominator = 1n;
+  while (!Internal.isInteger(numerator)) {
+    numerator *= 2;
+    denominator *= 2n;
+  }
+  const whole = Internal.bigint(numerator);
+  return make(
+    whole < 0n
+      ? divideTiesAwayFromZero(-nanos * denominator, -whole)
+      : divideTiesAwayFromZero(nanos * denominator, whole),
+  );
+};
 export const divide = dual(2, (self, by) => {
   if (!Internal.isFinite(by)) return Option.none();
   if (by === 0) return Option.none();
   return match(self, {
     onMillis: (millis) => Option.some(make(millis / by)),
-    // `BigInt(by)` throws for a number that is not whole.
-    onNanos: (nanos) =>
-      Internal.isInteger(by) ? Option.some(make(nanos / Internal.bigint(by))) : Option.none(),
+    onNanos: (nanos) => Option.some(divideNanos(nanos, by)),
     onInfinity: () => Option.some(by > 0 ? infinity : negativeInfinity),
     onNegativeInfinity: () => Option.some(by > 0 ? negativeInfinity : infinity),
   });
@@ -369,7 +384,7 @@ export const divideUnsafe = dual(2, (self, by) => {
         const positiveZero = 1 / by > 0;
         return positiveNanos === positiveZero ? infinity : negativeInfinity;
       }
-      return Internal.isInteger(by) ? make(nanos / Internal.bigint(by)) : zero;
+      return divideNanos(nanos, by);
     },
     onInfinity: () => (by > 0 ? infinity : by < 0 ? negativeInfinity : zero),
     onNegativeInfinity: () => (by > 0 ? negativeInfinity : by < 0 ? infinity : zero),
