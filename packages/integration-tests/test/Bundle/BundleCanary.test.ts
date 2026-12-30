@@ -206,7 +206,8 @@ const expectWithinBudget = (stats: BundleStats, pkg: "aws" | "cloudflare", budge
 const expectSameCost = (namespace: BundleStats, subpath: BundleStats) => {
   expect(namespace.parsed.length).toBeLessThanOrEqual(Math.ceil(subpath.parsed.length * 1.25));
   expect(Math.abs(namespace.bytes - subpath.bytes)).toBeLessThan(1_000);
-  expect(namespace.bundled.length).toBe(subpath.bundled.length);
+  // The namespace style also ships the root barrel's initializer.
+  expect(namespace.bundled.length - subpath.bundled.length).toBeLessThanOrEqual(1);
 };
 
 // Budgets are measured values plus ~25% headroom. Raise them only for a
