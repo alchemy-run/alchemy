@@ -1,6 +1,7 @@
 import { EventLifetime } from "alchemy/Workers/EventLifetime";
 import { gateExclusive, gateStorage } from "alchemy/Workers/InputGate";
 import type { Alarm, CallbackStorage } from "alchemy/Workers/StorageCallbacks";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -234,6 +235,77 @@ const ALARM_RETRY_DELAY = 2_000;
  */
 const ALARM_LEASE = 30_000;
 
+/**
+ * RivetKit fires a schedule within moments of its time. A wake nothing here
+ * runs this long after its own has none left: storage failed, or its node
+ * stopped, between RivetKit dropping the schedule and the wake being claimed.
+ */
+const ORPHANED_AFTER = 60_000;
+/** How long a new activation gives RivetKit to fire what is due before it checks for orphans. */
+const RESCUE_AFTER = 5_000;
+
+/** The first wait before storage that refused a wake is tried again; each one after doubles it. */
+const WAKE_RETRY_DELAY = 100;
+const WAKE_RETRY_LIMIT = 5_000;
+
+/**
+ * Run `effect`, a step a wake depends on, until it succeeds or the actor
+ * stops. RivetKit fires a schedule once, and an engine under load refuses
+ * writes: a step given up on would leave the wake stored with nothing to
+ * fire it. Each attempt must be safe to repeat.
+ *
+ * @internal
+ */
+export const untilStored = <A, R>(stopping: AbortSignal, effect: Effect.Effect<A, never, R>) =>
+  Effect.gen(function* () {
+    let wait = WAKE_RETRY_DELAY;
+    while (true) {
+      const exit = yield* Effect.exit(effect);
+      if (Exit.isSuccess(exit)) return exit.value;
+      if (stopping.aborted || Cause.hasInterruptsOnly(exit.cause)) {
+        return yield* Effect.failCause(exit.cause);
+      }
+      yield* Effect.sleep(wait);
+      wait = Math.min(wait * 2, WAKE_RETRY_LIMIT);
+    }
+  });
+
+/**
+ * Schedule a wake that has been recorded, once the open transaction (if any)
+ * commits: RivetKit's scheduler waits on it until then. The record stands
+ * whether or not RivetKit takes the schedule now, so a refusal doesn't fail
+ * the call: the schedule is tried again behind it, with the actor kept
+ * awake. Only an actor that is stopping fails the call, which its caller
+ * then sends to the next activation.
+ */
+const scheduleRecorded = Effect.fnUntraced(function* (
+  c: ActorContextLike,
+  activation: Activation,
+  schedule: Effect.Effect<void>,
+) {
+  const inBackground = Effect.flatMap(Effect.context<never>(), (context) =>
+    Effect.sync(() => {
+      const work = untilStored(activation.stopping, schedule).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("Durable Object wake could not be scheduled", cause),
+        ),
+      );
+      void c.keepAwake(Effect.runPromiseWith(context)(work));
+    }),
+  );
+  const work = watched(schedule).pipe(
+    // Storage can close an instant before RivetKit marks the actor as
+    // stopping: the second attempt tells that from a refusal.
+    Effect.catchCause(() => Effect.andThen(Effect.sleep(WAKE_RETRY_DELAY), watched(schedule))),
+    Effect.catchCause((cause) =>
+      activation.stopping.aborted ? Effect.failCause(cause) : inBackground,
+    ),
+  );
+  const transaction = yield* currentTransaction;
+  if (transaction === undefined) yield* work;
+  else transaction.afterCommit.push(work);
+});
+
 const TRANSACTION_TIMEOUT: Duration.Input = "30 seconds";
 /** RivetKit's own transaction timeout trails ours, so ours ends it first. */
 const TRANSACTION_TIMEOUT_MARGIN = 5_000;
@@ -417,7 +489,7 @@ const cancelSchedule = (c: ActorContextLike, alarm: StoredAlarm | undefined) =>
     : Effect.asVoid(Effect.promise(() => c.schedule.cancel(alarm.id!)));
 
 /** Set the alarm for `at`, replacing any that's set. */
-const setAlarm = (c: ActorContextLike, at: number, retries?: number) =>
+const setAlarm = (c: ActorContextLike, activation: Activation, at: number, retries?: number) =>
   Effect.gen(function* () {
     const existing = yield* readAlarm(c);
     // The token tells the firing alarm whether it's still the one set.
@@ -425,21 +497,15 @@ const setAlarm = (c: ActorContextLike, at: number, retries?: number) =>
       Effect.flatMap((random) => random.uuidV4()),
       Effect.provide(SecureRandom.layerWebCrypto),
     );
-    const schedule = Effect.gen(function* () {
-      yield* cancelSchedule(c, existing);
-      return yield* Effect.promise(() => c.schedule.at(at, ALARM_ACTION, token));
-    });
-    const transaction = yield* currentTransaction;
-    if (transaction === undefined) {
-      yield* writeAlarm(c, { id: yield* schedule, at, token, retries });
-      return;
-    }
-    // Record it with the transaction; schedule it once that commits.
+    // Recorded before it's scheduled, as one due now may fire at once, and
+    // with the transaction that sets it, if one does.
     const pending: StoredAlarm = { at, token, retries };
     yield* writeAlarm(c, pending);
-    transaction.afterCommit.push(
+    yield* scheduleRecorded(
+      c,
+      activation,
       Effect.gen(function* () {
-        const id = yield* schedule;
+        const id = yield* Effect.promise(() => c.schedule.at(at, ALARM_ACTION, token));
         yield* query(
           c,
           `UPDATE ${META_TABLE} SET value = ? WHERE key = ? AND value = ?`,
@@ -447,6 +513,8 @@ const setAlarm = (c: ActorContextLike, at: number, retries?: number) =>
           ALARM_KEY,
           JSON.stringify(pending),
         );
+        // The one it replaces no longer matches: uncancelled, it does nothing.
+        yield* Effect.ignoreCause(cancelSchedule(c, existing));
       }),
     );
   });
@@ -461,7 +529,11 @@ const setAlarm = (c: ActorContextLike, at: number, retries?: number) =>
 export const clearCallbackWake = (c: ActorContextLike) =>
   Effect.asVoid(query(c, `DELETE FROM ${META_TABLE} WHERE key = ?`, CALLBACKS_WAKE_KEY));
 
-const makeCallbackHost = (c: ActorContextLike, handler: CallbackWakeHandler): CallbackHost => ({
+const makeCallbackHost = (
+  c: ActorContextLike,
+  activation: Activation,
+  handler: CallbackWakeHandler,
+): CallbackHost => ({
   storage: {
     get: <T>(key: string) =>
       query<{ value: string }>(c, `SELECT value FROM ${CALLBACKS_TABLE} WHERE key = ?`, key).pipe(
@@ -505,18 +577,23 @@ const makeCallbackHost = (c: ActorContextLike, handler: CallbackWakeHandler): Ca
           CALLBACKS_WAKE_KEY,
           String(at),
         );
-        const wake = Effect.asVoid(Effect.promise(() => c.schedule.at(at, CALLBACKS_ACTION)));
-        // RivetKit's scheduler waits on an open transaction, so inside one
-        // the wake is set once it commits, as `setAlarm` does.
-        const transaction = yield* currentTransaction;
-        if (transaction === undefined) yield* wake;
-        else transaction.afterCommit.push(wake);
+        yield* scheduleRecorded(
+          c,
+          activation,
+          Effect.asVoid(Effect.promise(() => c.schedule.at(at, CALLBACKS_ACTION))),
+        );
       }),
-    get: query<{ value: string }>(
-      c,
-      `SELECT value FROM ${META_TABLE} WHERE key = ?`,
-      CALLBACKS_WAKE_KEY,
-    ).pipe(Effect.map((rows) => (rows[0] === undefined ? null : Number(rows[0].value)))),
+    get: Effect.gen(function* () {
+      const rows = yield* query<{ value: string }>(
+        c,
+        `SELECT value FROM ${META_TABLE} WHERE key = ?`,
+        CALLBACKS_WAKE_KEY,
+      );
+      if (rows[0] === undefined) return null;
+      const at = Number(rows[0].value);
+      // Nothing will fire it: the next one asked for is set in its place.
+      return at < (yield* Clock.currentTimeMillis) - ORPHANED_AFTER ? null : at;
+    }),
   },
   onWake: (fire) => {
     handler.fire = fire;
@@ -623,22 +700,32 @@ export const makeDurableObjectState = (
         ),
     },
     setAlarm: (scheduledTime) =>
-      setAlarm(c, typeof scheduledTime === "number" ? scheduledTime : scheduledTime.getTime()),
-    // A running alarm isn't set any more, as on Cloudflare.
-    getAlarm: () =>
-      readAlarm(c).pipe(
-        Effect.map((alarm) =>
-          alarm === undefined || alarm.running !== undefined ? null : alarm.at,
-        ),
+      setAlarm(
+        c,
+        activation,
+        typeof scheduledTime === "number" ? scheduledTime : scheduledTime.getTime(),
       ),
+    // A running alarm isn't set any more, as on Cloudflare. Nor is one
+    // nothing will fire: whoever asks sets it again.
+    getAlarm: () =>
+      Effect.gen(function* () {
+        const alarm = yield* readAlarm(c);
+        if (alarm === undefined || alarm.running !== undefined) return null;
+        const orphaned =
+          alarm.at < (yield* Clock.currentTimeMillis) - ORPHANED_AFTER &&
+          !activation.alarms.has(alarm.token);
+        return orphaned ? null : alarm.at;
+      }),
     deleteAlarm: () =>
       Effect.gen(function* () {
         const existing = yield* readAlarm(c);
         if (existing === undefined) return;
         yield* query(c, `DELETE FROM ${META_TABLE} WHERE key = ?`, ALARM_KEY);
         const transaction = yield* currentTransaction;
-        if (transaction === undefined) yield* cancelSchedule(c, existing);
-        else transaction.afterCommit.push(cancelSchedule(c, existing));
+        // Deleted, it finds nothing to run if it fires all the same.
+        const cancel = Effect.ignoreCause(cancelSchedule(c, existing));
+        if (transaction === undefined) yield* cancel;
+        else transaction.afterCommit.push(cancel);
       }),
   };
 
@@ -727,7 +814,7 @@ export const makeDurableObjectState = (
     sleep: () => Effect.sync(() => c.sleep()),
     destroy: () => Effect.sync(() => c.destroy()),
     getWebSockets: (tag) => Effect.sync(() => sockets.all(tag)),
-    [CallbackHostId]: makeCallbackHost(c, callbacks),
+    [CallbackHostId]: makeCallbackHost(c, activation, callbacks),
     // As on Cloudflare: the work runs with the caller's context and a scope
     // of its own, and the call's scope stays open until it settles.
     waitUntil: (effect) =>
@@ -745,23 +832,21 @@ export const makeDurableObjectState = (
 
 /**
  * Claim a fired alarm for `activation` and return it, or `undefined` when
- * its handler shouldn't run here: it was replaced or deleted after RivetKit
- * started firing it, or this is its lease coming due while the handler
- * still runs, which renews the lease. A lease that comes due on a later
- * activation means the handler never finished: it runs again, counted as a
- * retry. The claimed alarm reads as `null` from `getAlarm` while its
- * handler runs, as on Cloudflare. Goes through the input gate, so it can't
- * land inside a call's `setAlarm`.
+ * its handler shouldn't run: it was replaced or deleted after RivetKit
+ * started firing it. One an earlier activation claimed never finished: it
+ * runs again, counted as a retry. The claimed alarm reads as `null` from
+ * `getAlarm` while its handler runs, as on Cloudflare. Goes through the input
+ * gate, so it can't land inside a call's `setAlarm`.
  */
-const claimFiredAlarm = (c: ActorContextLike, activation: Activation, token: unknown) =>
+const claimFiredAlarm = (c: ActorContextLike, activation: Activation, token: string) =>
   gateStorage(
     Effect.gen(function* () {
       const row = yield* readAlarmRow(c);
       if (row === undefined || row.alarm.token !== token) return undefined;
       const { alarm } = row;
-      const renewing = alarm.running === activation.id;
-      const retries =
-        alarm.running === undefined || renewing ? alarm.retries : (alarm.retries ?? 0) + 1;
+      // Claimed by an earlier attempt that was stored, though it was reported to fail.
+      if (alarm.running === activation.id) return alarm;
+      const retries = alarm.running === undefined ? alarm.retries : (alarm.retries ?? 0) + 1;
       if (retries !== undefined && retries > ALARM_RETRIES) {
         yield* Effect.logError(
           `Durable Object alarm did not finish ${ALARM_RETRIES + 1} times; giving up`,
@@ -769,16 +854,33 @@ const claimFiredAlarm = (c: ActorContextLike, activation: Activation, token: unk
         yield* swapAlarm(c, row.raw, undefined);
         return undefined;
       }
-      const now = yield* Clock.currentTimeMillis;
-      const lease = yield* Effect.promise(() =>
-        c.schedule.at(now + ALARM_LEASE, ALARM_ACTION, token),
-      );
-      const claimed: StoredAlarm = { ...alarm, id: lease, retries, running: activation.id };
-      if (!(yield* swapAlarm(c, row.raw, claimed))) {
-        yield* cancelSchedule(c, claimed);
-        return undefined;
-      }
-      return renewing ? undefined : claimed;
+      return yield* leaseAlarm(c, row.raw, { ...alarm, retries, running: activation.id });
+    }),
+  );
+
+/** Store `alarm` in place of `raw` with a new lease; `undefined` if it changed since. */
+const leaseAlarm = Effect.fnUntraced(function* (
+  c: ActorContextLike,
+  raw: string,
+  alarm: StoredAlarm,
+) {
+  const now = yield* Clock.currentTimeMillis;
+  const id = yield* Effect.promise(() =>
+    c.schedule.at(now + ALARM_LEASE, ALARM_ACTION, alarm.token),
+  );
+  const leased: StoredAlarm = { ...alarm, id };
+  if (yield* swapAlarm(c, raw, leased)) return leased;
+  yield* cancelSchedule(c, leased);
+  return undefined;
+});
+
+/** The lease of an alarm whose handler still runs on `activation` came due: take another. */
+const renewAlarmLease = (c: ActorContextLike, activation: Activation, token: string) =>
+  gateStorage(
+    Effect.gen(function* () {
+      const row = yield* readAlarmRow(c);
+      if (row?.alarm.token !== token || row.alarm.running !== activation.id) return;
+      yield* leaseAlarm(c, row.raw, row.alarm);
     }),
   );
 
@@ -787,16 +889,34 @@ const claimFiredAlarm = (c: ActorContextLike, activation: Activation, token: unk
  * one set. A handler that fails, or whose node died while it ran, is
  * retried, as on Cloudflare: up to six times, two seconds after the first
  * failure and twice as long after each one since, unless it set a new
- * alarm itself. @internal
+ * alarm itself. Storage that fails around the handler is waited out: the
+ * schedule that fired is gone, so nothing else would run it. @internal
  */
 export const runFiredAlarm = (
   c: ActorContextLike,
   activation: Activation,
-  token: unknown,
+  token: string,
+  handler: Effect.Effect<void, unknown> | undefined,
+) =>
+  Effect.suspend(() => {
+    if (activation.alarms.has(token)) {
+      return untilStored(activation.stopping, renewAlarmLease(c, activation, token));
+    }
+    activation.alarms.add(token);
+    return Effect.ensuring(
+      claimAndRunAlarm(c, activation, token, handler),
+      Effect.sync(() => activation.alarms.delete(token)),
+    );
+  });
+
+const claimAndRunAlarm = (
+  c: ActorContextLike,
+  activation: Activation,
+  token: string,
   handler: Effect.Effect<void, unknown> | undefined,
 ) =>
   Effect.gen(function* () {
-    const fired = yield* claimFiredAlarm(c, activation, token);
+    const fired = yield* untilStored(activation.stopping, claimFiredAlarm(c, activation, token));
     if (fired === undefined) return;
     const exit = yield* Effect.exit(handler ?? Effect.void);
     const retries = fired.retries ?? 0;
@@ -809,7 +929,7 @@ export const runFiredAlarm = (
       );
     }
     const retry = Exit.isFailure(exit) && retries < ALARM_RETRIES;
-    yield* gateStorage(
+    const settle = gateStorage(
       Effect.gen(function* () {
         // Until it's settled: a lease renewed meanwhile changes the row.
         while (true) {
@@ -824,11 +944,57 @@ export const runFiredAlarm = (
           if (retry) {
             const now = yield* Clock.currentTimeMillis;
             // Replaces the claimed alarm and cancels its lease.
-            return yield* setAlarm(c, now + ALARM_RETRY_DELAY * 2 ** retries, retries + 1);
+            return yield* setAlarm(
+              c,
+              activation,
+              now + ALARM_RETRY_DELAY * 2 ** retries,
+              retries + 1,
+            );
           }
           if (row === undefined) return;
-          if (yield* swapAlarm(c, row.raw, undefined)) return yield* cancelSchedule(c, row.alarm);
+          if (yield* swapAlarm(c, row.raw, undefined)) {
+            return yield* Effect.ignoreCause(cancelSchedule(c, row.alarm));
+          }
         }
       }),
     );
+    yield* untilStored(activation.stopping, settle);
   });
+
+/**
+ * Schedule again the wakes an earlier activation left stored with nothing to
+ * fire them, once RivetKit has had time to fire those it still holds. Runs
+ * with each activation and doesn't keep it awake. One that does fire twice
+ * runs once: the first to come claims it.
+ *
+ * @internal
+ */
+export const rescueWakes = (c: ActorContextLike, activation: Activation) =>
+  Effect.gen(function* () {
+    yield* Effect.sleep(RESCUE_AFTER);
+    if (activation.stopping.aborted) return;
+    yield* untilStored(activation.stopping, gateStorage(rescueOrphans(c, activation)));
+  });
+
+const rescueOrphans = Effect.fnUntraced(function* (c: ActorContextLike, activation: Activation) {
+  const now = yield* Clock.currentTimeMillis;
+  const due = now - RESCUE_AFTER;
+  const wake = yield* query<{ value: string }>(
+    c,
+    `SELECT value FROM ${META_TABLE} WHERE key = ?`,
+    CALLBACKS_WAKE_KEY,
+  );
+  if (wake[0] !== undefined && Number(wake[0].value) < due) {
+    yield* Effect.promise(() => c.schedule.at(now, CALLBACKS_ACTION));
+  }
+  const alarm = yield* readAlarm(c);
+  if (alarm === undefined || activation.alarms.has(alarm.token)) return;
+  if (alarm.running !== undefined) {
+    // Its lease fires within this long, unless that is what was lost.
+    if (alarm.at < due) {
+      yield* Effect.promise(() => c.schedule.at(now + ALARM_LEASE, ALARM_ACTION, alarm.token));
+    }
+  } else if (alarm.id === undefined || alarm.at < due) {
+    yield* Effect.promise(() => c.schedule.at(Math.max(alarm.at, now), ALARM_ACTION, alarm.token));
+  }
+});

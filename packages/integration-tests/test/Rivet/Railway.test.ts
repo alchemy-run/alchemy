@@ -137,7 +137,7 @@ const engine = Effect.gen(function* () {
   const service = yield* Railway.Service("Engine", {
     project,
     environment,
-    image: "rivetdev/engine:3.1.1",
+    image: "rivetdev/engine:3.1.7",
     port: 6420,
     publicDomain: true,
     env: {

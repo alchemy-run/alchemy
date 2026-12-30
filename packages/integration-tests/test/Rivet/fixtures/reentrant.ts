@@ -1,7 +1,8 @@
 /**
  * Calls that could deadlock: a transaction, or the constructor, waiting on
  * a call back into its own instance (directly or through another
- * instance), a transaction waiting on a call that needs storage, work
+ * instance), a transaction waiting on a call that needs storage, more calls
+ * at once than a node's HTTP client runs by default, work
  * that outlives a transaction, and alarms that fail or run longer than
  * RivetKit lets an action run.
  *
@@ -73,6 +74,19 @@ export const ReentrantLive = Reentrant.make(
         touch: (): Effect.Effect<number, never, RuntimeContext> => bump("touched"),
         // Forward a touch to `target`, from another instance.
         forward: (target: string) => selves.getByName(target).touch(),
+        // `calls` instances at once, each of which calls another in turn: a
+        // node that runs only so many requests at a time never gets to the
+        // calls the ones it is running wait on.
+        fanOut: (calls: number) =>
+          outcome(
+            bounded(
+              Effect.forEach(
+                Array.from({ length: calls }, (_, n) => `${name}-${n}`),
+                (target) => selves.getByName(target).forward(`${target}-next`),
+                { concurrency: "unbounded", discard: true },
+              ),
+            ),
+          ),
         constructed: () => Effect.succeed(constructed ?? null),
         // A transaction that calls back into its own instance, whose call
         // needs storage the transaction holds.

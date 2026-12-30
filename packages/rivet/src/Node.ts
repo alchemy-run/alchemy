@@ -144,6 +144,11 @@ const inRuntimePhase = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
  * Host `classes` in this process as a node of the pool until the returned
  * Effect is interrupted. Each class's outer Effect runs once, here, with
  * this Effect's context: provide the services the classes yield.
+ *
+ * On Bun, start the process with `BUN_CONFIG_MAX_HTTP_REQUESTS=65535`, as the
+ * nodes Alchemy builds are. Bun runs 256 `fetch`es at once by default, and a
+ * call between Durable Objects is one: past that, calls that wait on each
+ * other stop until they time out.
  */
 export const serve = (
   classes: ReadonlyArray<DurableObjectClass<unknown>>,

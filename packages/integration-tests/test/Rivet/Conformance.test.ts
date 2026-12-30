@@ -181,6 +181,16 @@ describe.skipIf(!!process.env.FAST)(
       );
 
       test(
+        "hundreds of calls at once, each waiting on another, all finish",
+        Effect.gen(function* () {
+          // Bun runs 256 fetches at a time unless told otherwise.
+          const result = yield* run<Outcome>("fan-out?calls=300");
+          expect(result).toMatchObject({ ok: true });
+        }),
+        { timeout: 120_000 },
+      );
+
+      test(
         "a transaction calling its own instance fails fast and rolls back",
         Effect.gen(function* () {
           const result = yield* run<{ result: Outcome; touched: number; tx: number }>("self");
@@ -458,6 +468,83 @@ describe.skipIf(!!process.env.FAST)(
             onDestroy: "RpcCallError 404",
           });
           expect(yield* step<Hooks>(name, "hooks")).toEqual({ slept: 0, destroyed: 0 });
+        }),
+        { timeout: 120_000 },
+      );
+    });
+
+    describe("an alarm or a call the engine refuses the storage of", () => {
+      interface AlarmState {
+        runs: number;
+        done: number;
+        alarm: number | null;
+      }
+      const step = <T>(name: string, path: string) =>
+        Effect.gen(function* () {
+          const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+          const response = yield* client.get(`${baseUrl}/abandoned-alarm/${name}/${path}`);
+          return (yield* response.json) as T;
+        });
+      const finished = (name: string) =>
+        step<AlarmState>(name, "state").pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("1 second"),
+            until: (state) => state.done > 0,
+            times: 45,
+          }),
+        );
+
+      test(
+        "it runs once the storage takes writes again, when they fail as it fires",
+        Effect.gen(function* () {
+          const name = crypto.randomUUID();
+          yield* step(name, "arm-refused?times=3");
+          expect(yield* finished(name)).toMatchObject({ runs: 1, done: 1, alarm: null });
+        }),
+        { timeout: 120_000 },
+      );
+
+      test(
+        "it is set, when they fail after the transaction that set it commits",
+        Effect.gen(function* () {
+          const name = crypto.randomUUID();
+          yield* step(name, "arm-refused?times=3&transaction");
+          expect(yield* finished(name)).toMatchObject({ runs: 1, done: 1, alarm: null });
+        }),
+        { timeout: 120_000 },
+      );
+
+      test(
+        "it runs once the instance can be constructed, when that fails as it fires",
+        Effect.gen(function* () {
+          const name = crypto.randomUUID();
+          yield* step(name, "fail-construction?times=2&alarm");
+          // Not called meanwhile: only the alarm constructs it.
+          yield* Effect.sleep("15 seconds");
+          expect(yield* finished(name)).toMatchObject({ runs: 1, done: 1, alarm: null });
+        }),
+        { timeout: 120_000 },
+      );
+
+      test(
+        "a call after one whose instance failed to construct constructs it again",
+        Effect.gen(function* () {
+          const name = crypto.randomUUID();
+          yield* step(name, "fail-construction?times=1");
+          yield* Effect.sleep("3 seconds");
+          expect(yield* Effect.exit(step(name, "state"))).toMatchObject({ _tag: "Failure" });
+          expect(yield* step<AlarmState>(name, "state")).toMatchObject({ runs: 0, alarm: null });
+        }),
+        { timeout: 60_000 },
+      );
+
+      test(
+        "one left with nothing to fire it doesn't read as set, and still runs",
+        Effect.gen(function* () {
+          const name = crypto.randomUUID();
+          yield* step(name, "lose");
+          expect(yield* step<AlarmState>(name, "state")).toMatchObject({ runs: 0, alarm: null });
+          expect(yield* finished(name)).toMatchObject({ runs: 1, done: 1, alarm: null });
         }),
         { timeout: 120_000 },
       );

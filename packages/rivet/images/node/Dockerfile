@@ -3,5 +3,5 @@
 # resolves `rivetkit` from /app/node_modules.
 FROM oven/bun:1
 WORKDIR /app
-ARG RIVETKIT_VERSION=3.1.1
+ARG RIVETKIT_VERSION=3.1.7
 RUN bun add rivetkit@${RIVETKIT_VERSION}

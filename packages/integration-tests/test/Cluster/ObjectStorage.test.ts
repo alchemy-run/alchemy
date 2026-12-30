@@ -139,10 +139,11 @@ const chatOn = (run: string) =>
 const measure = (run: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
+    // Without this function's own two queries: only what the model ran counts.
     const [counted] = yield* sql<{
       statements: number;
     }>`SELECT coalesce(sum(calls), 0)::int AS statements FROM pg_stat_statements
-       WHERE query NOT LIKE '%pg_stat_statements%'`;
+       WHERE query NOT LIKE '%pg_stat_statements%' AND query NOT LIKE '%octet_length(value)%'`;
     const [stored] = yield* sql<{ rows: number; bytes: number }>`SELECT count(*)::int AS rows,
         coalesce(sum(octet_length(key) + octet_length(value)), 0)::int AS bytes
       FROM ${sql(TABLE)} WHERE starts_with(object, ${`${run}/`}) AND key <> ${VERSION_KEY}`;

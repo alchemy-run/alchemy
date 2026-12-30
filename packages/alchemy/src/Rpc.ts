@@ -13,10 +13,16 @@ import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import type { HttpEffect } from "./Http.ts";
 import { reportCause } from "./HttpEffect.ts";
-import { decodeRpcArgs, encodeRpcArgs, RpcDecodeError } from "./RpcArgs.ts";
+import {
+  decodeRpcArgs,
+  decodeRpcAnswer,
+  encodeRpcArgs,
+  encodeRpcAnswer,
+  RpcDecodeError,
+} from "./RpcArgs.ts";
 import { bytesToBase64 } from "./Util/base64.ts";
 
-export { decodeRpcArgs, encodeRpcArgs, RpcDecodeError };
+export { decodeRpcArgs, decodeRpcAnswer, encodeRpcArgs, encodeRpcAnswer, RpcDecodeError };
 
 export type Rpc<Shape> = {
   "~alchemy/rpc": Shape;
@@ -647,7 +653,8 @@ const JSON_RESPONSE = { contentType: "application/json" } as const;
 /**
  * A result as a response: a JSON value, a stream (flagged with
  * {@link RPC_STREAM_HEADER}), or a value with one member streamed after it
- * (flagged with {@link RPC_STREAM_MEMBER_HEADER}).
+ * (flagged with {@link RPC_STREAM_MEMBER_HEADER}). `undefined` is an empty
+ * body, which {@link decodeRpcJson} reads back.
  *
  * A stream body is fully lazy: nothing is held open between the handler
  * returning and the body being read. Its services are the method's own,
@@ -659,7 +666,8 @@ const rpcResponse = (result: unknown): HttpServerResponse.HttpServerResponse => 
       headers: { [RPC_STREAM_HEADER]: "ndjson" },
     });
   }
-  const [head, stream] = withoutStream((take) => encodeRpcJson(result ?? null, take));
+  if (result === undefined) return HttpServerResponse.text("", JSON_RESPONSE);
+  const [head, stream] = withoutStream((take) => encodeRpcJson(result, take));
   return stream === undefined
     ? HttpServerResponse.text(head, JSON_RESPONSE)
     : HttpServerResponse.stream(encodeStreamMember(head, stream) as Stream.Stream<Uint8Array>, {
@@ -1001,7 +1009,11 @@ export const answerFramed = (
           ? invoked
           : Effect.succeed(invoked)) as Effect.Effect<unknown, unknown>,
         {
-          onSuccess: (result) => encodeFrames(splitValue(result ?? null)),
+          // `undefined` is an empty head, which `reviveHead` reads back.
+          onSuccess: (result) =>
+            result === undefined
+              ? Stream.fromIterable(jsonFrame(""))
+              : encodeFrames(splitValue(result)),
           onFailure: (error) =>
             encodeFrames(
               splitValue({

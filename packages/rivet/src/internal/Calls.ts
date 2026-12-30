@@ -66,19 +66,23 @@ export const awaitingHeader: Effect.Effect<string | undefined> = Effect.map(
   },
 );
 
-/** One actor activation: the sections open on it. */
+/** One actor activation: the sections open on it, and the alarms it runs. */
 export interface Activation {
   readonly id: string;
   /** The token construction runs under. */
   readonly construction: string;
   readonly open: Set<string>;
+  /** Aborted once the actor starts to stop: it's going to sleep, being destroyed, or its node is shutting down. */
+  readonly stopping: AbortSignal;
+  /** The tokens of the fired alarms it is claiming, running or settling. */
+  readonly alarms: Set<string>;
   next: number;
 }
 
-export const makeActivation = (): Activation => {
+export const makeActivation = (stopping: AbortSignal): Activation => {
   const id = crypto.randomUUID();
   const construction = `${id}:construct`;
-  return { id, construction, open: new Set([construction]), next: 0 };
+  return { id, construction, open: new Set([construction]), stopping, alarms: new Set(), next: 0 };
 };
 
 /** Open a section on `activation`; close it by deleting its token. */

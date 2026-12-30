@@ -1,6 +1,7 @@
 import * as Domain from "@alchemy.run/domain";
 import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import { InMemory } from "@alchemy.run/domain/InMemory";
+import { Internals } from "@alchemy.run/domain/Model";
 import { describe, expect, it } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Clock from "effect/Clock";
@@ -334,6 +335,26 @@ const cancelledAgain = Effect.fn(function* (name: string) {
 });
 
 describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
+  it.live("an event is stored without what its key and its stream already say", () => {
+    const disk: Disk = { objects: new Map() };
+    return Effect.gen(function* () {
+      const ledgers = yield* Ledger;
+      yield* ledgers.send(new BookMany({ id: "main", count: 1 }), { commandId: "c-1" });
+      const [ledger] = [...disk.objects].filter(([id]) => id.endsWith("LedgerAggregate/main"));
+      const stored = ledger![1].data.get("event:000000000001") as {
+        readonly envelope: Record<string, unknown>;
+      };
+      expect(stored.envelope).toMatchObject({ stream: "Ledger/main", commandId: "c-1" });
+      for (const field of ["id", "seq", "correlationId"]) {
+        expect(stored.envelope).not.toHaveProperty(field);
+      }
+      // It reads back whole.
+      const { aggregates } = yield* Internals;
+      const [event] = yield* aggregates.get("Ledger")!.events!("main");
+      expect(event!.envelope).toMatchObject({ id: "main", seq: 1, correlationId: "c-1" });
+    }).pipe(Effect.scoped, Effect.provide(retainedOn(disk)));
+  });
+
   it.live(
     "a receipt stored in its earlier form answers a resend, and refuses another input",
     () => {

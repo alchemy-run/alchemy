@@ -1,5 +1,5 @@
 import type { HttpEffect } from "alchemy/Http";
-import { decodeRpcArgs } from "alchemy/RpcArgs";
+import { decodeRpcArgs, encodeRpcAnswer } from "alchemy/RpcArgs";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -26,6 +26,10 @@ const hostnameOf = (host: string): string => {
   if (colon > 0 && trimmed.includes(".")) return trimmed.slice(0, colon);
   return trimmed;
 };
+
+/** A method's result as JSON, `undefined` kept apart from `null`. */
+const answer = (result: unknown) =>
+  HttpServerResponse.text(encodeRpcAnswer(result), { contentType: "application/json" });
 
 const isPrivateMesh = (host: string): boolean => hostnameOf(host).endsWith(PRIVATE_HOST_SUFFIX);
 
@@ -112,12 +116,12 @@ export const serveRailwayRpc = <Req = never>(
 
     const invoked = (method as (...a: unknown[]) => unknown)(...args);
     if (!Effect.isEffect(invoked)) {
-      return yield* HttpServerResponse.json(invoked ?? null);
+      return answer(invoked);
     }
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion, effecttsgo/any-unknown-in-error-context -- RPC methods are pre-provided service Effects of any shape
     const result = yield* Effect.result(invoked as Effect.Effect<unknown, unknown>);
     if (Result.isSuccess(result)) {
-      return yield* HttpServerResponse.json(result.success ?? null);
+      return answer(result.success);
     }
     return yield* HttpServerResponse.json({
       _tag: RPC_ERROR_TAG,
