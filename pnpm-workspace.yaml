@@ -271,7 +271,7 @@ catalogs:
     "@cloudflare/vite-plugin": "^1.72.2"
   # Cloudflare's worker test plugin does not yet support Vitest 5.
   cloudflare-test-compat:
-    vitest: "^4.1.8"
+    vitest: "^4.1.12"
   # SvelteKit requires the TypeScript JavaScript compiler API.
   typescript-classic:
     typescript: "6.0.3"
@@ -325,6 +325,19 @@ overrides:
   # Old glob majors are deprecated; their dependents (archiver-utils,
   # @node-minify/core) only use `sync`/`globSync`, which glob 13 keeps.
   "glob@<11": ^13.0.6
+  # Security fixes for transitive dependencies (Dependabot): each moves only the
+  # vulnerable versions, to the patched release of the same major.
+  "hono@<4.13.5": "^4.13.27"
+  "@hono/node-server@<1.19.15": ^1.19.20
+  "js-yaml@>=4 <4.3.2": ^4.3.3
+  "fast-uri@<3.1.6": ^3.1.9
+  "qs@<6.16.0": ^6.17.2
+  "valibot@<1.4.2": ^1.6.0
+  "lodash@<4.18.0": ^4.18.1
+  # toml 4 keeps the `parse` of toml 3, the one thing remark-mdx-frontmatter 5 uses.
+  "toml@<4.2.0": ^4.3.0
+  "@solidjs/start@2.0.0-alpha.2>h3": npm:h3@2.0.1-rc.18
+  "srvx@<0.11.13": ^0.11.13
 
 patchedDependencies:
   "@astrojs/starlight@0.42.0": patches/@astrojs%2Fstarlight@0.42.0.patch
