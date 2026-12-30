@@ -422,3 +422,36 @@ const Whole = Schema.Struct({ held: ${schema} });`,
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
+
+it.effect("`make` fills in what a command leaves out, and keeps what it holds", () =>
+  Effect.gen(function* () {
+    const file = "Given.model.ts";
+    write({
+      [file]: counter(
+        `import * as Effect from "effect/Effect";
+const Two = Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(2)));
+const Loose = Schema.Struct({ by: Schema.optionalKey(Schema.Literals([2, 4])) });
+const Whole = Schema.Struct({ held: Schema.Struct({ by: Two }) });`,
+        "counter.n < 2",
+        `Even: ({ value }) => value === null || value.held.by % 2 === 0,
+    AlwaysTwo: ({ value }) => value === null || value.held.by === 2,
+    NeverTwo: ({ value }) => value === null || value.held.by !== 2`,
+      )
+        .replace("input: { id: Schema.String }", "input: { id: Schema.String, loose: Loose }")
+        .replace('"Added", {}', '"Added", { value: Schema.Unknown }')
+        .replace("n: Schema.Int }", "n: Schema.Int, value: Schema.Unknown }")
+        .replace("initial: { n: 0 }", "initial: { n: 0, value: null }")
+        .replace("Add: (counter) =>", "Add: (counter, { loose }) =>")
+        .replace("new Added({})", "new Added({ value: Whole.make({ held: loose }) })")
+        .replace(
+          "(counter) => ({ n: counter.n + 1 })",
+          "(counter, { value }) => ({ n: counter.n + 1, value })",
+        ),
+    });
+    const report = yield* check(file, { proofs: true });
+    const stands = standings(report);
+    expect(["proved", "checked"]).toContain(stands["Counter.Even"]);
+    expect(stands["Counter.AlwaysTwo"]).toBe("broken");
+    expect(stands["Counter.NeverTwo"]).toBe("broken");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

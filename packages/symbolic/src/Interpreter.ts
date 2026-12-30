@@ -2722,8 +2722,11 @@ export const makeUnsafe = (
     site: Site,
   ) {
     const fallback = ast.context?.constructorDefault;
-    if (fallback === undefined) return given && (yield* filled(given, ast, site));
-    const held = given && chosen(given);
+    // What nothing is given to is what it was: a field an input holds is not looked at.
+    if (fallback === undefined && !fills(ast)) return given;
+    // One the input leaves out is left out here too, which is not to hold `undefined`.
+    const held = given?._tag === "Pending" ? Symbolic.resolve(given, current.run) : given;
+    if (fallback === undefined) return held && (yield* filled(held, ast, site));
     if (held !== undefined && held._tag !== "Undef") return yield* filled(held, ast, site);
     // One that is there already is what it is. Any other is worked out each time: a clock's.
     const value =
@@ -2747,59 +2750,57 @@ export const makeUnsafe = (
   const filled: (given: V, ast: SchemaAST.AST, site: Site) => Eval<V> = Effect.fnUntraced(
     function* (given: V, ast: SchemaAST.AST, site: Site) {
       if (!fills(ast)) return given;
-      // A field an input holds by this very schema has only that left out which may be.
-      if (given._tag === "Pending" && given.ast === ast && !fills(ast, true)) return given;
-      const value = chosen(given);
       const kinds = kindsOf(ast);
       if (
-        (value._tag === "Opaque" || value._tag === "Applied") &&
+        (given._tag === "Opaque" || given._tag === "Applied") &&
         kinds.some((kind) => !isClass(kind) && fills(kind))
       )
         return yield* fail(site, "makes something of a value the prover cannot see into");
-      const listed = value._tag === "Arr" || value._tag === "List";
+      const listed = given._tag === "Arr" || given._tag === "List";
       // An instance of a class is made already, and what is no object and no list has no parts.
-      if (!listed && (value._tag !== "Obj" || value.brand !== undefined)) return value;
-      // One of several kinds: the one its literals say it is.
+      if (!listed && (given._tag !== "Obj" || given.brand !== undefined)) return given;
+      // One of several kinds: the one its literals say it is, each chosen where an input holds it.
+      const held = kinds.length > 1 ? Symbolic.settle(given, current.run) : given;
       const could = kinds.filter((kind) =>
         listed
           ? kind._tag === "Arrays"
           : isClass(kind) ||
             (kind._tag === "Objects" &&
               kind.propertySignatures.every(({ name, type }) => {
-                const held = (value as V & { readonly _tag: "Obj" }).fields[String(name)];
+                const told = (held as V & { readonly _tag: "Obj" }).fields[String(name)];
                 return (
-                  held === undefined ||
-                  held._tag === "Undef" ||
+                  told === undefined ||
+                  told._tag === "Undef" ||
                   type._tag !== "Literal" ||
-                  Symbolic.fits(held, type, current.run) !== "false"
+                  Symbolic.fits(told, type, current.run) !== "false"
                 );
               })),
       );
       const [kind] = could;
       // What is of none of them is refused, as it is.
-      if (kind === undefined) return value;
+      if (kind === undefined) return given;
       if (could.length > 1)
         return yield* fail(
           site,
           "makes a value that could be more than one of what its schema is of",
         );
       if (kind._tag === "Arrays") {
-        // So has a list an input holds of the same items, whatever else is asked of the list.
+        // A list an input holds of the same items has only that left out which may be.
         if (
-          value._tag === "List" &&
+          given._tag === "List" &&
           kind.elements.length === 0 &&
-          (value.ast as SchemaAST.Arrays).rest[0] === kind.rest[0] &&
+          (given.ast as SchemaAST.Arrays).rest[0] === kind.rest[0] &&
           !fills(kind, true)
         )
-          return value;
-        if (value._tag !== "Arr")
+          return given;
+        if (given._tag !== "Arr")
           return yield* fail(site, "makes something of a list whose items are not known");
-        return { _tag: "Arr", items: yield* filledItems(value.items, kind, site) };
+        return { _tag: "Arr", items: yield* filledItems(given.items, kind, site) };
       }
       if (kind._tag !== "Objects")
         return yield* fail(site, "makes an instance of a class of the fields it is given");
       return Value.obj(
-        yield* filledFields((value as V & { readonly _tag: "Obj" }).fields, kind, site),
+        yield* filledFields((given as V & { readonly _tag: "Obj" }).fields, kind, site),
       );
     },
   );
@@ -2817,7 +2818,7 @@ export const makeUnsafe = (
     const items: Array<V> = [];
     for (const [at, of] of Symbolic.itemsOf(ast, given.length).entries()) {
       const item = of === undefined ? given[at] : yield* part(given[at], of, `item ${at}`, site);
-      if (item !== undefined) items.push(item);
+      items.push(...(item === undefined ? [] : [item]));
     }
     return items;
   });
