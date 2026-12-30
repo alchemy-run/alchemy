@@ -1470,7 +1470,9 @@ export const sameDockerEngineConnection = (
 ): boolean => Equal.equals(dockerEngineTarget(a), dockerEngineTarget(b));
 
 /** Only absent Docker objects, not unreachable daemons, have NotFound semantics. */
-const isMissingDockerResource = (args: string[], stderr: string): boolean => {
+const isMissingDockerResource = (args: string[], output: string): boolean => {
+  // `service scale` puts the service first: `<service>: Error response from daemon: …`.
+  const stderr = output.replace(/^\S+:\s+(?=Error response from daemon:)/i, "");
   const diagnostic = stderr.replace(/^Error response from daemon:\s*/i, "").trim();
   // Only the daemon answers with this prefix, so an SSH/TLS transport
   // failure ("no such host", a missing socket) never reads as a missing
