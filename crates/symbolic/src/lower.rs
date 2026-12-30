@@ -635,103 +635,175 @@ const WRITES: [&str; 13] = [
 ];
 
 /// The names a file may give another value after it declares them, or change what they hold: each
-/// it assigns to anywhere, and each a statement of the file itself is about, which runs once as
-/// the file is loaded. What one holds is then not what it was declared with.
+/// it assigns to or writes to anywhere, and each a statement of the file itself is about, which
+/// runs once as the file is loaded. What one holds is then not what it was declared with.
 fn altered(tree: &Json) -> std::collections::HashSet<String> {
-    fn assigned(
-        node: &Json,
-        objects: &std::collections::HashSet<&str>,
-        out: &mut std::collections::HashSet<String>,
-    ) {
-        match node {
-            Json::Object(fields) => {
-                match fields.get("type").and_then(Json::as_str) {
-                    Some("AssignmentExpression" | "ForOfStatement" | "ForInStatement") => {
-                        named(&node["left"], out);
-                    }
-                    Some("UpdateExpression") => named(&node["argument"], out),
-                    Some("UnaryExpression") if node["operator"] == "delete" => {
-                        named(&node["argument"], out);
-                    }
-                    // `limits.push(3)`: a method that writes to what it is called on.
-                    Some("CallExpression")
-                        if node["callee"]["property"]["name"]
-                            .as_str()
-                            .is_some_and(|method| WRITES.contains(&method)) =>
-                    {
-                        let on = &node["callee"]["object"];
-                        match on["type"].as_str() {
-                            // One made there and then: `[...limits].sort()` leaves `limits` be.
-                            Some("ArrayExpression" | "CallExpression" | "NewExpression") => {}
-                            // An object's own function: `Money.add(a, b)`.
-                            Some("Identifier")
-                                if on["name"].as_str().is_some_and(|on| objects.contains(on)) => {}
-                            _ => named(on, out),
-                        }
-                    }
-                    _ => {}
-                }
-                fields.values().for_each(|value| assigned(value, objects, out));
-            }
-            Json::Array(items) => items.iter().for_each(|item| assigned(item, objects, out)),
-            _ => {}
-        }
-    }
-    let mut out = Default::default();
-    let mut run = std::collections::HashSet::new();
-    let mut holds = Vec::new();
-    for statement in tree["body"].as_array().into_iter().flatten() {
+    type Names = std::collections::HashSet<String>;
+    let mut holds: Vec<(&str, &Json)> = Vec::new();
+    let body = || tree["body"].as_array().into_iter().flatten();
+    for statement in body() {
         let declaration = match statement["type"] == "ExportNamedDeclaration" {
             true => &statement["declaration"],
             false => statement,
         };
-        if declaration["type"] == "FunctionDeclaration" {
-            holds.push((
-                declaration["id"]["name"].as_str().unwrap_or_default(),
-                &declaration["body"],
-            ));
+        if let ("FunctionDeclaration", Some(name)) = (
+            declaration["type"].as_str().unwrap_or_default(),
+            declaration["id"]["name"].as_str(),
+        ) {
+            holds.push((name, declaration));
         }
         for declarator in declaration["declarations"].as_array().into_iter().flatten() {
-            holds.push((
-                declarator["id"]["name"].as_str().unwrap_or_default(),
-                &declarator["init"],
-            ));
+            if let Some(name) = declarator["id"]["name"].as_str() {
+                holds.push((name, &declarator["init"]));
+            }
         }
     }
-    let objects = holds
-        .iter()
-        .filter(|(_, held)| held["type"] == "ObjectExpression")
-        .map(|(name, _)| *name)
-        .collect();
-    for statement in tree["body"].as_array().into_iter().flatten() {
-        match statement["type"].as_str() {
-            Some(kind) if kind.starts_with("Import") || kind.starts_with("TS") => {}
-            Some(
-                "VariableDeclaration"
-                | "FunctionDeclaration"
-                | "ClassDeclaration"
-                | "ExportNamedDeclaration"
-                | "ExportDefaultDeclaration"
-                | "ExportAllDeclaration"
-                | "EmptyStatement",
-            ) => assigned(statement, &objects, &mut out),
-            _ => named(statement, &mut run),
+    /// A walk over code that knows which names are the file's own, and which a function or a
+    /// block declares for itself.
+    struct Walk<'a> {
+        holds: &'a [(&'a str, &'a Json)],
+        inner: Vec<Names>,
+        out: Names,
+    }
+    impl Walk<'_> {
+        fn made_by(&self, name: &str, kind: &str) -> bool {
+            self.holds
+                .iter()
+                .any(|(held, by)| *held == name && by["type"] == kind)
+        }
+        /// Whether calling this writes to what it is called on: `limits.push(3)`.
+        fn writes(&self, call: &Json) -> bool {
+            let (callee, given) = (&call["callee"], &call["arguments"]);
+            let method = callee["property"]["name"].as_str().unwrap_or_default();
+            if callee["computed"] == true || !WRITES.contains(&method) {
+                return false;
+            }
+            let on = &callee["object"];
+            match on["type"].as_str() {
+                // One made there and then: `[...limits].sort()` leaves `limits` be.
+                Some("ArrayExpression" | "CallExpression" | "NewExpression") => false,
+                Some("Identifier") => {
+                    let name = on["name"].as_str().unwrap_or_default();
+                    // An object's own function, `Money.add(a, b)`, and a lens's `set`, which
+                    // is given a value alone and gives another: a map's takes a key too.
+                    let alone = given
+                        .as_array()
+                        .is_some_and(|given| given.len() == 1 && given[0]["type"] != "SpreadElement");
+                    !self.made_by(name, "ObjectExpression")
+                        && !(method == "set" && alone && !self.made_by(name, "NewExpression"))
+                }
+                _ => true,
+            }
+        }
+        /// Walks what `node` runs. With `every`, each of the file's names it reads is taken.
+        fn walk(&mut self, node: &Json, every: bool) {
+            let Json::Object(fields) = node else {
+                node.as_array()
+                    .into_iter()
+                    .flatten()
+                    .for_each(|item| self.walk(item, every));
+                return;
+            };
+            let mut own = Names::default();
+            let kind = fields.get("type").and_then(Json::as_str).unwrap_or_default();
+            match kind {
+                "Identifier" => {
+                    let name = node["name"].as_str().unwrap_or_default();
+                    if every && !self.inner.iter().any(|inner| inner.contains(name)) {
+                        self.out.insert(name.to_string());
+                    }
+                    return;
+                }
+                "MemberExpression" => {
+                    self.walk(&node["object"], every);
+                    if node["computed"] == true {
+                        self.walk(&node["property"], every);
+                    }
+                    return;
+                }
+                "Property" if node["computed"] != true => {
+                    self.walk(&node["value"], every);
+                    return;
+                }
+                "ArrowFunctionExpression" | "FunctionExpression" | "FunctionDeclaration" => {
+                    declared(&node["id"], &mut own);
+                    for param in node["params"].as_array().into_iter().flatten() {
+                        declared(param, &mut own);
+                    }
+                }
+                "CatchClause" => declared(&node["param"], &mut own),
+                "BlockStatement" => {
+                    for statement in node["body"].as_array().into_iter().flatten() {
+                        if matches!(
+                            statement["type"].as_str(),
+                            Some("FunctionDeclaration" | "ClassDeclaration")
+                        ) {
+                            declared(&statement["id"], &mut own);
+                        }
+                        for one in statement["declarations"].as_array().into_iter().flatten() {
+                            declared(&one["id"], &mut own);
+                        }
+                    }
+                }
+                "ForStatement" | "ForOfStatement" | "ForInStatement" => {
+                    let head = match kind == "ForStatement" {
+                        true => &node["init"],
+                        false => &node["left"],
+                    };
+                    for one in head["declarations"].as_array().into_iter().flatten() {
+                        declared(&one["id"], &mut own);
+                    }
+                }
+                _ => {}
+            }
+            self.inner.push(own);
+            match kind {
+                "AssignmentExpression" | "ForOfStatement" | "ForInStatement" => {
+                    self.walk(&node["left"], true);
+                }
+                "UpdateExpression" => self.walk(&node["argument"], true),
+                "UnaryExpression" if node["operator"] == "delete" => {
+                    self.walk(&node["argument"], true);
+                }
+                "CallExpression" if self.writes(node) => self.walk(&node["callee"]["object"], true),
+                _ => {}
+            }
+            fields.values().for_each(|value| self.walk(value, every));
+            self.inner.pop();
+        }
+    }
+    let mut walk = Walk {
+        holds: &holds,
+        inner: Vec::new(),
+        out: Names::default(),
+    };
+    for statement in body() {
+        let kind = statement["type"].as_str().unwrap_or_default();
+        if !kind.starts_with("Import") && !kind.starts_with("TS") && !kind.ends_with("Declaration") {
+            walk.walk(statement, true);
         }
     }
     // What such a statement calls may change whatever it names in turn.
     loop {
-        let before = run.len();
+        let before = walk.out.len();
         for (name, held) in &holds {
-            if run.contains(*name) {
-                named(held, &mut run);
+            if walk.out.contains(*name) {
+                walk.walk(held, true);
             }
         }
-        if run.len() == before {
+        if walk.out.len() == before {
             break;
         }
     }
-    out.extend(run);
-    out
+    for statement in body() {
+        if statement["type"]
+            .as_str()
+            .is_some_and(|kind| kind.ends_with("Declaration"))
+        {
+            walk.walk(statement, false);
+        }
+    }
+    walk.out
 }
 
 /// What a function declares and gives other values to, less what the functions inside it do.

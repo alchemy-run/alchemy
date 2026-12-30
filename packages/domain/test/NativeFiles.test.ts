@@ -152,6 +152,8 @@ const ways: Readonly<Record<string, string>> = {
     "const limit = 9;\nexport function canAdd(n) { const limit = 3; return n < limit; }",
   "one of an object, named as a list's own is":
     "const Money = { add: (a, b) => a + b };\nexport function canAdd(n) { return Money.add(n, 1) < 4; }",
+  "one beside a function with a name of its own":
+    "const limit = 3;\nexport const other = (all) => { let sum = 0; for (const limit of all) sum += limit; return sum; };\nexport const canAdd = (n) => n < limit;",
   "a value that is changed": "let limit = 1;\nlimit = 3;\nexport const canAdd = (n) => n < limit;",
   "a value a function changes":
     "let limit = 1;\nconst raise = () => { limit = 3; };\nraise();\nexport function canAdd(n) { return n < limit; }",
@@ -163,6 +165,10 @@ const ways: Readonly<Record<string, string>> = {
     "const limits = [1];\nconst add = (to) => { to.push(3); };\nconst go = () => add(limits);\ngo();\nexport const canAdd = (n) => n < limits[limits.length - 1];",
   "a list added to as another is declared":
     "const limits = [1];\nconst size = limits.push(3);\nexport const canAdd = (n) => n < limits[size - 1];",
+  "a value a function changes beside a block's own":
+    "let limit = 1;\nconst raise = () => { { let limit = 9; limit = 8; } limit = 3; };\nconst raised = raise();\nexport const canAdd = (n) => n < limit;",
+  "a map that is given another entry":
+    "const limits = new Map([['a', 1]]);\nconst all = limits.set('a', 3);\nexport const canAdd = (n) => n < limits.get('a');",
   "an object that is written to":
     "const rule = { limit: 1 };\nrule.limit = 3;\nexport const canAdd = (n) => n < rule.limit;",
   "a value a loop changes":
@@ -205,7 +211,7 @@ it.effect(
         expect(["proved", "checked"], way).toContain(stands["Counter.AtMostThree"]);
         expect(stands["Counter.AtMostTwo"], way).toBe("broken");
       }
-      expect(read).toEqual(expect.arrayContaining(Object.keys(ways).slice(0, 7)));
+      expect(read).toEqual(expect.arrayContaining(Object.keys(ways).slice(0, 8)));
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

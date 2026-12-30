@@ -158,11 +158,8 @@
   },
   "Coupon.Coupons": {
     "TwoAreIssued": "reached",
-    "Coupon.IsWorthDozens": "broken",
-    "Coupon.UsedOnce": "broken",
-    "not run": [
-      "Issue.worth is held to something no value is made for, and nothing with it is sent: give its schema `examples`, and they are what is tried"
-    ]
+    "Coupon.IsWorthDozens": "checked (not-inductive): Issue is not shown to keep it",
+    "Coupon.UsedOnce": "broken"
   },
   "Courier.Courier": {
     "VatNeverOverdrawn": "proved, given exact-numbers",
