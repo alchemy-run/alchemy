@@ -822,7 +822,8 @@ export interface CreatePullInput {
 
 /** Input of {@link GitRepoShape.listPulls}. */
 export interface ListPullsInput {
-  readonly state?: "open" | "closed" | "merged" | "all" | undefined;
+  /** One state, several, or `"all"`. Default `"open"`. */
+  readonly state?: PullData["state"] | ReadonlyArray<PullData["state"]> | "all" | undefined;
   /** Last-seen PR number as a string (keyset pagination, newest first). */
   readonly cursor?: string | undefined;
   /** Default 20, max 100. */
@@ -6387,8 +6388,9 @@ export const GitRepoLive = GitRepo.make(
           const where: Array<string> = [];
           const bindings: Array<string | number> = [];
           if (state !== "all") {
-            where.push("state = ?");
-            bindings.push(state);
+            const states = typeof state === "string" ? [state] : state;
+            where.push(`state IN (${states.map(() => "?").join(", ")})`);
+            bindings.push(...states);
           }
           if (cursor !== undefined && Number.isFinite(cursor)) {
             where.push("number < ?");
