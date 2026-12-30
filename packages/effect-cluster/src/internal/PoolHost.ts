@@ -401,18 +401,6 @@ const bundleProgram = Effect.fn(function* (
       const requested = yield* normalizeInstallTargets(install);
       const installing = Object.keys(requested).length > 0;
       const external = installing ? externalizeInstalled(requested, undefined) : undefined;
-      if (
-        installing &&
-        customDockerfile !== undefined &&
-        !/package\.json|^\s*(?:COPY|ADD)\s+\.\/?\s/im.test(customDockerfile)
-      ) {
-        // Without the install step every runner would fail on its first import.
-        return yield* Effect.die(
-          new Error(
-            `${id}: a custom dockerfile with build.install must copy the generated package.json into /app and run npm install`,
-          ),
-        );
-      }
       const dockerfile = customDockerfile ?? runnerDockerfile(installing);
       yield* fs.remove(dir, { recursive: true, force: true });
       yield* fs.makeDirectory(dir, { recursive: true });
