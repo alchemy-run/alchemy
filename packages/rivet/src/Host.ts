@@ -7,6 +7,7 @@
 import type { Input } from "alchemy/Input";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type { DurableObject, HostedDurableObject } from "./DurableObject.ts";
 import type { CargoBuild } from "./internal/RustProgram.ts";
 
@@ -34,6 +35,7 @@ export class PoolHost extends Context.Service<
       readonly id: string;
       readonly context: string | undefined;
       readonly dockerfile: string | { readonly content: Input<string> } | undefined;
+      readonly env: Record<string, Input<string | Redacted.Redacted<string>>> | undefined;
       readonly resource: DurableObject;
     }) => Effect.Effect<void>;
   }
