@@ -3330,11 +3330,21 @@ impl Program {
         {
             return described.clone();
         }
-        Arc::new(Described {
+        let described = Described {
             ty: self.described(schema),
             shape: self.shaped(schema).map(Arc::new),
+            class: matches!(schema, Value::Lib(inner) if matches!(**inner, Lib::Class(_))),
             ..Described::default()
-        })
+        };
+        Arc::new(described.sealed())
+    }
+
+    /// The schema another stands for, where it is one that is asked for later.
+    pub(crate) fn later(&self, described: &Described) -> Option<Arc<Described>> {
+        let made = self
+            .call(described.later.as_ref()?, Vec::new(), 0, &mut None)
+            .ok()?;
+        Some(self.schema_of(&made))
     }
 
     /// A schema held to checks: a number to its bounds, and anything else to what is not read,
@@ -3385,13 +3395,33 @@ impl Program {
                     made.members = members.iter().map(|member| self.schema_of(member)).collect();
                 }
             }
-            "NullOr" | "UndefinedOr" | "NullishOr" | "optional" | "optionalKey" | "mutable"
-            | "mutableKey" => {
+            // Only the field itself keeps what is given where it is left out: a union with
+            // nothing, which `optional` makes too, is another schema.
+            "optionalKey" | "mutable" | "mutableKey" => {
                 made.members = of(0).into_iter().collect();
                 made.filled = made.members.first().and_then(|of| of.filled.clone());
             }
+            "NullOr" | "UndefinedOr" | "NullishOr" | "optional" => {
+                made.members = of(0).into_iter().collect();
+            }
+            "Tuple" => match args.first() {
+                Some(Value::Arr(starts)) => {
+                    made.starts = starts.iter().map(|of| self.schema_of(of)).collect();
+                }
+                _ => made.hides = true,
+            },
+            "TupleWithRest" => match (of(0), args.get(1)) {
+                (Some(tuple), Some(Value::Arr(rest))) if !tuple.starts.is_empty() => {
+                    made.starts = tuple.starts.clone();
+                    let mut rest = rest.iter().map(|of| self.schema_of(of));
+                    made.items = rest.next();
+                    made.ends = rest.collect();
+                }
+                _ => made.hides = true,
+            },
             "Array" | "NonEmptyArray" => made.items = of(0),
             "Record" => made.items = of(1),
+            "suspend" => made.later = args.first().cloned(),
             "tag" | "tagDefaultOmit" => made.filled = args.first().cloned().map(Filled::Tag),
             _ => made.hides = args.iter().any(|arg| self.hidden(arg)),
         }
@@ -3488,10 +3518,68 @@ impl Program {
         })))
     }
 
+    /// Whether something has every field `make` would fill in, in every part of it, whatever
+    /// kind of thing it is.
+    fn nothing_left(&self, described: &Described, given: &Value) -> bool {
+        if !described.fills {
+            return true;
+        }
+        if described.hides {
+            return false;
+        }
+        if described.later.is_some() {
+            let parts = matches!(given, Value::Obj(_) | Value::Arr(_));
+            return !parts || (self.later(described)).is_some_and(|of| self.nothing_left(&of, given));
+        }
+        let part = |of: &Described, item: &Value| match item {
+            Value::Undef => of.filled.is_none(),
+            _ => self.nothing_left(of, item),
+        };
+        match given {
+            Value::Obj(obj) => {
+                let items = described.items.as_ref();
+                !(described.class && obj.class.is_none())
+                    && items.is_none_or(|of| obj.fields.iter().all(|(_, item)| part(of, item)))
+                    && (described.members.iter()).all(|member| self.nothing_left(member, given))
+                    && described.fields.iter().all(|(key, field)| match obj.get(*key) {
+                        None => field.filled.is_none(),
+                        Some(held) => part(field, held),
+                    })
+            }
+            Value::Arr(items) => {
+                let listed = described.listed(items.len()).into_iter().enumerate();
+                listed.into_iter().all(|(at, of)| match (items.get(at), of) {
+                    (Some(item), Some(of)) => part(of, item),
+                    (None, Some(of)) => of.filled.is_none(),
+                    (_, None) => true,
+                }) && (described.members.iter()).all(|member| self.nothing_left(member, given))
+            }
+            _ => true,
+        }
+    }
+
+    /// One of the things in a list or a record given to `make`: `undefined` is given what its
+    /// schema gives it.
+    fn filled_part(&self, described: &Described, given: Value, line: u32) -> Res<Value> {
+        match (&described.filled, &given) {
+            (Some(Filled::Tag(value) | Filled::With(value)), Value::Undef) => {
+                self.filled(described, value.clone(), line)
+            }
+            (Some(Filled::Unread), Value::Undef) => unread(
+                line,
+                "make, which works out something in a list each time where it is left out",
+            ),
+            _ => self.filled(described, given, line),
+        }
+    }
+
     /// Something given to `make` as a part of what it makes, with what is left out of it.
     fn filled(&self, described: &Described, given: Value, line: u32) -> Res<Value> {
-        if nothing_left(described, &given) {
+        if self.nothing_left(described, &given) {
             return Ok(given);
+        }
+        if let Some(of) = self.later(described) {
+            return self.filled(&of, given, line);
         }
         if described.hides {
             return unread(
@@ -3500,15 +3588,40 @@ impl Program {
             );
         }
         match &given {
-            Value::Arr(items) if described.items.is_some() => {
-                let of = described.items.as_ref().map_or(described, |of| of);
-                let items = items.iter().map(|item| self.filled(of, item.clone(), line));
-                Ok(Value::Arr(Arc::new(items.collect::<Res<_>>()?)))
+            Value::Arr(items) if described.lists() => {
+                let mut made = Vec::with_capacity(items.len());
+                for (at, of) in described.listed(items.len()).into_iter().enumerate() {
+                    match (items.get(at), of) {
+                        (Some(item), Some(of)) => made.push(self.filled_part(of, item.clone(), line)?),
+                        (Some(item), None) => made.push(item.clone()),
+                        (None, Some(of)) if of.filled.is_some() => {
+                            made.push(self.filled_part(of, Value::Undef, line)?);
+                        }
+                        (None, _) => {}
+                    }
+                }
+                Ok(Value::Arr(Arc::new(made)))
             }
+            Value::Arr(_) => {
+                let mut could = described.members.iter().filter(|member| member.could_be(true));
+                match (could.next(), could.next()) {
+                    (None, _) => Ok(given),
+                    (Some(of), None) => self.filled(of, given, line),
+                    _ => unread(
+                        line,
+                        "make of a union, given a list that could be more than one of what it is of",
+                    ),
+                }
+            }
+            Value::Obj(_) if described.class => unread(
+                line,
+                "make of a schema that holds a class, given the fields of one instead of an instance",
+            ),
             Value::Obj(obj) if obj.class.is_none() => {
                 if let Some(of) = &described.items {
                     let fields = obj.fields.iter();
-                    let fields = fields.map(|(key, item)| Ok((*key, self.filled(of, item.clone(), line)?)));
+                    let fields =
+                        fields.map(|(key, item)| Ok((*key, self.filled_part(of, item.clone(), line)?)));
                     return Ok(Value::Obj(Arc::new(Obj {
                         class: None,
                         fields: fields.collect::<Res<_>>()?,
@@ -3519,12 +3632,13 @@ impl Program {
                 }
                 // One of several kinds: the one its literals say it is.
                 let could = |member: &&Arc<Described>| {
-                    member.fields.iter().all(|(key, field)| {
-                        let held = obj.get(*key);
-                        let left = matches!(held, None | Some(Value::Undef));
-                        left || !matches!(field.ty, Type::Lit { .. })
-                            || held.and_then(|held| allows(&field.ty, held, &self.names)) != Some(false)
-                    })
+                    member.could_be(false)
+                        && member.fields.iter().all(|(key, field)| {
+                            let held = obj.get(*key);
+                            let left = matches!(held, None | Some(Value::Undef));
+                            left || !matches!(field.ty, Type::Lit { .. })
+                                || held.and_then(|held| allows(&field.ty, held, &self.names)) != Some(false)
+                        })
                 };
                 let mut could = described.members.iter().filter(could);
                 match (could.next(), could.next()) {
@@ -6319,33 +6433,6 @@ pub fn equal(left: &Value, right: &Value, same: Same) -> bool {
 }
 
 /// Whether a schema is read whole: no part of it is one nothing is asked of.
-/// Whether something has every field `make` would fill in, in every part of it, whatever kind
-/// of thing it is.
-fn nothing_left(described: &Described, given: &Value) -> bool {
-    if !described.fills {
-        return true;
-    }
-    if described.hides {
-        return false;
-    }
-    match given {
-        Value::Obj(obj) => {
-            let items = described.items.as_ref();
-            items.is_none_or(|of| obj.fields.iter().all(|(_, item)| nothing_left(of, item)))
-                && described.members.iter().all(|member| nothing_left(member, given))
-                && described.fields.iter().all(|(key, field)| match obj.get(*key) {
-                    None | Some(Value::Undef) => field.filled.is_none(),
-                    Some(held) => nothing_left(field, held),
-                })
-        }
-        Value::Arr(items) => match &described.items {
-            Some(of) => items.iter().all(|item| nothing_left(of, item)),
-            None => described.members.iter().all(|member| nothing_left(member, given)),
-        },
-        _ => true,
-    }
-}
-
 /// What `make` leaves of what it is given, with what else that held: a class keeps what its
 /// schema does not name until it is asked about it.
 fn with_rest(made: Value, given: &Value) -> Value {

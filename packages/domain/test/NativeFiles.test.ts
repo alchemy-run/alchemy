@@ -324,3 +324,101 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
+
+// Each is a schema with something to fill in inside it, what its `make` is given, and what is then so of it.
+const inside: Readonly<Record<string, readonly [schema: string, given: string, so: string]>> = {
+  "a list of them": [
+    "Schema.Array(Part)",
+    "[{}, { by: 1 }]",
+    "held[0].by === 2 && held[1].by === 1",
+  ],
+  "a list of what is filled in": ["Schema.Array(Two)", "[undefined, 1]", "held[0] === 2"],
+  "a list that may be left out": [
+    "Schema.optional(Schema.Array(Part))",
+    "[{}]",
+    "held[0].by === 2",
+  ],
+  "one or nothing": ["Schema.NullOr(Part)", "{}", "held.by === 2"],
+  "a tuple": ["Schema.Tuple([Part, Schema.Int])", "[{}, 1]", "held[0].by === 2"],
+  "a tuple with one left out": ["Schema.Tuple([Schema.Int, Two])", "[1]", "held[1] === 2"],
+  "a list with one at its end": [
+    "Schema.TupleWithRest(Schema.Tuple([Schema.Int]), [Schema.Int, Part])",
+    "[1, 2, {}]",
+    "held[2].by === 2 && held[1] === 2",
+  ],
+  "a record": [
+    "Schema.Record(Schema.String, Part)",
+    "{ x: {}, y: { by: 1 } }",
+    "held.x.by === 2 && held.y.by === 1",
+  ],
+  "a record of what is filled in": [
+    "Schema.Record(Schema.String, Two)",
+    "{ x: undefined }",
+    "held.x === 2",
+  ],
+  "a record beside fields": [
+    "Schema.StructWithRest(Schema.Struct({ n: Schema.Int }), [Schema.Record(Schema.String, Two)])",
+    "{ n: 1, x: undefined }",
+    "held.x === 2",
+  ],
+  "one that holds itself": [
+    "Tree",
+    "{ kids: [{ kids: [] }] }",
+    "held.by === 2 && held.kids[0].by === 2",
+  ],
+  "one of two kinds": ["Either", '{ kind: "a" }', "held.by === 2"],
+  "a class": ["Held", "{ b: 1 }", "held.a === 2"],
+  "a field that may be left out": [
+    "Schema.Struct({ by: Schema.optionalKey(Two) })",
+    "{}",
+    "held.by === 2",
+  ],
+  "a field that may be undefined": [
+    "Schema.Struct({ by: Schema.optional(Two) })",
+    "{}",
+    "held.by === undefined",
+  ],
+};
+
+it.effect(
+  "`make` fills in every part of what it is given as the library does, or is said to be not read",
+  () =>
+    Effect.gen(function* () {
+      const read: Array<string> = [];
+      for (const [at, [name, [schema, given, so]]] of Object.entries(inside).entries()) {
+        const text = counter(
+          `import * as Effect from "effect/Effect";
+const Two = Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(2)));
+const Part = Schema.Struct({ by: Two });
+const Tree = Schema.Struct({ by: Two, kids: Schema.Array(Schema.suspend(() => Tree)) });
+const Either = Schema.Union([Schema.Struct({ kind: Schema.Literal("a"), by: Two }), Schema.Struct({ kind: Schema.Literal("b") })]);
+class Held extends Schema.Class("Held")({ a: Two, b: Schema.Int }) {}
+const Whole = Schema.Struct({ held: ${schema} });`,
+          "counter.n < 2",
+          `Is: ({ value }) => value === null || (({ held }) => ${so})(value),
+    IsNot: ({ value }) => value === null || !(({ held }) => ${so})(value)`,
+        )
+          .replace('"Added", {}', '"Added", { value: Schema.Unknown }')
+          .replace("n: Schema.Int }", "n: Schema.Int, value: Schema.Unknown }")
+          .replace("initial: { n: 0 }", "initial: { n: 0, value: null }")
+          .replace("new Added({})", `new Added({ value: Whole.make({ held: ${given} }) })`)
+          .replace(
+            "(counter) => ({ n: counter.n + 1 })",
+            "(counter, { value }) => ({ n: counter.n + 1, value })",
+          );
+        write({ [`Inside${at}.model.ts`]: text });
+        // What the engine makes is held to what the real code does: another value fails the check.
+        const report = yield* check(`Inside${at}.model.ts`, { proofs: true });
+        expect(standings(report)["Counter.IsNot"], name).not.toBe("proved");
+        if ((report.unread ?? []).length > 0) continue;
+        read.push(name);
+        expect(["proved", "checked"], name).toContain(standings(report)["Counter.Is"]);
+        expect(standings(report)["Counter.IsNot"], name).toBe("broken");
+      }
+      expect(Object.keys(inside).filter((name) => !read.includes(name))).toEqual([
+        "a record beside fields",
+        "a class",
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);

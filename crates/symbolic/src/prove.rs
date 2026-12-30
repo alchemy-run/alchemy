@@ -2699,6 +2699,20 @@ impl<'m> Run<'m> {
         if described.hides {
             return false;
         }
+        if described.later.is_some() {
+            let plain = matches!(
+                given,
+                S::Val(Value::Null | Value::Undef | Value::Bool(_) | Value::Num(_) | Value::Str(_))
+            );
+            return plain || (self.program.later(described)).is_some_and(|of| self.nothing_left(&of, given));
+        }
+        if described.class {
+            return match given {
+                S::Obj(given) => given.class.is_some(),
+                S::Val(Value::Obj(given)) => given.class.is_some(),
+                _ => true,
+            };
+        }
         let held = |key: Sym| match given {
             S::Obj(given) => given.get(key).cloned(),
             S::Val(Value::Obj(given)) => given.get(key).cloned().map(S::Val),
@@ -2706,7 +2720,7 @@ impl<'m> Run<'m> {
         };
         match given {
             S::Obj(_) | S::Val(Value::Obj(_)) => {
-                described.items.is_none()
+                !described.lists()
                     && described
                         .members
                         .iter()
@@ -2716,10 +2730,14 @@ impl<'m> Run<'m> {
                         Some(held) => self.nothing_left(field, &held),
                     })
             }
-            S::Arr(items) => match &described.items {
-                Some(of) => items.iter().all(|item| self.nothing_left(of, item)),
-                None => false,
-            },
+            S::Arr(items) if described.lists() => {
+                let listed = described.listed(items.len()).into_iter().enumerate();
+                listed.into_iter().all(|(at, of)| match (items.get(at), of) {
+                    (None | Some(S::Val(Value::Undef)), Some(of)) => of.filled.is_none(),
+                    (Some(item), Some(of)) => self.nothing_left(of, item),
+                    (_, None) => true,
+                })
+            }
             // What a schema let through has nothing left out of it: only what the code made has.
             S::List(list) => {
                 list.items.is_empty()
@@ -2743,6 +2761,13 @@ impl<'m> Run<'m> {
         if !described.fills && described.fields.is_empty() || self.nothing_left(described, &given) {
             return Ok(given);
         }
+        if described.class {
+            return Err(gave_up());
+        }
+        if described.later.is_some() {
+            let of = self.program.later(described).ok_or_else(gave_up)?;
+            return self.filled(&of, given);
+        }
         let given = match given {
             S::Obj(given) if given.class.is_none() => given,
             S::Val(Value::Obj(given)) if given.class.is_none() => Arc::new(SObj {
@@ -2751,10 +2776,21 @@ impl<'m> Run<'m> {
                     .map(|(key, value)| (*key, S::Val(value.clone())))
                     .collect(),
             }),
-            S::Arr(items) if described.items.is_some() => {
-                let of = described.items.clone().ok_or_else(gave_up)?;
-                let items = items.iter().map(|item| self.filled(&of, item.clone()));
-                return Ok(S::Arr(Arc::new(items.collect::<P<_>>()?)));
+            S::Arr(items) if described.lists() => {
+                let mut made = Vec::with_capacity(items.len());
+                for (at, of) in described.listed(items.len()).into_iter().enumerate() {
+                    let left = matches!(items.get(at), None | Some(S::Val(Value::Undef)));
+                    match (items.get(at), of, of.and_then(|of| of.filled.as_ref())) {
+                        (_, Some(of), Some(Filled::Tag(value) | Filled::With(value))) if left => {
+                            made.push(self.filled(of, S::Val(value.clone()))?);
+                        }
+                        (_, _, Some(Filled::Unread)) if left => return Err(gave_up()),
+                        (Some(item), Some(of), _) => made.push(self.filled(of, item.clone())?),
+                        (Some(item), None, _) => made.push(item.clone()),
+                        (None, ..) => {}
+                    }
+                }
+                return Ok(S::Arr(Arc::new(made)));
             }
             // One that is not known whole, and could hold something the code made.
             S::List(_) => return Err(gave_up()),
@@ -2765,7 +2801,7 @@ impl<'m> Run<'m> {
             // One of several kinds: the one its literals say it is, where they are known.
             let mut could = Vec::new();
             for member in &described.members {
-                let mut is = true;
+                let mut is = member.could_be(false);
                 for (key, field) in &member.fields {
                     if !matches!(field.ty, Type::Lit { .. }) {
                         continue;

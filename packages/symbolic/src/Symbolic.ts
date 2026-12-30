@@ -737,6 +737,23 @@ const any = (parts: ReadonlyArray<string>): string => {
 };
 
 /**
+ * What each item of a list of so many is held to: the ones it starts with, any number of one
+ * kind, and the ones it ends with. A list with fewer than it needs is held to those too, and
+ * an item past the last it may have is held to nothing.
+ */
+export const itemsOf = (
+  { elements, rest }: SchemaAST.Arrays,
+  given: number,
+): ReadonlyArray<SchemaAST.AST | undefined> => {
+  const [each, ...last] = rest;
+  const count = Math.max(given, elements.length + last.length);
+  return Array.from(
+    { length: count },
+    (_, at) => elements[at] ?? last[at - (count - last.length)] ?? each,
+  );
+};
+
+/**
  * That a value is one a schema allows, as a formula: what `symbolic` assumes
  * of an input, asked of a value the code made. Where the prover does not read
  * a schema, the formula is `true`.
@@ -768,11 +785,12 @@ export const fits = (value: V, ast: SchemaAST.AST, run?: Run): string => {
       const list = value._tag === "List" && run ? force(value, run) : value;
       if (list._tag !== "Arr") return String(list._tag === "List");
       if (!long(checksOf(ast), list.items.length)) return "false";
-      if (list.items.length > ast.elements.length && ast.rest.length === 0) return "false";
       return all(
-        list.items.map((item, index) => {
-          const member = ast.elements[index] ?? ast.rest[0];
-          return member === undefined ? "true" : fits(item, member, run);
+        itemsOf(ast, list.items.length).map((member, index) => {
+          const item = list.items[index];
+          if (member === undefined) return "false";
+          if (item === undefined) return String(isOptional(member));
+          return fits(item, member, run);
         }),
       );
     }
@@ -824,8 +842,7 @@ export const fits = (value: V, ast: SchemaAST.AST, run?: Run): string => {
       return term ? `(= ${value.term.text} ${term.text})` : "false";
     }
     case "Objects": {
-      if (ast.indexSignatures.length > 0) return "true";
-      if (value._tag !== "Obj") return "false";
+      if (value._tag !== "Obj") return String(ast.indexSignatures.length > 0);
       const one = (property: SchemaAST.PropertySignature, field: V | undefined): string =>
         // A field that is not there fits when it may be left out, or may be `undefined`.
         field === undefined
@@ -842,8 +859,16 @@ export const fits = (value: V, ast: SchemaAST.AST, run?: Run): string => {
           .map((property) => one(property, held(property))),
       );
       if (chosen === "false") return "false";
+      // Every other key of a record holds what the record is of.
+      const named = new Set(ast.propertySignatures.map(({ name }) => String(name)));
+      const others = Object.entries(value.fields).filter(([key]) => !named.has(key));
       return all([
         chosen,
+        ...ast.indexSignatures.flatMap(({ parameter, type }) =>
+          parameter._tag === "String"
+            ? others.map(([, field]) => (run ? fitAll([[field, type]], run) : fits(field, type)))
+            : [],
+        ),
         ...ast.propertySignatures.flatMap((property) => {
           const field = held(property);
           if (field?._tag !== "Pending") return [];
