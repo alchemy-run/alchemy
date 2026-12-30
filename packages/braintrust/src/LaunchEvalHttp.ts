@@ -41,10 +41,11 @@ export const LaunchEvalHttp = Layer.succeed(
           ),
         {
           stream: (request: LaunchEvalRequest) =>
-            Stream.unwrap(
-              Effect.map(id, (project_id) =>
+            id.pipe(
+              Effect.map((project_id) =>
                 auth.authorizeStream(evalsApi.createEval.stream({ ...request, project_id })),
               ),
+              Stream.unwrap,
             ),
         },
       ),

@@ -52,12 +52,13 @@ export const InvokeFunctionHttp = Layer.succeed(
           ),
         {
           stream: (request = {}) =>
-            Stream.unwrap(
-              Effect.map(id, (function_id) =>
+            id.pipe(
+              Effect.map((function_id) =>
                 auth.authorizeStream(
                   functionsApi.invokeFunction.stream({ ...request, function_id }),
                 ),
               ),
+              Stream.unwrap,
             ),
         },
       ),
