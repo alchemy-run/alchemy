@@ -117,7 +117,9 @@ export const UserApiTokenProvider = () =>
       if (!isResolved(news)) return undefined;
       const oldName = output?.name ?? (yield* resolveName(id, olds?.name));
       const newName = yield* resolveName(id, news.name);
-      const oldPolicyFp = policyFingerprint(resolvePolicies(olds?.policies ?? []));
+      const oldPolicyFp = policyFingerprint(
+        resolvePolicies(olds?.policies ?? [], { fromState: true }),
+      );
       const newPolicyFp = policyFingerprint(resolvePolicies(news.policies ?? []));
       const oldCondFp = conditionFingerprint(olds?.condition);
       const newCondFp = conditionFingerprint(news.condition);
