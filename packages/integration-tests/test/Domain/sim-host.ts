@@ -325,10 +325,7 @@ export const simHost = (
           },
       }),
   });
-  /**
-   * Evict every object: what it held in memory is gone, and its storage and
-   * alarm stay. An object with an alarm runs again when the alarm is due.
-   */
+  /** Run each object with an alarm again when its alarm is due. */
   const wake = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     for (const saved of disk.objects.values()) {
@@ -340,12 +337,17 @@ export const simHost = (
       );
     }
   });
-  const evict = Effect.gen(function* () {
+  /** Stop every object for good: a host on newer code takes over the disk, and wakes them. */
+  const stop = Effect.gen(function* () {
     for (const scope of scopes.values()) yield* Scope.close(scope, Exit.void);
     scopes.clear();
     instances.clear();
-    yield* wake;
   });
+  /**
+   * Evict every object: what it held in memory is gone, and its storage and
+   * alarm stay. An object with an alarm runs again when the alarm is due.
+   */
+  const evict = Effect.andThen(stop, wake);
   /** Call a method of one object directly, as another object would: JSON in, JSON out. */
   const call = (cls: string, name: string, method: string, ...args: ReadonlyArray<unknown>) =>
     (
@@ -364,5 +366,5 @@ export const simHost = (
     lookup: (model, cls) => namespace(DurableObjects.className(model.modelName, cls)),
     claimKey: Effect.sync(() => ({})),
   };
-  return { host, evict, wake, disk, call };
+  return { host, evict, stop, wake, disk, call };
 };

@@ -1961,9 +1961,11 @@ describe("a backfill merge keeps each source's order", { tags: ["unit"] }, () =>
             ),
           ),
         );
-        yield* before.evict;
+        yield* before.stop;
+        const after = simHost({ rowsRead: 0 }, { disk });
         // The deploy that adds the projection: its run reads the view key's entries.
         yield* Effect.gen(function* () {
+          yield* after.wake;
           yield* (yield* Counter).send(new Count({ id: "c" }));
           yield* eventually(() => handled.includes("Tally/all#3"));
           expect(handled).toEqual(["Tally/all#1", "Tally/all#2", "Tally/all#3"]);
@@ -1980,9 +1982,7 @@ describe("a backfill merge keeps each source's order", { tags: ["unit"] }, () =>
                 ),
               ),
             ).pipe(
-              Layer.provideMerge(
-                DurableObjects.makePlatform(simHost({ rowsRead: 0 }, { disk }).host),
-              ),
+              Layer.provideMerge(DurableObjects.makePlatform(after.host)),
               Layer.provideMerge(SecureRandom.layerWebCrypto),
             ),
           ),
