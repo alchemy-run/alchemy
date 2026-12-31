@@ -151,7 +151,7 @@ export const mintAccessTokenFromOidc = (config: {
 }) =>
   loginWithOidcAuth({
     identityId: config.identityId,
-    jwt: Redacted.value(config.jwt),
+    jwt: config.jwt,
   }).pipe(
     Retry.none,
     Effect.provide(anonymous({ apiBaseUrl: config.apiBaseUrl })),
