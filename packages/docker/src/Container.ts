@@ -11,10 +11,12 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import {
@@ -236,6 +238,13 @@ export interface ContainerProps {
   start?: boolean;
   /** Docker healthcheck configuration. */
   healthcheck?: Container.Healthcheck;
+  /**
+   * Wait for Docker to report healthy before dependents can use this container.
+   * Requires `start: true` and a healthcheck on the container or its image.
+   * Pass `true` for a three-minute deadline or a duration such as `"30 seconds"`.
+   * @default false
+   */
+  waitForHealthy?: boolean | Duration.Input;
 }
 
 export declare namespace Container {
@@ -981,6 +990,36 @@ export const ContainerProvider = () =>
           .inspect(name, context)
           .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
 
+      const inspectReady = (
+        id: string,
+        context: Docker.Target | undefined,
+        props: ContainerProps,
+      ) => {
+        const read = docker.container.inspect(id, context);
+        const wait = props.waitForHealthy;
+        if (wait === undefined || wait === false) return read;
+        const timeout = wait === true ? Duration.minutes(3) : Duration.fromInputUnsafe(wait);
+        const fail = (reason: string) =>
+          Effect.fail(new ContainerNotHealthy({ id, message: `Docker container ${id} ${reason}` }));
+        return read.pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("500 millis"),
+            while: ({ State }) => State.Status === "running" && State.Health?.Status === "starting",
+          }),
+          Effect.timeoutOrElse({
+            duration: timeout,
+            orElse: () => fail(`timed out waiting for health after ${Duration.format(timeout)}`),
+          }),
+          Effect.flatMap((info) => {
+            if (info.State.Status !== "running") return fail(`is ${info.State.Status}`);
+            if (!info.State.Health) return fail("has no healthcheck");
+            if (info.State.Health.Status !== "healthy")
+              return fail(`is ${info.State.Health.Status}`);
+            return Effect.succeed(info);
+          }),
+        );
+      };
+
       const remove = (name: string, context?: Docker.Target) =>
         docker.container.stop(name, context).pipe(
           Effect.andThen(docker.container.remove(name, true, context)),
@@ -1088,6 +1127,9 @@ export const ContainerProvider = () =>
           // The container may have been stopped, started or paused outside
           // Alchemy; converge its runtime state like any other drift.
           if (observed && isRunning(observed.State.Status) !== (news.start ?? false)) {
+            return { action: "update" as const };
+          }
+          if (observed && news.waitForHealthy && observed.State.Health?.Status !== "healthy") {
             return { action: "update" as const };
           }
           if (news.networks?.length) {
@@ -1219,10 +1261,10 @@ export const ContainerProvider = () =>
               if (news.start) {
                 yield* docker.container.start(containerId, context);
               }
-              const info = yield* docker.container.inspect(containerId, context);
+              const info = yield* inspectReady(containerId, context, news);
               return toContainerAttributes(info, args.image);
             }).pipe(
-              // A failed attachment happens after docker create but before
+              // A failed attachment or health check happens after docker create but before
               // the engine persists attributes. Do not leave an untracked
               // container occupying the deterministic physical name.
               Effect.onError(() =>
@@ -1239,9 +1281,8 @@ export const ContainerProvider = () =>
           } else if (!news.start && isRunning(current.State.Status)) {
             yield* docker.container.stop(current.Id, context);
           }
-          return yield* docker.container
-            .inspect(current.Id, context)
-            .pipe(Effect.map((info) => toContainerAttributes(info, args.image)));
+          const info = yield* inspectReady(current.Id, context, news);
+          return toContainerAttributes(info, args.image);
         }),
         delete: Effect.fn(function* ({ id, olds, output }) {
           const context = dockerContextTarget(olds.context);
@@ -1654,6 +1695,12 @@ export class InvalidContainerOptions extends Data.TaggedError("InvalidContainerO
   readonly message: string;
 }> {}
 
+/** Docker could not confirm readiness before the configured deadline. */
+export class ContainerNotHealthy extends Data.TaggedError("ContainerNotHealthy")<{
+  readonly id: string;
+  readonly message: string;
+}> {}
+
 const invalidContainerOption = (path: string, detail: string) =>
   Effect.fail(new InvalidContainerOptions({ path, message: `Docker.Container ${path} ${detail}` }));
 
@@ -1858,6 +1905,19 @@ const isAffinityList = (value: string): boolean =>
   value.split(",").every((part) => parseDecimalRange(part, isAffinityId) !== undefined);
 
 const validateContainerRuntime = (news: ContainerProps) => {
+  const wait = news.waitForHealthy;
+  if (wait !== undefined && wait !== false) {
+    if (!news.start) return invalidContainerOption("waitForHealthy", "requires start: true");
+    if (news.healthcheck && isHealthcheckDisabled(news.healthcheck.cmd)) {
+      return invalidContainerOption("waitForHealthy", "requires an enabled healthcheck");
+    }
+    if (wait !== true) {
+      const timeout = Option.getOrUndefined(Duration.fromInput(wait));
+      if (!timeout || !Duration.isFinite(timeout) || !Duration.isPositive(timeout)) {
+        return invalidContainerOption("waitForHealthy", "requires a positive, finite timeout");
+      }
+    }
+  }
   if (news.capDrop?.some((capability) => capability.trim().length === 0)) {
     return invalidContainerOption("capDrop", "cannot contain empty capabilities");
   }

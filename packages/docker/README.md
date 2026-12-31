@@ -35,6 +35,8 @@ export default Alchemy.Stack(
       mounts: [{ type: "volume", source: data.name, target: "/var/lib/postgresql" }],
       networks: [{ name: network.name, aliases: ["postgres"] }],
       start: true,
+      healthcheck: { cmd: "pg_isready -h 127.0.0.1", interval: "1 second", retries: 30 },
+      waitForHealthy: "1 minute",
     });
 
     return { container: postgres.name };
@@ -43,6 +45,11 @@ export default Alchemy.Stack(
 ```
 
 `alchemy deploy` pulls the image and starts the container. Change a prop and the next deploy replaces only what changed; `alchemy destroy` removes all of it.
+
+Use `waitForHealthy` when a dependent resource needs a running service, for
+example before applying migrations. Set it to `true` to wait up to three
+minutes, or supply a timeout. Docker must report a passing healthcheck from
+the image or container. By default, starting the container is enough.
 
 ## Typed mounts
 
