@@ -89,9 +89,12 @@ const waitUntilBucketGone = (environmentId: string, projectId: string, bucketId:
     }),
   );
 
+const redacted = (value: string | Redacted.Redacted<string>) =>
+  typeof value === "string" ? Redacted.make(value) : value;
+
 const withBucketS3 = <A, E, R>(
   creds: {
-    accessKeyId: string;
+    accessKeyId: string | Redacted.Redacted<string>;
     secretAccessKey: Redacted.Redacted<string>;
     endpoint: string;
     region: string;
@@ -103,7 +106,7 @@ const withBucketS3 = <A, E, R>(
       Layer.mergeAll(
         fromCredentials(
           {
-            accessKeyId: Redacted.make(creds.accessKeyId),
+            accessKeyId: redacted(creds.accessKeyId),
             secretAccessKey: creds.secretAccessKey,
           },
           creds.region as RegionName,
@@ -174,7 +177,7 @@ test.provider(
       );
       expect(creds.bucketName.length).toBeGreaterThan(0);
       expect(creds.endpoint.length).toBeGreaterThan(0);
-      expect(creds.accessKeyId.length).toBeGreaterThan(0);
+      expect(Redacted.value(redacted(creds.accessKeyId)).length).toBeGreaterThan(0);
       expect(Redacted.value(creds.secretAccessKey).length).toBeGreaterThan(0);
 
       yield* withBucketS3(
