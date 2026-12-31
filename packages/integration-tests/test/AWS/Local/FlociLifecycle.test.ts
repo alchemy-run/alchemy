@@ -7,8 +7,10 @@ import { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as ec2 from "@distilled.cloud/aws/ec2";
 import * as rds from "@distilled.cloud/aws/rds";
 import type { RegionName } from "@distilled.cloud/aws/Region";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -224,6 +226,77 @@ describe.sequential("FlociLifecycle", { tags: ["provider:aws", "local"] }, () =>
 
         const id = yield* containerId(config.containerName);
         yield* Floci.ensureFloci(config);
+        expect(yield* containerId(config.containerName)).toBe(id);
+      }),
+    { timeout: 180_000 },
+  );
+
+  it.live(
+    "uses storage and ELB listener ports from Config across provider starts",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const storage = yield* fs.makeTempDirectoryScoped({ prefix: "floci-data-" });
+        const other = yield* fs.makeTempDirectoryScoped({ prefix: "floci-data-" });
+        const config = yield* isolated("settings", 4601, {
+          elbListenerPorts: undefined,
+          dockerSocket: false,
+        });
+        const settings = {
+          ALCHEMY_FLOCI_STORAGE_DIR: storage,
+          ALCHEMY_FLOCI_ELB_LISTENER_PORTS: "19601, 19602",
+        };
+        const { containerName } = config;
+        yield* Floci.ensureFloci(config).pipe(withEnv(settings));
+        const id = yield* containerId(containerName);
+        const ports = yield* docker(["port", containerName]);
+        expect(ports).toContain("127.0.0.1:19601");
+        expect(ports).toContain("127.0.0.1:19602");
+        expect(yield* containerEnv(containerName)).toContain("FLOCI_STORAGE_MODE=hybrid");
+        const mounts = () =>
+          docker(["inspect", "--format", "{{json .HostConfig.Binds}}", containerName]);
+        expect(yield* mounts()).toContain(`${storage}:/app/data`);
+
+        // A second provider (e.g. destroy) should reuse the same store.
+        yield* Floci.ensureFloci(config).pipe(withEnv(settings));
+        expect(yield* containerId(containerName)).toBe(id);
+
+        yield* Floci.ensureFloci(config).pipe(
+          withEnv({ ...settings, ALCHEMY_FLOCI_STORAGE_DIR: other }),
+        );
+        expect(yield* containerId(containerName)).not.toBe(id);
+        expect(yield* mounts()).toContain(`${other}:/app/data`);
+
+        yield* Floci.ensureFloci({ ...config, storageDir: storage, elbListenerPorts: [] }).pipe(
+          withEnv(settings),
+        );
+        expect(yield* mounts()).toContain(`${storage}:/app/data`);
+        expect(yield* docker(["port", containerName])).not.toContain(":19601");
+      }).pipe(Effect.provide(NodeFileSystem.layer)),
+    { timeout: 180_000 },
+  );
+
+  it.live(
+    "rejects invalid managed settings before touching a running container",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* isolated("bad-settings", 4602, {
+          elbListenerPorts: undefined,
+          dockerSocket: false,
+        });
+        yield* Floci.ensureFloci({ ...config, elbListenerPorts: [] }).pipe(withEnv({}));
+        const id = yield* containerId(config.containerName);
+        for (const [key, value] of [
+          ["ALCHEMY_FLOCI_STORAGE_DIR", "relative"],
+          ["ALCHEMY_FLOCI_ELB_LISTENER_PORTS", "8080,65536"],
+          ["ALCHEMY_FLOCI_ELB_LISTENER_PORTS", "80,garbage"],
+        ]) {
+          const error = yield* Floci.ensureFloci(config).pipe(
+            withEnv({ [key]: value }),
+            Effect.flip,
+          );
+          expect(error.message).toContain(key);
+        }
         expect(yield* containerId(config.containerName)).toBe(id);
       }),
     { timeout: 180_000 },
