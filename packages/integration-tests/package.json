@@ -25,6 +25,7 @@
     "@alchemy.run/discord": "workspace:*",
     "@alchemy.run/docker": "workspace:*",
     "@alchemy.run/domain": "workspace:*",
+    "@alchemy.run/doppler": "workspace:*",
     "@alchemy.run/drizzle": "workspace:*",
     "@alchemy.run/e2b": "workspace:*",
     "@alchemy.run/effect-cluster": "workspace:*",
