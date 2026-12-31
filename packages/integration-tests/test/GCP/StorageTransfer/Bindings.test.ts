@@ -184,7 +184,7 @@ describe(
             expect(operation.error).toEqual(undefined);
             expect(operation.metadata?.transferJobName).toEqual(jobName);
 
-            const copied = yield* storage.getObjects({
+            const copied = yield* storage.getObjectsMetadata({
               bucket: sinkBucket,
               object: SEED_KEY,
             });

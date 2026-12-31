@@ -218,7 +218,7 @@ const toAttrs = (
 
 const observe = (bucketName: string, key: string) =>
   storage
-    .getObjects({ bucket: bucketName, object: key })
+    .getObjectsMetadata({ bucket: bucketName, object: key })
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 const sameMetadata = (observed: Record<string, string>, desired: Record<string, string>) =>

@@ -16,7 +16,7 @@ import type { WriteBucketClient } from "./WriteBucket.ts";
  */
 export const makeStorageBucketHelpers = Effect.gen(function* () {
   const media = yield* makeObjectMedia;
-  const getObject = yield* GCPBindings.withCredentials(storage.getObjects);
+  const getObject = yield* GCPBindings.withCredentials(storage.getObjectsMetadata);
   const listObjects = yield* GCPBindings.withCredentials(storage.listObjects);
   const deleteObject = yield* GCPBindings.withCredentials(storage.deleteObjects);
 

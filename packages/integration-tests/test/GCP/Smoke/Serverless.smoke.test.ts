@@ -348,7 +348,7 @@ describe.sequential(
           expect(put.status).toBe(200);
 
           // Out-of-band: the object is in the bucket.
-          const object = yield* storage.getObjects({
+          const object = yield* storage.getObjectsMetadata({
             bucket: outputs.bucketName,
             object: name,
           });

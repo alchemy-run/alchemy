@@ -61,7 +61,7 @@ const bucketRoles = (bucket: string) =>
 
 const objectOf = (bucket: string, object: string) =>
   storage
-    .getObjects({ bucket, object })
+    .getObjectsMetadata({ bucket, object })
     .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
 
 describe(

@@ -80,6 +80,7 @@ type SandboxOperations = Pick<typeof sandboxes, (typeof SANDBOX_OPERATIONS)[numb
  */
 export type DaytonaError =
   | DaytonaOpError
+  | process.CommandTimedOut
   | process.SessionNotFound
   | process.SessionCommandNotFound
   | process.SessionInputNotReady
