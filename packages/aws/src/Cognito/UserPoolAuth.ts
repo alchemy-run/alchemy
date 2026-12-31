@@ -151,7 +151,7 @@ export interface UserPoolAuthClient {
  * });
  * yield* auth.confirmSignUp({
  *   Username: "user@example.com",
- *   ConfirmationCode: code,
+ *   ConfirmationCode: Redacted.make(code),
  * });
  * ```
  *
