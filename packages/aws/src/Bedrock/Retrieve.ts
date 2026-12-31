@@ -33,7 +33,7 @@ export interface RetrieveRequest extends Omit<bedrock.RetrieveRequest, "knowledg
  *     vectorSearchConfiguration: { numberOfResults: 5 },
  *   },
  * });
- * const passages = result.retrievalResults.map((r) => r.content?.text);
+ * const passages = result.retrievalResults.map((r) => r.content?.text?.pipe(Redacted.value));
  * ```
  *
  * @binding

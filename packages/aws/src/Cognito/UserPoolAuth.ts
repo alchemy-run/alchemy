@@ -134,7 +134,10 @@ export interface UserPoolAuthClient {
  *
  * const result = yield* auth.initiateAuth({
  *   AuthFlow: "USER_PASSWORD_AUTH",
- *   AuthParameters: { USERNAME: username, PASSWORD: password },
+ *   AuthParameters: {
+ *     USERNAME: Redacted.make(username),
+ *     PASSWORD: Redacted.make(password),
+ *   },
  * });
  * const idToken = result.AuthenticationResult?.IdToken;
  * ```

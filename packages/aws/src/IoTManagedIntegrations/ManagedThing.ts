@@ -10,8 +10,9 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
-import { syncManagedIntegrationsTags, toTagRecord } from "./internal.ts";
+import { syncManagedIntegrationsTags } from "./internal.ts";
 
 export class ManagedThingUnexpectedResponse extends Data.TaggedError(
   "ManagedThingUnexpectedResponse",
@@ -182,7 +183,7 @@ export const ManagedThingProvider = () =>
           managedThingName: thing.Name,
           role: thing.Role,
           provisioningStatus: thing.ProvisioningStatus,
-          tags: toTagRecord(thing.Tags),
+          tags: revealTagValues(thing.Tags),
         };
       });
 
@@ -235,7 +236,7 @@ export const ManagedThingProvider = () =>
               Classification: news.classification,
               CapabilityReport: news.capabilityReport,
               MetaData: news.metaData,
-              Tags: desiredTags,
+              Tags: redactTagValues(desiredTags),
             });
             if (created.Id === undefined) {
               return yield* new ManagedThingUnexpectedResponse({
@@ -294,7 +295,7 @@ export const ManagedThingProvider = () =>
 
           // Sync tags — diff against OBSERVED cloud tags.
           if (thing.Arn !== undefined) {
-            yield* syncManagedIntegrationsTags(thing.Arn, toTagRecord(thing.Tags), desiredTags);
+            yield* syncManagedIntegrationsTags(thing.Arn, revealTagValues(thing.Tags), desiredTags);
           }
 
           const attrs = yield* toAttributes(thing);

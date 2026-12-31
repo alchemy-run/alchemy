@@ -4,11 +4,13 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { createInternalTags, diffTags, hasAlchemyTags, tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface ViewProps {
@@ -179,16 +181,6 @@ const retryWhileIndexProvisioning = <A, E extends { _tag: string }, R>(
     schedule: Schedule.max([Schedule.fixed("3 seconds"), Schedule.recurs(20)]),
   });
 
-const toTagRecord = (
-  tags: { [key: string]: string | undefined } | undefined,
-): Record<string, string> => {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(tags ?? {})) {
-    if (value !== undefined) out[key] = value;
-  }
-  return out;
-};
-
 const includedPropertyNames = (properties: re2.IncludedProperty[] | undefined): string[] =>
   (properties ?? []).map((p) => p.Name);
 
@@ -256,7 +248,7 @@ export const ViewProvider = () =>
           const found = yield* getViewSafe(arn);
           if (!found?.View?.ViewArn) return undefined;
           const attrs = toAttrs(found.View, found.View.ViewName ?? arn.split("/")[1]!);
-          const tags = toTagRecord(found.Tags);
+          const tags = revealTagValues(found.Tags);
           return (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
         }),
 
@@ -280,6 +272,10 @@ export const ViewProvider = () =>
           const desiredTags = { ...news.tags, ...internalTags };
           const desiredProperties = news.includedProperties ?? [];
           const desiredFilter = news.filterString;
+          const desiredFilters =
+            desiredFilter === undefined
+              ? undefined
+              : { FilterString: Redacted.make(desiredFilter) };
 
           // 1. OBSERVE — by cached ARN first, then by name (covers
           //    adoption and lost state).
@@ -298,16 +294,17 @@ export const ViewProvider = () =>
             found = yield* retryWhileIndexProvisioning(
               re2.createView({
                 ViewName: name,
-                Filters: desiredFilter !== undefined ? { FilterString: desiredFilter } : undefined,
+                Filters: desiredFilters,
                 IncludedProperties: desiredProperties.map((Name) => ({
                   Name,
                 })),
                 Scope: news.scope,
-                Tags: desiredTags,
+                Tags: redactTagValues(desiredTags),
               }),
             ).pipe(
               Effect.map(
-                (r): re2.GetViewOutput | undefined => r.View && { View: r.View, Tags: desiredTags },
+                (r): re2.GetViewOutput | undefined =>
+                  r.View && { View: r.View, Tags: redactTagValues(desiredTags) },
               ),
               Effect.catchTag("ConflictException", () =>
                 Effect.gen(function* () {
@@ -329,32 +326,32 @@ export const ViewProvider = () =>
           // 3. SYNC — UpdateView REPLACES both Filters and
           //    IncludedProperties (omitted fields are cleared), so always
           //    send the full desired shape when either differs.
-          const observedFilter = view.Filters?.FilterString;
+          const observedFilter = view.Filters && Redacted.value(view.Filters.FilterString);
           const observedProperties = includedPropertyNames(view.IncludedProperties);
           if (
-            (observedFilter ?? undefined) !== desiredFilter ||
+            observedFilter !== desiredFilter ||
             !sameStringSet(observedProperties, desiredProperties)
           ) {
             yield* re2.updateView({
               ViewArn: view.ViewArn,
-              Filters: desiredFilter !== undefined ? { FilterString: desiredFilter } : undefined,
+              Filters: desiredFilters,
               IncludedProperties: desiredProperties.map((Name) => ({ Name })),
             });
           }
 
           // 3b. SYNC TAGS — diff against OBSERVED cloud tags.
-          const observedTags = toTagRecord(found.Tags);
+          const observedTags = revealTagValues(found.Tags);
           const { upsert, removed } = diffTags(observedTags, desiredTags);
           if (upsert.length > 0) {
             yield* re2.tagResource({
               resourceArn: view.ViewArn,
-              Tags: Object.fromEntries(upsert.map((t) => [t.Key, t.Value])),
+              Tags: redactTagValues(tagRecord(upsert)),
             });
           }
           if (removed.length > 0) {
             yield* re2.untagResource({
               resourceArn: view.ViewArn,
-              tagKeys: removed,
+              tagKeys: removed.map((key) => Redacted.make(key)),
             });
           }
 

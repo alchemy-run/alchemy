@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface JobTemplateSparkSubmitJobDriver {
@@ -280,11 +281,21 @@ const toWireJobDriver = (driver: JobTemplateJobDriver): emrc.JobDriver => ({
   },
 });
 
+const toWireConfiguration = (configuration: JobTemplateConfiguration): emrc.Configuration => ({
+  classification: configuration.classification,
+  properties: configuration.properties && redactValues(configuration.properties),
+  configurations: configuration.configurations?.map(toWireConfiguration),
+});
+
 /** Convert declared props to the distilled wire shape. */
 const toJobTemplateData = (data: JobTemplateDataProps): emrc.JobTemplateData => ({
   executionRoleArn: data.executionRoleArn,
   releaseLabel: data.releaseLabel,
-  configurationOverrides: data.configurationOverrides,
+  configurationOverrides: data.configurationOverrides && {
+    ...data.configurationOverrides,
+    applicationConfiguration:
+      data.configurationOverrides.applicationConfiguration?.map(toWireConfiguration),
+  },
   jobDriver: toWireJobDriver(data.jobDriver),
   parameterConfiguration: data.parameterConfiguration,
   jobTags: data.jobTags,

@@ -175,14 +175,14 @@ export default BedrockKbTestFunction.make(
 
         if (request.method === "GET" && pathname === "/retrieve") {
           const result = yield* retrieve({
-            retrievalQuery: { text: "What is Alchemy?" },
+            retrievalQuery: { text: Redacted.make("What is Alchemy?") },
             retrievalConfiguration: {
               vectorSearchConfiguration: { numberOfResults: 3 },
             },
           });
           return yield* HttpServerResponse.json({
             count: result.retrievalResults.length,
-            passages: result.retrievalResults.map((r) => r.content?.text),
+            passages: result.retrievalResults.map((r) => r.content?.text?.pipe(Redacted.value)),
           });
         }
 
@@ -191,7 +191,7 @@ export default BedrockKbTestFunction.make(
           // again at request time to resolve the concrete value.
           const kbId = yield* knowledgeBaseId;
           const result = yield* ragStream({
-            input: { text: "What is Alchemy?" },
+            input: { text: Redacted.make("What is Alchemy?") },
             retrieveAndGenerateConfiguration: {
               type: "KNOWLEDGE_BASE",
               knowledgeBaseConfiguration: {

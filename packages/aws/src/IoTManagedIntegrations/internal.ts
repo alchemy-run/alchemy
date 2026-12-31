@@ -1,19 +1,7 @@
 import * as mi from "@distilled.cloud/aws/iot-managed-integrations";
-import { diffTags } from "alchemy/Tags";
+import { diffTags, tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-
-/**
- * Convert the wire `TagsMap` (`Record<string, string | undefined>`) into a
- * plain `Record<string, string>`, dropping entries without a value.
- */
-export const toTagRecord = (
-  tags: { [key: string]: string | undefined } | undefined,
-): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(tags ?? {}).filter(
-      (entry): entry is [string, string] => typeof entry[1] === "string",
-    ),
-  );
+import { redactTagValues } from "../internal/RedactedTags.ts";
 
 /**
  * Reconcile the tags on an IoT Managed Integrations resource identified by
@@ -29,7 +17,7 @@ export const syncManagedIntegrationsTags = Effect.fn(function* (
   if (upsert.length > 0) {
     yield* mi.tagResource({
       ResourceArn: resourceArn,
-      Tags: Object.fromEntries(upsert.map((tag) => [tag.Key, tag.Value])),
+      Tags: redactTagValues(tagRecord(upsert)),
     });
   }
   if (removed.length > 0) {

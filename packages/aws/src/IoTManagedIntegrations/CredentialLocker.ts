@@ -10,8 +10,9 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
-import { syncManagedIntegrationsTags, toTagRecord } from "./internal.ts";
+import { syncManagedIntegrationsTags } from "./internal.ts";
 
 export class CredentialLockerUnexpectedResponse extends Data.TaggedError(
   "CredentialLockerUnexpectedResponse",
@@ -125,7 +126,7 @@ export const CredentialLockerProvider = () =>
           credentialLockerId: locker.Id,
           credentialLockerArn: locker.Arn,
           credentialLockerName: name,
-          tags: toTagRecord(locker.Tags),
+          tags: revealTagValues(locker.Tags),
         };
       });
 
@@ -162,7 +163,7 @@ export const CredentialLockerProvider = () =>
           if (locker === undefined) {
             const created = yield* mi.createCredentialLocker({
               Name: name,
-              Tags: desiredTags,
+              Tags: redactTagValues(desiredTags),
             });
             if (created.Id === undefined) {
               return yield* new CredentialLockerOperationFailed({
@@ -179,7 +180,11 @@ export const CredentialLockerProvider = () =>
 
           // Sync tags — diff against OBSERVED cloud tags.
           if (locker.Arn !== undefined) {
-            yield* syncManagedIntegrationsTags(locker.Arn, toTagRecord(locker.Tags), desiredTags);
+            yield* syncManagedIntegrationsTags(
+              locker.Arn,
+              revealTagValues(locker.Tags),
+              desiredTags,
+            );
           }
 
           const attrs = yield* toAttributes(locker);

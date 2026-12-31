@@ -4,8 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { createInternalTags, diffTags, hasAlchemyTags, tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -13,6 +14,7 @@ import {
   stringifyPolicyDocument,
   type PolicyDocument,
 } from "../IAM/Policy.ts";
+import { redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface BackupVaultProps {
@@ -205,12 +207,10 @@ export const BackupVaultProvider = () =>
             backupVaultArn: found.BackupVaultArn,
           };
           const tags = yield* backup.listTags({ ResourceArn: found.BackupVaultArn }).pipe(
-            Effect.map((r) => r.Tags ?? {}),
-            Effect.orElseSucceed(() => ({}) as Record<string, string | undefined>),
+            Effect.map((r) => revealTagValues(r.Tags)),
+            Effect.orElseSucceed((): Record<string, string> => ({})),
           );
-          return (yield* hasAlchemyTags(id, tags as Record<string, string>))
-            ? attrs
-            : Unowned(attrs);
+          return (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
         }),
         diff: Effect.fn(function* ({ id, news = {}, olds = {} }) {
           if (!isResolved(news)) return undefined;
@@ -242,7 +242,7 @@ export const BackupVaultProvider = () =>
               .createBackupVault({
                 BackupVaultName: name,
                 EncryptionKeyArn: news.encryptionKeyArn,
-                BackupVaultTags: { ...internalTags, ...news.tags },
+                BackupVaultTags: redactTagValues({ ...internalTags, ...news.tags }),
               })
               .pipe(
                 Effect.catchTag("AlreadyExistsException", () =>
@@ -281,23 +281,23 @@ export const BackupVaultProvider = () =>
 
           // SYNC tags — diff against observed cloud tags.
           const currentTags = yield* backup.listTags({ ResourceArn: backupVaultArn }).pipe(
-            Effect.map((r) => r.Tags ?? {}),
-            Effect.orElseSucceed(() => ({}) as Record<string, string | undefined>),
+            Effect.map((r) => revealTagValues(r.Tags)),
+            Effect.orElseSucceed((): Record<string, string> => ({})),
           );
-          const { upsert, removed } = diffTags(currentTags as Record<string, string>, {
+          const { upsert, removed } = diffTags(currentTags, {
             ...news.tags,
             ...internalTags,
           });
           if (upsert.length > 0) {
             yield* backup.tagResource({
               ResourceArn: backupVaultArn,
-              Tags: Object.fromEntries(upsert.map((t) => [t.Key, t.Value])),
+              Tags: redactTagValues(tagRecord(upsert)),
             });
           }
           if (removed.length > 0) {
             yield* backup.untagResource({
               ResourceArn: backupVaultArn,
-              TagKeyList: removed,
+              TagKeyList: removed.map((key) => Redacted.make(key)),
             });
           }
 

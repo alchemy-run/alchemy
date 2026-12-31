@@ -70,7 +70,7 @@ export default IVSChatTestFunction.make(
             capabilities: ["SEND_MESSAGE"],
             // Exercises the Duration.Input -> sessionDurationInMinutes wiring.
             sessionDuration: "30 minutes",
-            attributes: { displayName: "Alchemy" },
+            attributes: { displayName: Redacted.make("Alchemy") },
           });
           // The token is sensitive — assert on its shape, never echo it.
           const token = result.token;

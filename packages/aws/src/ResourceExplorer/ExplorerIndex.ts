@@ -2,9 +2,11 @@ import * as re2 from "@distilled.cloud/aws/resource-explorer-2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { createInternalTags, diffTags, hasAlchemyTags, tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -126,16 +128,6 @@ const retryWhileConflict = <A, E extends { _tag: string }, R>(
     schedule: Schedule.max([Schedule.fixed("2 seconds"), Schedule.recurs(10)]),
   });
 
-const toTagRecord = (
-  tags: { [key: string]: string | undefined } | undefined,
-): Record<string, string> => {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(tags ?? {})) {
-    if (value !== undefined) out[key] = value;
-  }
-  return out;
-};
-
 const toAttrs = (live: re2.GetIndexOutput): Index["Attributes"] => ({
   indexArn: live.Arn!,
   indexType: live.Type ?? "LOCAL",
@@ -153,7 +145,7 @@ export const IndexProvider = () =>
           const live = yield* observeIndex;
           if (!live) return undefined;
           const attrs = toAttrs(live);
-          const tags = toTagRecord(live.Tags);
+          const tags = revealTagValues(live.Tags);
           return (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
         }),
 
@@ -177,7 +169,7 @@ export const IndexProvider = () =>
           //    a race with a peer create and a previous index still
           //    DELETING; retry bounded, then fall through to observation.
           if (live === undefined) {
-            yield* retryWhileConflict(re2.createIndex({ Tags: desiredTags })).pipe(
+            yield* retryWhileConflict(re2.createIndex({ Tags: redactTagValues(desiredTags) })).pipe(
               Effect.catchTag("ConflictException", () => Effect.void),
               Effect.asVoid,
             );
@@ -195,18 +187,18 @@ export const IndexProvider = () =>
 
           // 4. SYNC TAGS — diff against OBSERVED cloud tags so adoption
           //    converges (createIndex Tags only apply on first create).
-          const observedTags = toTagRecord(live.Tags);
+          const observedTags = revealTagValues(live.Tags);
           const { upsert, removed } = diffTags(observedTags, desiredTags);
           if (upsert.length > 0) {
             yield* re2.tagResource({
               resourceArn: live.Arn!,
-              Tags: Object.fromEntries(upsert.map((t) => [t.Key, t.Value])),
+              Tags: redactTagValues(tagRecord(upsert)),
             });
           }
           if (removed.length > 0) {
             yield* re2.untagResource({
               resourceArn: live.Arn!,
-              tagKeys: removed,
+              tagKeys: removed.map((key) => Redacted.make(key)),
             });
           }
 

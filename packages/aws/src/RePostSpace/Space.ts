@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { createInternalTags, diffTags, hasAlchemyTags, tagRecord } from "alchemy/Tags";
 import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -12,6 +12,7 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface SpaceSupportedEmailDomains {
@@ -287,11 +288,7 @@ export const SpaceProvider = () =>
         const response = yield* repostspace
           .listTagsForResource({ resourceArn: arn })
           .pipe(Effect.orElseSucceed(() => undefined));
-        const tags: Record<string, string> = {};
-        for (const [key, value] of Object.entries(response?.tags ?? {})) {
-          if (value !== undefined) tags[key] = value;
-        }
-        return tags;
+        return revealTagValues(response?.tags);
       });
 
       // Explicitly-typed pipeable retry helper. Inlining `Effect.retry` in a
@@ -446,7 +443,7 @@ export const SpaceProvider = () =>
                 roleArn: props.roleArn,
                 supportedEmailDomains:
                   props.supportedEmailDomains && toWireEmailDomains(props.supportedEmailDomains),
-                tags: desiredTags,
+                tags: redactTagValues(desiredTags),
               })
               .pipe(
                 Effect.map((r) => r.spaceId),
@@ -520,7 +517,7 @@ export const SpaceProvider = () =>
           if (upsert.length > 0) {
             yield* repostspace.tagResource({
               resourceArn: observed.arn,
-              tags: Object.fromEntries(upsert.map((t) => [t.Key, t.Value])),
+              tags: redactTagValues(tagRecord(upsert)),
             });
           }
           if (removed.length > 0) {

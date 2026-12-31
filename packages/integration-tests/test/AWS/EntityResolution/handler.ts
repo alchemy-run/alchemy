@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -256,7 +257,11 @@ export default EntityResolutionTestFunction.make(
         // successful empty response proves the grant + request plumbing.
         if (request.method === "POST" && pathname === "/match-id") {
           const response = yield* getMatchId({
-            record: { id: "1", email: "jane@example.com", name: "Jane Doe" },
+            record: {
+              id: Redacted.make("1"),
+              email: Redacted.make("jane@example.com"),
+              name: Redacted.make("Jane Doe"),
+            },
           }).pipe(
             Effect.map((r) => ({
               result: "ok" as const,
@@ -287,18 +292,18 @@ export default EntityResolutionTestFunction.make(
                 inputSourceARN: yield* tableArn,
                 uniqueId: "1",
                 recordAttributeMap: {
-                  id: "1",
-                  email: "jane@example.com",
-                  name: "Jane Doe",
+                  id: Redacted.make("1"),
+                  email: Redacted.make("jane@example.com"),
+                  name: Redacted.make("Jane Doe"),
                 },
               },
               {
                 inputSourceARN: yield* tableArn,
                 uniqueId: "2",
                 recordAttributeMap: {
-                  id: "2",
-                  email: "jane@example.com",
-                  name: "Jane D",
+                  id: Redacted.make("2"),
+                  email: Redacted.make("jane@example.com"),
+                  name: Redacted.make("Jane D"),
                 },
               },
             ],
