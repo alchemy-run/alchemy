@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 import { Assets, ensureLambdaWebCodeAccess } from "../Assets.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
+import { redactValues } from "../internal/RedactedTags.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
@@ -1384,10 +1385,10 @@ export const WebFunctionProvider = () =>
                 executionRoleArn: roleArn,
                 timeoutSeconds: DEFAULT_TIMEOUT_SECONDS,
                 maxConcurrencyPerEnvironment: DEFAULT_MAX_CONCURRENCY,
-                environmentVariables: {
+                environmentVariables: redactValues({
                   ...alchemyEnv,
                   AWS_LAMBDA_NODEJS_ENTRYPOINT: ENTRY_FILE,
-                },
+                }),
               },
             } satisfies LambdaWeb.RevisionConfig;
           });
@@ -1526,13 +1527,13 @@ export const WebFunctionProvider = () =>
               maxConcurrencyPerEnvironment:
                 news.maxConcurrencyPerEnvironment ?? DEFAULT_MAX_CONCURRENCY,
               ...(egressNetworkConnectorArn ? { egressNetworkConnectorArn } : {}),
-              environmentVariables: {
+              environmentVariables: redactValues({
                 ...userEnv,
                 ...(nodeOptions ? { NODE_OPTIONS: nodeOptions } : {}),
                 ...alchemyEnv,
                 AWS_LAMBDA_NODEJS_ENTRYPOINT:
                   news.bundle === false ? mainBasename(news.main) : ENTRY_FILE,
-              },
+              }),
             },
           };
 

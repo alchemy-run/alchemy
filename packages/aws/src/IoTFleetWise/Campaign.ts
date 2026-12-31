@@ -9,7 +9,7 @@ import { toWireMillis, toWireSeconds } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import {
@@ -487,6 +487,7 @@ export const CampaignProvider = () =>
           let observed = yield* readCampaign(name);
 
           // 2. Ensure — create if missing; tolerate the AlreadyExists race.
+          const desiredDimensions = news.dataExtraDimensions?.map((path) => Redacted.make(path));
           if (observed === undefined) {
             yield* iotfleetwise
               .createCampaign({
@@ -511,7 +512,7 @@ export const CampaignProvider = () =>
                 diagnosticsMode: news.diagnosticsMode,
                 spoolingMode: news.spoolingMode,
                 compression: news.compression,
-                dataExtraDimensions: news.dataExtraDimensions,
+                dataExtraDimensions: desiredDimensions,
                 dataPartitions: news.dataPartitions,
                 signalsToFetch: toWireSignalsToFetch(news.signalsToFetch),
                 tags: toFleetWiseTagList(desiredTags),
@@ -529,14 +530,17 @@ export const CampaignProvider = () =>
             news.description !== undefined && news.description !== observed.description;
           const dimensionsChanged =
             news.dataExtraDimensions !== undefined &&
-            !stableEquals(observed.dataExtraDimensions ?? [], news.dataExtraDimensions);
+            !stableEquals(
+              (observed.dataExtraDimensions ?? []).map((path) => Redacted.value(path)),
+              news.dataExtraDimensions,
+            );
           if (descriptionChanged || dimensionsChanged) {
             yield* iotfleetwise
               .updateCampaign({
                 name,
                 action: "UPDATE",
                 description: descriptionChanged ? news.description : undefined,
-                dataExtraDimensions: dimensionsChanged ? news.dataExtraDimensions : undefined,
+                dataExtraDimensions: dimensionsChanged ? desiredDimensions : undefined,
               })
               .pipe(inFleetWiseRegion);
           }

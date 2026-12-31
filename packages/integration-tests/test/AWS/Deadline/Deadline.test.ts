@@ -84,7 +84,9 @@ test.provider(
           const profile = yield* StorageProfile("LinuxHosts", {
             farmId: farm.farmId,
             osFamily: "LINUX",
-            fileSystemLocations: [{ name: "Assets", path: "/mnt/assets", type: "SHARED" }],
+            fileSystemLocations: [
+              { name: Redacted.make("Assets"), path: Redacted.make("/mnt/assets"), type: "SHARED" },
+            ],
           });
           const queue = yield* Queue("RenderQueue", {
             farmId: farm.farmId,
@@ -137,8 +139,8 @@ test.provider(
             farmId: farm.farmId,
             osFamily: "LINUX",
             fileSystemLocations: [
-              { name: "Assets", path: "/mnt/assets", type: "SHARED" },
-              { name: "Cache", path: "/mnt/cache", type: "LOCAL" },
+              { name: Redacted.make("Assets"), path: Redacted.make("/mnt/assets"), type: "SHARED" },
+              { name: Redacted.make("Cache"), path: Redacted.make("/mnt/cache"), type: "LOCAL" },
             ],
           });
           const queue = yield* Queue("RenderQueue", {

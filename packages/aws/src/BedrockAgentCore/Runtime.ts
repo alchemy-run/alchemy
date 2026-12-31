@@ -8,7 +8,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, getStableContextDir, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -29,6 +29,7 @@ import type { Credentials } from "../Credentials.ts";
 import { buildAndPushEcrImage } from "../ECR/Image.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { redactValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 import {
   AgentCoreProvisioningFailed,
@@ -821,6 +822,8 @@ await bootstrap(entrypoint);
             });
           }
           const artifact = props.agentRuntimeArtifact;
+          const environmentVariables =
+            props.environmentVariables && redactValues(props.environmentVariables);
           const roleArn = props.roleArn;
           const networkConfiguration = props.networkConfiguration ?? {
             networkMode: "PUBLIC",
@@ -849,7 +852,7 @@ await bootstrap(entrypoint);
                 authorizerConfiguration: props.authorizerConfiguration,
                 requestHeaderConfiguration: props.requestHeaderConfiguration,
                 lifecycleConfiguration: props.lifecycleConfiguration,
-                environmentVariables: props.environmentVariables,
+                environmentVariables,
                 platformVersion: props.platformVersion,
                 filesystemConfigurations: props.filesystemConfigurations,
                 cpuConfigurations: props.cpuConfigurations,
@@ -889,8 +892,7 @@ await bootstrap(entrypoint);
             runtime.roleArn !== roleArn ||
             JSON.stringify(runtime.agentRuntimeArtifact ?? null) !== JSON.stringify(artifact) ||
             JSON.stringify(runtime.networkConfiguration) !== JSON.stringify(networkConfiguration) ||
-            JSON.stringify(runtime.environmentVariables ?? {}) !==
-              JSON.stringify(props.environmentVariables ?? {}) ||
+            !deepEqual(runtime.environmentVariables ?? {}, environmentVariables ?? {}) ||
             (props.protocolConfiguration !== undefined &&
               JSON.stringify(runtime.protocolConfiguration ?? null) !==
                 JSON.stringify(props.protocolConfiguration)) ||
@@ -917,7 +919,7 @@ await bootstrap(entrypoint);
                 authorizerConfiguration: props.authorizerConfiguration,
                 requestHeaderConfiguration: props.requestHeaderConfiguration,
                 lifecycleConfiguration: props.lifecycleConfiguration,
-                environmentVariables: props.environmentVariables,
+                environmentVariables,
                 // Unset keeps the observed version, so unrelated updates never move the platform.
                 platformVersion: props.platformVersion ?? runtime.platformVersion,
                 filesystemConfigurations:

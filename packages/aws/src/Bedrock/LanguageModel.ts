@@ -12,6 +12,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { ConverseRequest } from "./Converse.ts";
@@ -682,7 +683,7 @@ const toResponseParts = (response: bedrock.ConverseResponse): Array<Response.Par
       return [{ type: "text", text: block.text }];
     }
     if (block.reasoningContent?.reasoningText !== undefined) {
-      const text = block.reasoningContent.reasoningText.text;
+      const text = Redacted.value(block.reasoningContent.reasoningText.text);
       return text.length > 0 ? [{ type: "reasoning", text }] : [];
     }
     if (block.toolUse !== undefined) {
@@ -826,9 +827,9 @@ const handleBlockDelta = (
     }
 
     if (delta.reasoningContent !== undefined) {
-      const text = delta.reasoningContent.text;
       // Signature / redacted-content deltas carry no displayable text.
-      if (text === undefined) return s;
+      if (delta.reasoningContent.text === undefined) return s;
+      const text = Redacted.value(delta.reasoningContent.text);
       let block = s.blocks.get(index);
       if (block === undefined) {
         const opened = {

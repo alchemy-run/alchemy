@@ -115,8 +115,8 @@ export interface GatewayTargetLookup {
  *         toolSchema: {
  *           inlinePayload: [
  *             {
- *               name: "search_tickets",
- *               description: "Search support tickets by text.",
+ *               name: Redacted.make("search_tickets"),
+ *               description: Redacted.make("Search support tickets by text."),
  *               inputSchema: {
  *                 type: "object",
  *                 properties: { query: { type: "string" } },

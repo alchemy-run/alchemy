@@ -8,6 +8,7 @@ import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactValues } from "../internal/RedactedTags.ts";
 import {
   AgentCoreProvisioningFailed,
   holds,
@@ -274,7 +275,8 @@ export const HarnessProvider = () =>
         truncation: props.truncation,
         hooks: props.hooks,
         environment: props.environment,
-        environmentVariables: props.environmentVariables,
+        environmentVariables:
+          props.environmentVariables && redactValues(props.environmentVariables),
         maxIterations: props.maxIterations,
         maxTokens: props.maxTokens,
         timeoutSeconds: props.timeoutSeconds,

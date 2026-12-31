@@ -48,7 +48,7 @@ export interface CreateChatTokenRequest extends Omit<
  *       userId: "user-123",
  *       capabilities: ["SEND_MESSAGE"],
  *       sessionDuration: "30 minutes",
- *       attributes: { displayName: "Sam" },
+ *       attributes: { displayName: Redacted.make("Sam") },
  *     });
  *     return HttpServerResponse.json({
  *       token: token !== undefined ? Redacted.value(token) : undefined,

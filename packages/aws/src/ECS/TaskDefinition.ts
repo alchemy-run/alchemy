@@ -8,6 +8,7 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
@@ -342,6 +343,7 @@ export const TaskDefinition = Resource<TaskDefinition>("AWS.ECS.TaskDefinition")
 // Deeply drop undefined-valued keys and empty arrays so that "not set" and
 // "AWS returned nothing" compare equal.
 const canonicalize = (value: unknown): unknown => {
+  if (Redacted.isRedacted(value)) return Redacted.value(value);
   if (Array.isArray(value)) {
     return value.map(canonicalize);
   }

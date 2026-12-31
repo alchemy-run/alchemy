@@ -16,6 +16,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
@@ -153,7 +154,9 @@ test.provider(
       expect(revision.buildConfig.runtimeConfig.runtime).toBe("nodejs24.x");
       expect(revision.serviceConfig.maxConcurrencyPerEnvironment).toBe(64);
       expect(revision.serviceConfig.timeoutSeconds).toBe(30);
-      expect(revision.serviceConfig.environmentVariables?.GREETING).toBe("hello");
+      expect(revision.serviceConfig.environmentVariables?.GREETING?.pipe(Redacted.value)).toBe(
+        "hello",
+      );
       // The server runs unwrapped: Alchemy sets no listen variables for it.
       // (Lambda's runtime sets `PORT` itself, so this reads the revision.)
       const configured = Object.keys(revision.serviceConfig.environmentVariables ?? {});

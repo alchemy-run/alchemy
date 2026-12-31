@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -224,7 +225,7 @@ const toAttributes = (assessment: auditmanager.Assessment): Assessment["Attribut
   arn: assessment.arn ?? "",
   name: assessment.metadata?.name ?? Redacted.make(""),
   status: assessment.metadata?.status,
-  frameworkId: assessment.framework?.id ?? "",
+  frameworkId: reveal(assessment.framework?.id ?? ""),
   tags: toTagRecord(assessment.tags),
 });
 
@@ -333,7 +334,7 @@ export const AssessmentProvider = () =>
           };
           const desiredDestination = {
             destinationType: news.assessmentReportsDestination.destinationType ?? "S3",
-            destination: news.assessmentReportsDestination.destination,
+            destination: Redacted.make(news.assessmentReportsDestination.destination),
           };
 
           // Observe — prefer the cached id; fall back to a name lookup so a
@@ -370,7 +371,7 @@ export const AssessmentProvider = () =>
             name: metadata?.name,
             description: metadata?.description,
             destinationType: metadata?.assessmentReportsDestination?.destinationType ?? "S3",
-            destination: metadata?.assessmentReportsDestination?.destination ?? "",
+            destination: reveal(metadata?.assessmentReportsDestination?.destination ?? ""),
             accountIds: (metadata?.scope?.awsAccounts ?? []).flatMap((account) =>
               account.id ? [account.id] : [],
             ),
@@ -386,7 +387,7 @@ export const AssessmentProvider = () =>
             name,
             description: news.description,
             destinationType: desiredDestination.destinationType,
-            destination: desiredDestination.destination,
+            destination: news.assessmentReportsDestination.destination,
             accountIds: (desiredScope.awsAccounts ?? []).map((account) => account.id),
             serviceNames: (desiredScope.awsServices ?? []).map((service) => service.serviceName),
             roles: news.roles.map((role) => ({

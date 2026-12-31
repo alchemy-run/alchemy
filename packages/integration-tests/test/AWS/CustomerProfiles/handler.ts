@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -66,7 +67,7 @@ export default IntentsTestFunction.make(
             IntentDomain: "DEFAULT",
             Intents: ["PRICE_SENSITIVITY", "LAST_SEARCH_INTENT"],
             KeyName: "_profileId",
-            KeyValues: [url.searchParams.get("profileId") ?? ""],
+            KeyValues: [Redacted.make(url.searchParams.get("profileId") ?? "")],
           }).pipe(
             Effect.map((response) => ({
               intents: response.Intents.map((intent) => intent.IntentType),
