@@ -154,10 +154,7 @@ export default class DaytonaWorker extends Cloudflare.Worker<DaytonaWorker>()(
             );
           yield* sandbox.expireSignedPortPreviewUrl({
             port: 8080,
-            token:
-              typeof signed.token === "string"
-                ? signed.token
-                : Redacted.value<string>(signed.token),
+            token: typeof signed.token === "string" ? Redacted.make(signed.token) : signed.token,
           });
 
           const ssh = yield* sandbox.createSshAccess({ expiresInMinutes: 5 });
