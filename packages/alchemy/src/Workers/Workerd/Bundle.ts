@@ -16,6 +16,37 @@ import { findCwdForBundle, resolveMainPath } from "../../Bundle/TempRoot.ts";
 import { workerModulePlugin } from "./WorkerModulePlugin.ts";
 
 /**
+ * Which of the services the Worker bridge provides by default are bundled into
+ * an Effect-native Worker. Each defaults to `true`; set one to `false` and the
+ * bundler removes it from the uploaded Worker.
+ */
+export interface WorkerRuntimeServicesOptions {
+  /**
+   * Provide `@effect/platform-node` (`FileSystem`, `Path`,
+   * `ChildProcessSpawner`, `Stdio`, `Terminal`, Node `Crypto`). With `false`, a
+   * Worker or binding that requires one of them fails at runtime with a
+   * missing service.
+   * @default true
+   */
+  readonly node?: boolean;
+  /**
+   * Export to the OTLP destinations bound by `Telemetry.layerOtlp` and
+   * `OTEL_EXPORTER_OTLP_*`. With `false` nothing is exported there; a
+   * `Telemetry.layer(...)` the Worker provides (such as
+   * `Cloudflare.Telemetry()`) still runs.
+   * @default true
+   */
+  readonly telemetry?: boolean;
+  /**
+   * Install `Logger.consolePretty()` as the Worker's logger. With `false`,
+   * Effect's default logger is used; provide your own through
+   * `Telemetry.layer(Logger.layer([...]))`.
+   * @default true
+   */
+  readonly logger?: boolean;
+}
+
+/**
  * Bundler options for a Worker: Rolldown input/output overrides and
  * {@link Bundle.BundleExtraOptions}, merged over Alchemy's defaults.
  */
@@ -32,7 +63,25 @@ export interface WorkerBuildOptions extends Bundle.BundleConfig {
    * Workers must keep their entry exports, so never pass `false`.
    */
   preserveEntrySignatures?: rolldown.InputOptions["preserveEntrySignatures"];
+  /**
+   * Which default bridge services to bundle. Pass `false` to leave out all of
+   * them, or an object to leave out individual ones.
+   * @default true
+   */
+  runtimeServices?: WorkerRuntimeServicesOptions | boolean;
 }
+
+const runtimeServiceDefines = (
+  options: WorkerRuntimeServicesOptions | boolean = true,
+): Record<string, string> => {
+  const services = typeof options === "boolean" ? {} : options;
+  const flag = (value = options !== false) => String(value);
+  return {
+    "globalThis.__ALCHEMY_WORKER_NODE_SERVICES__": flag(services.node),
+    "globalThis.__ALCHEMY_WORKER_TELEMETRY__": flag(services.telemetry),
+    "globalThis.__ALCHEMY_WORKER_LOGGER__": flag(services.logger),
+  };
+};
 
 export interface WorkerBundleOptions {
   id: string;
@@ -180,6 +229,14 @@ export const makeWorkerBundle = <Options extends WorkerBundleOptions, ModuleRule
       // The workerd compatibility plugin set, shared by the parent build and
       // by every nested `?worker` module build (see WorkerModulePlugin.ts).
       const overrides = options.extraOptions?.input;
+      const defines = runtimeServiceDefines(options.extraOptions?.runtimeServices);
+      const transform: rolldown.InputOptions["transform"] = {
+        ...overrides?.transform,
+        define: {
+          ...defines,
+          ...overrides?.transform?.define,
+        },
+      };
       const compatPlugins = (moduleRules?: ModuleRule[]) =>
         configureCompatPlugins(
           compatRolldown({
@@ -214,6 +271,7 @@ export const makeWorkerBundle = <Options extends WorkerBundleOptions, ModuleRule
         external: ["lightningcss", "fsevents"],
         cwd,
         ...overrides,
+        transform,
         input: realMain,
         plugins: [
           overrides?.plugins,

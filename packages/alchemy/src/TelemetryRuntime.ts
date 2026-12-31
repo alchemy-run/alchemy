@@ -333,7 +333,7 @@ export const configuredDestinations: Effect.Effect<ResolvedDestination[]> = Effe
   },
 );
 
-const makeExporterLayer = (options?: {
+const makeBoundExporterLayer = (options?: {
   exportInterval?: Duration.Input;
   shutdownTimeout?: Duration.Input;
   /** Leave the metrics exporter out even when a destination configures it. */
@@ -410,6 +410,11 @@ const makeExporterLayer = (options?: {
       ),
     ),
   );
+
+// `build.runtimeServices.telemetry: false` folds this to `Layer.empty`, so the
+// bundler drops the OTLP exporters. A `Telemetry.layer(...)` still runs.
+const makeExporterLayer: typeof makeBoundExporterLayer = (options) =>
+  globalThis.__ALCHEMY_WORKER_TELEMETRY__ === false ? Layer.empty : makeBoundExporterLayer(options);
 
 /**
  * The runtime half of the {@link layerOtlp} binding, and the default

@@ -17,7 +17,10 @@ import type { WorkerExport } from "../WorkerRuntimeContext.ts";
 import type { ModuleRule } from "./Prebuilt.ts";
 import { bundleSource } from "./shared.ts";
 
-export type { WorkerBuildOptions } from "alchemy/Workers/Workerd/Bundle";
+export type {
+  WorkerBuildOptions,
+  WorkerRuntimeServicesOptions,
+} from "alchemy/Workers/Workerd/Bundle";
 
 export interface WorkerBundleOptions extends Omit<Shared.WorkerBundleOptions, "entry"> {
   entry:

@@ -5,6 +5,7 @@ import { CloudflareEnvironment as RuntimeCloudflareEnvironment } from "@alchemy.
 import {
   makeEffectVirtualEntry,
   WorkerBundle,
+  type WorkerBuildOptions,
 } from "@alchemy.run/cloudflare/Workers/Sources/Rolldown";
 import * as WorkerRuntime from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
 import * as WorkflowRuntime from "@alchemy.run/cloudflare/Workflows/WorkflowRuntime";
@@ -20,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Path from "effect/Path";
 import { requestWorker } from "../Utils/WorkerRequest.ts";
+import SlimWorker from "./fixtures/runtime-entry/slim-worker.ts";
 import RuntimeEntryWorker from "./fixtures/runtime-entry/worker.ts";
 
 const plannerSources = [
@@ -140,7 +142,8 @@ const bundleWorkerEntry = Effect.fn(function* (entry: string, generated = false)
  */
 const renderShippedModules = Effect.fn(function* (
   fixture: string,
-  entry: { kind: "external" } | { kind: "effect"; exports: {} },
+  entry: { kind: "external" } | { kind: "effect"; exports: Record<string, any> },
+  runtimeServices?: WorkerBuildOptions["runtimeServices"],
 ) {
   const path = yield* Path.Path;
   const packagesDir = yield* path.fromFileUrl(new URL("../../../../", import.meta.url));
@@ -157,6 +160,7 @@ const renderShippedModules = Effect.fn(function* (
     entry,
     stack: { name: "runtime-entry", stage: "test" },
     extraOptions: {
+      runtimeServices,
       input: {
         plugins: {
           name: "collect-rendered-modules",
@@ -178,9 +182,16 @@ const renderShippedModules = Effect.fn(function* (
       },
     },
   });
+  const code = output.files
+    .filter((file) => file.path.endsWith(".js"))
+    .map((file) =>
+      typeof file.content === "string" ? file.content : new TextDecoder().decode(file.content),
+    )
+    .join("\n");
   return {
     parsed: [...parsed],
     rendered: output.files.flatMap((file) => chunks.get(file.path) ?? []),
+    code,
   };
 });
 
@@ -348,6 +359,32 @@ layer(NodeServices.layer)("@alchemy.run/cloudflare/Bridge (runtime-only entry)",
       }),
     { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
   );
+
+  it.effect(
+    "build.runtimeServices leaves the disabled bridge services out of the bundle (#3051)",
+    () =>
+      Effect.gen(function* () {
+        const shipped = (runtimeServices?: WorkerBuildOptions["runtimeServices"]) =>
+          renderShippedModules(
+            "slim-worker.ts",
+            { kind: "effect", exports: {} },
+            runtimeServices,
+          ).pipe(
+            Effect.map(({ rendered, code }) => ({
+              node: rendered.some((id) => id.includes("@effect/platform-node")),
+              telemetry: rendered.some((id) => id.includes("observability/Otlp")),
+              logger: code.includes("consolePretty"),
+            })),
+          );
+        const all = { node: true, telemetry: true, logger: true };
+        expect(yield* shipped()).toEqual(all);
+        expect(yield* shipped({ node: false })).toEqual({ ...all, node: false });
+        expect(yield* shipped({ telemetry: false })).toEqual({ ...all, telemetry: false });
+        expect(yield* shipped({ logger: false })).toEqual({ ...all, logger: false });
+        expect(yield* shipped(false)).toEqual({ node: false, telemetry: false, logger: false });
+      }),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
+  );
 });
 
 for (const dev of [false, true]) {
@@ -372,6 +409,29 @@ for (const dev of [false, true]) {
           }),
         { tags: [...(dev ? ["local"] : ["live"])] },
       );
+
+      if (dev) {
+        test.provider(
+          "Worker with build.runtimeServices stripped serves requests and runs custom Telemetry.layer",
+          (stack) =>
+            Effect.gen(function* () {
+              yield* stack.destroy();
+              const worker = yield* stack.deploy(SlimWorker);
+              const first = yield* requestWorker(HttpClientRequest.get(worker.url!), {
+                retryDelay: "3 seconds",
+              });
+              expect(first.status).toBe(200);
+              expect(yield* first.text).toBe(`slim:${stack.stage}:1`);
+              const second = yield* requestWorker(HttpClientRequest.get(worker.url!), {
+                retryDelay: "3 seconds",
+              });
+              expect(second.status).toBe(200);
+              expect(yield* second.text).toBe(`slim:${stack.stage}:2`);
+              yield* stack.destroy();
+            }),
+          { tags: ["local"] },
+        );
+      }
     },
   );
 }

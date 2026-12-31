@@ -42,15 +42,25 @@ export type WorkerdEntrypointClass = abstract new (ctx: any, env: any) => object
 // `process.stdin` is usable: it calls `process.stdin.once` while it builds,
 // and workerd's `process` has no `stdin` on compatibility dates before
 // Node.js process v2.
-const terminal = Layer.unwrap(
-  Effect.sync(() =>
-    typeof globalThis.process?.stdin?.once === "function" ? NodeTerminal.layer : Layer.empty,
-  ),
-);
-const platformServices = Layer.provideMerge(
-  NodeChildProcessSpawner.layer,
-  Layer.mergeAll(NodeFileSystem.layer, NodeCrypto.layer, NodePath.layer, NodeStdio.layer, terminal),
-);
+const platformServices =
+  globalThis.__ALCHEMY_WORKER_NODE_SERVICES__ === false
+    ? Layer.empty
+    : Layer.provideMerge(
+        NodeChildProcessSpawner.layer,
+        Layer.mergeAll(
+          NodeFileSystem.layer,
+          NodeCrypto.layer,
+          NodePath.layer,
+          NodeStdio.layer,
+          Layer.unwrap(
+            Effect.sync(() =>
+              typeof globalThis.process?.stdin?.once === "function"
+                ? NodeTerminal.layer
+                : Layer.empty,
+            ),
+          ),
+        ),
+      );
 
 export const workerdBuildOptions: SharedBuildOptions = {
   platform: Layer.mergeAll(
@@ -58,7 +68,9 @@ export const workerdBuildOptions: SharedBuildOptions = {
     FetchHttpClient.layer,
     SecureRandom.layerWebCrypto,
     // TODO(sam): wire this up to telemetry more directly
-    Logger.layer([Logger.consolePretty()]),
+    globalThis.__ALCHEMY_WORKER_LOGGER__ === false
+      ? Layer.empty
+      : Logger.layer([Logger.consolePretty()]),
   ),
   env: workerdModule.pipe(Effect.map(({ env }) => env as Record<string, unknown>)),
 };
