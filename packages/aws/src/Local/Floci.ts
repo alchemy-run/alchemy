@@ -496,14 +496,14 @@ const resolvePublishablePorts = Effect.fn(function* (
 const ensureMutex = Semaphore.makeUnsafe(1);
 
 export const ensureFloci = (config?: FlociConfig): Effect.Effect<FlociInstance, FlociError> =>
-  ensureMutex.withPermits(1)(
+  resolveConfig(config).pipe(
     // The mutex serializes ensures within THIS process; across processes
     // (a test runner and a dev CLI booting together) the recreate path can
     // still race — one process's `rm -f` can delete the container the
     // other just created, and the loser's `docker run` fails (sometimes
     // with an empty stderr). Re-running the whole ensure converges: the
     // retry re-observes whatever the winner left serving and reuses it.
-    Effect.flatMap(resolveConfig(config), (resolved) =>
+    Effect.flatMap((resolved) =>
       ensureFlociUnsynchronized(resolved).pipe(
         Effect.retry({
           schedule: Schedule.spaced("2 seconds"),
@@ -511,6 +511,7 @@ export const ensureFloci = (config?: FlociConfig): Effect.Effect<FlociInstance, 
         }),
       ),
     ),
+    ensureMutex.withPermits(1),
   );
 
 const setting = (key: string) =>
