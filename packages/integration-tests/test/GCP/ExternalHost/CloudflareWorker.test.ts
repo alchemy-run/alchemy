@@ -66,7 +66,7 @@ describe(
           expect(body.result.text).toBe("from-worker");
 
           const { bucketName } = yield* stack;
-          const object = yield* storage.getObjects({
+          const object = yield* storage.getObjectsMetadata({
             bucket: bucketName!,
             object: "storage-roundtrip",
           });

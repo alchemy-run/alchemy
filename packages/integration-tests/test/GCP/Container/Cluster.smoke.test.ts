@@ -278,7 +278,7 @@ describe.skipIf(skip).sequential(
           expect(JSON.parse(put.text)).toEqual({ key, read: body });
 
           // Out-of-band: the object is real.
-          const object = yield* storage.getObjects({
+          const object = yield* storage.getObjectsMetadata({
             bucket: outputs.bucketName,
             object: key,
           });
@@ -316,7 +316,7 @@ describe.skipIf(skip).sequential(
           expect(job.succeeded).toBe(1);
 
           // Out-of-band: the marker object the Job wrote.
-          const marker = yield* storage.getObjects({
+          const marker = yield* storage.getObjectsMetadata({
             bucket: outputs.bucketName,
             object: JOB_MARKER_KEY,
           });

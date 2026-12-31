@@ -409,7 +409,7 @@ describe.skipIf(!!process.env.FAST).sequential(
 
           // Cold start + Direct VPC egress interface attach + push delivery.
           const probe: ProbeResult = yield* storage
-            .getObjects({ bucket: outputs.bucketName, object })
+            .getObjectsMetadata({ bucket: outputs.bucketName, object })
             .pipe(
               Effect.map((found): ProbeResult =>
                 Object.fromEntries(

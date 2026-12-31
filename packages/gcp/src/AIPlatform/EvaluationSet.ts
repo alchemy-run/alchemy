@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
-import { int64Strings, type Int64Strings } from "../internal/Int64.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -288,7 +288,7 @@ export const EvaluationSetProvider = () =>
           .createProjectsLocationsEvaluationSets({
             displayName,
             evaluationItems,
-            agentConfigs: news.agentConfigs,
+            agentConfigs: int64Input(news.agentConfigs),
             metadata: desiredMetadata,
             parent: `projects/${env.project}/locations/${location}`,
           })
@@ -320,7 +320,7 @@ export const EvaluationSetProvider = () =>
         current = yield* aiplatform
           .patchProjectsLocationsEvaluationSets({
             evaluationItems,
-            agentConfigs: news.agentConfigs,
+            agentConfigs: int64Input(news.agentConfigs),
             name: resolvedName,
             updateMask: updateMask.join(","),
           })

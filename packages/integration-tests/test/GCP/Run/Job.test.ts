@@ -249,7 +249,7 @@ test.provider(
         );
       expect((execution.succeededCount ?? 0) >= 1).toEqual(true);
 
-      const object = yield* storage.getObjects({
+      const object = yield* storage.getObjectsMetadata({
         bucket: out.bucket,
         object: MARKER_OBJECT,
       });
@@ -257,7 +257,7 @@ test.provider(
 
       // The job staged the file in its in-memory volume and copied it into
       // the bucket through its Cloud Storage mount.
-      const mounted = yield* storage.getObjects({
+      const mounted = yield* storage.getObjectsMetadata({
         bucket: out.bucket,
         object: MOUNTED_OBJECT,
       });

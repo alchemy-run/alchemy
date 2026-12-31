@@ -14,7 +14,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 
 const getObject = (bucket: string, object: string) =>
   storage
-    .getObjects({ bucket, object })
+    .getObjectsMetadata({ bucket, object })
     .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
 
 const waitUntilObjectGone = (bucket: string, object: string) =>
