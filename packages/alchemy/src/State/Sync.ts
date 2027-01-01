@@ -17,6 +17,11 @@ export const syncState = Effect.fn(function* (
   source: StateService,
   destination: StateService,
   options?: {
+    /**
+     * Stacks to synchronize. Other stacks in `destination` are left untouched.
+     * A listed stack that is absent from `source` is deleted from `destination`.
+     * @default all stacks
+     */
     stacks?: string[];
     /**
      * Maximum number of resources to copy in parallel within a single stage.
@@ -26,13 +31,13 @@ export const syncState = Effect.fn(function* (
   },
 ) {
   const concurrency = options?.concurrency ?? "unbounded";
+  const selected = (stacks: readonly string[]) =>
+    stacks.filter((stack) => options?.stacks?.includes(stack) ?? true);
   const [sourceStacks, destStacks] = yield* Effect.all([
-    source.listStacks(),
-    destination.listStacks(),
+    source.listStacks().pipe(Effect.map(selected)),
+    destination.listStacks().pipe(Effect.map(selected)),
   ]);
-  const sourceStackSet = new Set(
-    sourceStacks.filter((stack) => options?.stacks?.includes(stack) ?? true),
-  );
+  const sourceStackSet = new Set(sourceStacks);
 
   yield* Effect.forEach(
     sourceStacks,
