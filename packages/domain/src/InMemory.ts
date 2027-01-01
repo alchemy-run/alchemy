@@ -2307,7 +2307,7 @@ export const make = (
 
   return {
     layer: Layer.mergeAll(
-      Layer.effect(Platform, Effect.as(opened, platform)),
+      opened.pipe(Effect.as(platform), Layer.effect(Platform)),
       Layer.succeed(WorkflowEngine.WorkflowEngine, workflows),
       SecureRandom.layerWebCrypto,
     ),
