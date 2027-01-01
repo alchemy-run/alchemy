@@ -275,26 +275,20 @@ const fromIcebergType = (t: Iceberg.Type): TableColumnType => {
   if (typeof t === "string") return normalizePrimitive(t) as TablePrimitiveType;
   switch (t.type) {
     case "struct":
-      return { type: "struct", fields: fromIcebergFields((t as Iceberg.StructType).fields) };
-    case "list": {
-      const l = t as Iceberg.ListType;
+      return { type: "struct", fields: fromIcebergFields(t.fields) };
+    case "list":
       return {
         type: "list",
-        element: fromIcebergType(l.element),
-        elementRequired: l.element_required,
+        element: fromIcebergType(t.element),
+        elementRequired: t.element_required,
       };
-    }
-    case "map": {
-      const m = t as Iceberg.MapType;
+    case "map":
       return {
         type: "map",
-        key: fromIcebergType(m.key),
-        value: fromIcebergType(m.value),
-        valueRequired: m.value_required,
+        key: fromIcebergType(t.key),
+        value: fromIcebergType(t.value),
+        valueRequired: t.value_required,
       };
-    }
-    default:
-      return normalizePrimitive(t.type) as TablePrimitiveType;
   }
 };
 
