@@ -166,8 +166,12 @@ export async function collectNamespaceImportEdits(
       }
     }
     const childInType = inType || TYPE_NODES.has(type);
+    // `{ AWS: x }` or `x.AWS` spells a property, not the namespace. Shorthand
+    // and computed keys are references.
+    const nameKey = n.computed === true || n.shorthand === true ? undefined : NAME_KEYS[type];
     for (const key in n) {
       if (key === "parent" || key === "type" || key === "start" || key === "end") continue;
+      if (key === nameKey) continue;
       visit(n[key], childInType);
     }
   };
@@ -224,6 +228,21 @@ const TYPE_NODES = new Set([
   "TSTypeParameterInstantiation",
   "TSTypeParameterDeclaration",
 ]);
+
+/** Nodes with a child that only names a property or member, by child key. */
+const NAME_KEYS: Record<string, string> = {
+  MemberExpression: "property",
+  TSQualifiedName: "right",
+  Property: "key",
+  MethodDefinition: "key",
+  PropertyDefinition: "key",
+  AccessorProperty: "key",
+  TSAbstractMethodDefinition: "key",
+  TSAbstractPropertyDefinition: "key",
+  TSAbstractAccessorProperty: "key",
+  TSPropertySignature: "key",
+  TSMethodSignature: "key",
+};
 
 /** The leftmost identifier of `a.b.c` (or `a`), or `""`. */
 const rootName = (node: unknown): string => {

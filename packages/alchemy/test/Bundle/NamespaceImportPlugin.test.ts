@@ -99,6 +99,24 @@ describe("collectNamespaceImportEdits", { tags: ["unit", "local"] }, () => {
     );
   });
 
+  it("ignores property and member names spelled like the namespace", async () => {
+    const code = [
+      `import * as AWS from "@alchemy.run/aws";`,
+      `export const principal = { AWS: ["arn"], nested: { AWS: AWS.Region } };`,
+      `export const read = principal.AWS ?? principal?.AWS;`,
+      `export const { AWS: arns } = principal;`,
+      `export interface Principal { AWS: string[]; AWS(): void }`,
+      `export type Arns = Vendor.AWS;`,
+      `export class Holder { AWS = 1; accessor x = 2; static AWS() {} }`,
+      `export abstract class Base { abstract AWS(): void }`,
+    ].join("\n");
+    expect(await rewrite(code)).toBe(
+      code
+        .replace(`* as AWS from`, `{ Region as AWS$Region } from`)
+        .replace(`AWS: AWS.Region`, `AWS: AWS$Region`),
+    );
+  });
+
   it("leaves packages outside the list alone", async () => {
     const code = `import * as Effect from "effect/Effect";\nexport const x = Effect.void;\n`;
     expect(await rewrite(code)).toBeNull();
@@ -107,6 +125,10 @@ describe("collectNamespaceImportEdits", { tags: ["unit", "local"] }, () => {
   for (const [reason, use] of [
     ["the namespace is passed around", `export const all = AWS;`],
     ["the namespace is spread", `export const all = { ...AWS };`],
+    ["the namespace is a shorthand property", `export const all = { AWS };`],
+    ["the namespace is a property value", `export const all = { AWS: AWS };`],
+    ["the namespace is a computed property key", `export const all = { [AWS]: 1 };`],
+    ["the namespace is a computed class key", `export class C { [AWS] = 1 }`],
     ["a member is computed", `export const fn = AWS["Lambda"];`],
     ["a local binding shadows the name", `export const f = (AWS: any) => AWS.Lambda;`],
     ["the namespace is queried as a type", `export type All = typeof AWS;`],
