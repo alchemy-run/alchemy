@@ -57,7 +57,7 @@ export const toRuntimeBinding = Effect.fn(function* (
    * Dev-only channel from the Worker's binding data (see the `devRemote`
    * member of the Worker binding contract): binding name → opt-out of local
    * emulation for the capabilities that support it (browser / images /
-   * stream / send_email).
+   * stream / send_email / artifacts).
    */
   devRemote?: Record<string, boolean>,
 ) {
@@ -76,7 +76,9 @@ export const toRuntimeBinding = Effect.fn(function* (
     case "analytics_engine":
       return AnalyticsEngine.local(b.name, b.dataset);
     case "artifacts":
-      return Artifacts.remote(b.name, b.namespace);
+      return devRemote?.[b.name] === true
+        ? Artifacts.remote(b.name, b.namespace)
+        : Artifacts.local(b.name, b.namespace);
     case "assets":
       return Assets.local(b.name);
     case "browser":
