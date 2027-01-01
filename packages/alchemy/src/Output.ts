@@ -840,12 +840,16 @@ export const evaluate: <A, Req = never>(
           return upstream[target.FQN as keyof typeof upstream];
         }
         const state = yield* yield* State.State;
+        const currentStack = Option.map(yield* Effect.serviceOption(StackContext), (s) => s.name);
+        const currentStage = yield* Effect.serviceOption(Stage);
         const stack = expr.stack ?? (yield* StackContext).name;
         const stage = expr.stage ?? (yield* Stage);
         const resource = yield* state.get({
           stack,
           stage,
           fqn: expr.resourceId,
+          // Another stack's or stage's lease belongs to its own deploys.
+          snapshot: !Option.contains(currentStack, stack) || !Option.contains(currentStage, stage),
         });
         if (!resource) {
           return yield* new InvalidReferenceError({

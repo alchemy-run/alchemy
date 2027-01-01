@@ -118,6 +118,13 @@ export interface StateService {
     stack: string;
     stage: string;
     fqn: string;
+    /**
+     * Read the last committed record without taking the stage's lease, as a
+     * reference to a resource of another stack or stage does. A deploy of
+     * that stage may be changing it, and holding its lease would stop that
+     * deploy. Stores that take no lease ignore it.
+     */
+    snapshot?: boolean;
   }): Effect.Effect<PersistedState | undefined, StateStoreError, never>;
   /**
    * List top-level resources that are still in replacement cleanup.
@@ -167,7 +174,9 @@ export interface StateService {
    *
    * Stack outputs are written by `apply` once the deploy succeeds and
    * read by cross-stack references (`yield* OtherStack` /
-   * `OtherStack.stage.<name>` / `Output.stackRef(...)`).
+   * `OtherStack.stage.<name>` / `Output.stackRef(...)`). A store that
+   * leases stages reads it without taking the stage's lease, since the
+   * stage is usually another deploy's.
    */
   getOutput(request: {
     stack: string;

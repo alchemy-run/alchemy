@@ -508,7 +508,9 @@ export const makeBucketState = (options: BucketStateOptions) =>
       listStages: (stack: string) =>
         verifyHeldLeases.pipe(Effect.andThen(listChildren(`${prefix}${stack}/`))),
       get: (request) =>
-        guardedRead(request, readJson<PersistedState>(request, resourceKey(request))),
+        request.snapshot
+          ? readJson<PersistedState>(request, resourceKey(request))
+          : guardedRead(request, readJson<PersistedState>(request, resourceKey(request))),
       getReplacedResources: Effect.fn(function* (request) {
         return (yield* Effect.forEach(yield* state.list(request), (fqn) =>
           state.get({
@@ -567,7 +569,9 @@ export const makeBucketState = (options: BucketStateOptions) =>
             ),
           ),
         ),
-      getOutput: (request) => guardedRead(request, readJson(request, outputKey(request))),
+      // Without the lease: cross-stack references read the outputs of
+      // stages another deploy may hold.
+      getOutput: (request) => readJson(request, outputKey(request)),
       setOutput: (request) =>
         guardedWrite(
           request,
