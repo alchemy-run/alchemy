@@ -91,7 +91,7 @@ export default BedrockTestFunction.make(
         if (request.method === "GET" && pathname === "/rerank") {
           const region = yield* Effect.sync(() => process.env.AWS_REGION);
           const result = yield* rerank({
-            queries: [{ type: "TEXT", textQuery: { text: "What is alchemy?" } }],
+            queries: [{ type: "TEXT", textQuery: { text: Redacted.make("What is alchemy?") } }],
             sources: [
               "alchemy is an infrastructure-as-effects framework",
               "bananas are yellow",
@@ -99,7 +99,7 @@ export default BedrockTestFunction.make(
               type: "INLINE",
               inlineDocumentSource: {
                 type: "TEXT",
-                textDocument: { text },
+                textDocument: { text: Redacted.make(text) },
               },
             })),
             rerankingConfiguration: {

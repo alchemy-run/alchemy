@@ -224,7 +224,7 @@ export const layerObjectHost = (
           const state: ObjectStateShape = {
             storage,
             exclusive: (effect) => lock.withPermits(1)(effect),
-            waitUntil: (effect) => Effect.asVoid(Effect.forkIn(effect, scope)),
+            waitUntil: (effect) => effect.pipe(Effect.forkIn(scope), Effect.asVoid),
           };
           // The runtime's, from its Construction, which ran before any call.
           const runtime = yield* RuntimeContext.pipe(

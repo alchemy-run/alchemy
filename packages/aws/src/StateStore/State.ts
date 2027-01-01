@@ -334,10 +334,11 @@ export const makeS3State = (options: S3StateOptions = {}) =>
       objects: resolved.pipe(Effect.map(({ objects }) => objects)),
       // Secrets are encrypted with the StateEncryption provided to the store,
       // and otherwise with data keys from the store's own KMS key.
-      codec: makeSealingCodec(
-        Option.getOrElse(encryption, () =>
+      codec: encryption.pipe(
+        Option.getOrElse(() =>
           kmsKeyring(resolved.pipe(Effect.flatMap(({ keyArn }) => keyArn)), run),
         ),
+        makeSealingCodec,
       ),
     });
   }).pipe(withoutSdkDebugLogs);

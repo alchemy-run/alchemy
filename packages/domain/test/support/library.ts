@@ -293,6 +293,10 @@ const numbers: ReadonlyArray<string> = [
   ...d("Number.round", "1.2345", "2"),
   ...d("Number.round", "1.5", "0"),
   ...d("Number.round", "(-2.5)", "0"),
+  ...d("Number.round", "1e300", "15"),
+  ...d("Number.round", "(-1e300)", "15"),
+  ...d("Number.round", "5", "2"),
+  ...d("Number.round", "5", "20"),
   "[Number.ReducerSum.combine(1, 2), Number.ReducerSum.initialValue, Number.ReducerSum.combineAll(s.list)]",
   "[Number.ReducerMultiply.combine(2, 3), Number.ReducerMultiply.initialValue, Number.ReducerMultiply.combineAll(s.list), Number.ReducerMultiply.combineAll([1, 0, 2])]",
   "[Number.ReducerMax.combine(1, 2), Number.ReducerMax.initialValue, Number.ReducerMax.combineAll(s.list)]",
@@ -315,6 +319,7 @@ const orders: ReadonlyArray<string> = [
   "[Order.Boolean(false, true), Order.Boolean(true, false), Order.Boolean(true, true)]",
   "[Order.BigInt(1, 2), Order.BigInt(2, 1)]",
   "[Order.flip(Order.Number)(1, 2), Order.flip(Order.Number)(2, 1)]",
+  "[Array.sort([3, undefined, 1], (a, b) => (a === undefined ? (b === undefined ? 0 : -1) : b === undefined ? 1 : a < b ? -1 : a > b ? 1 : 0)), Array.sort([undefined, 2, undefined, 1], Order.flip((a, b) => (a === undefined ? (b === undefined ? 0 : -1) : b === undefined ? 1 : a < b ? -1 : a > b ? 1 : 0)))]",
   ...d("Order.combine", "byAge", "byName").map(
     (one) =>
       `[(${one})(people[0], people[1]), (${one})(people[0], people[2]), (${one})(people[2], people[0])]`,
@@ -750,6 +755,7 @@ const strings: ReadonlyArray<string> = [
     `[[...String.linesIterator(${text})], [...String.linesWithSeparators(${text})]]`,
   ]),
   '[String.stripMargin("a\\n  |b\\n |c"), String.stripMarginWith("a\\n  #b", "#"), pipe("  #x", String.stripMarginWith("#"))]',
+  '[String.stripMarginWith("  ||a\\n  ||b\\n  |c", "||"), String.stripMarginWith(" |x", ""), pipe("  ##x\\n#y", String.stripMarginWith("##"))]',
   ...["a_b_c", "", "__", "___", "_a", "a__b", "hello_world_"].map(
     (text) =>
       `[String.snakeToCamel(${JSON.stringify(text)}), String.snakeToPascal(${JSON.stringify(text)}), String.snakeToKebab(${JSON.stringify(text)})]`,
@@ -1019,6 +1025,7 @@ const durations: ReadonlyArray<string> = [
   "lengths.flatMap((a) => lengths.map((b) => [Duration.min(a, b), Duration.max(a, b), Duration.sum(a, b), Duration.subtract(a, b), pipe(a, Duration.sum(b)), pipe(a, Duration.subtract(b)), pipe(a, Duration.min(b)), pipe(a, Duration.max(b))].map(shown)))",
   "lengths.map((d) => [Duration.between(d, { minimum: Duration.zero, maximum: Duration.seconds(2) }), pipe(d, Duration.between({ minimum: Duration.zero, maximum: Duration.seconds(2) })), shown(Duration.clamp(d, { minimum: Duration.zero, maximum: Duration.seconds(2) })), shown(pipe(d, Duration.clamp({ minimum: Duration.zero, maximum: Duration.seconds(2) })))])",
   "[2, -2, 0.5, 3.7, 0, 0 * -1, 1 / 0, 0 / 0, 1e-7].flatMap((by) => lengths.map((d) => [Option.map(Duration.divide(d, by), shown), Option.map(pipe(d, Duration.divide(by)), shown), shown(Duration.divideUnsafe(d, by)), shown(pipe(d, Duration.divideUnsafe(by))), shown(Duration.times(d, by)), shown(pipe(d, Duration.times(by)))]))",
+  "[1.5, -0.5, 0.75, 2.5, 0.25, -2.5].flatMap((by) => [Duration.nanos(10n), Duration.nanos(-5n), Duration.nanos(7n), Duration.nanos(1n), Duration.nanos(0n)].map((d) => [Option.map(Duration.divide(d, by), shown), shown(Duration.divideUnsafe(d, by)), shown(pipe(d, Duration.divideUnsafe(by)))]))",
   `["PT0S", "P1D", "P1W", "P1W2DT3H4M5S", "PT1.5S", "PT1,5S", "PT0.000000001S", "-PT2H", "+PT2M", "PT1.5H", "PT1.5M", "PT1.5H2M", "PT1.5M2S", "P", "PT", "P1DT", "P1M", "PT1S ", " PT1S", "PT1.0000000001S", "PT.5S", "PT1.S", "P1.5D", "P1D2W", "PT1S1M", "pt1s", "P0D", "PT36H", "P1Y", "PT1H2M3.004S", "PT00000000000000000000001S"].map((text) => Option.map(Duration.fromIso(text), shown))`,
   "[shown(Duration.ReducerSum.combine(Duration.seconds(1), Duration.millis(5))), shown(Duration.ReducerSum.initialValue), shown(Duration.ReducerSum.combineAll([Duration.seconds(1), Duration.nanos(5n)])), shown(Duration.CombinerMax.combine(Duration.seconds(1), Duration.millis(5))), shown(Duration.CombinerMin.combine(Duration.seconds(1), Duration.millis(5)))]",
 ];
@@ -1278,6 +1285,8 @@ const dateTimes: ReadonlyArray<string> = [
   "[seen(DateTime.makeZonedUnsafe(5, { timeZone: 60000 })), seen(DateTime.makeZonedUnsafe('2024-01-01', { timeZone: '-01:00' }))]",
   `["2024-02-29T12:30:45+05:30", "2024-02-29T12:30:45.123-08:00", "2024-02-29T12:30:45Z", "2024-02-29T12:30:45", "2024-02-29T12:30:45.123+01:00[+01:00]", "2024-02-29T12:30:45+01:00[+02:00]", "2024-02-29T12:30[+02:00]", "x"].map((text) => seen(DateTime.makeZonedFromString(text)))`,
   `["+01:00", "-0530", "GMT+02:00", "GMT-0100", "+1", "+", "GMT+", "+25:99", "-00:00"].map((text) => Option.map(DateTime.zoneFromString(text), (zone) => [zone._tag, zone.offset, DateTime.zoneToString(zone)]))`,
+  `["+24:00", "+23:59", "+12:60", "+1+05:00", "GMT+0500", "+05:00X"].map((zone) => Option.map(DateTime.zoneFromString(zone), DateTime.zoneToString))`,
+  `Option.map(DateTime.makeZonedFromString("2024-01-01T00:00:00[+24:00]"), DateTime.formatIsoZoned)`,
   "[0, 60000, -60000, 3600000, 19800000, -34200000, 29999, 30000, 3599999, -1].map((offset) => DateTime.zoneToString(DateTime.zoneMakeOffset(offset)))",
   "[Equal.equals(DateTime.zoneMakeOffset(1), DateTime.zoneMakeOffset(1)), Equal.equals(DateTime.zoneMakeOffset(1), DateTime.zoneMakeOffset(2)), Equal.equals(moments[0], DateTime.makeUnsafe(0)), Equal.equals(moments[0], moments[1]), Equal.equals(zonedAt[2], DateTime.makeUnsafe(1735689599999)), Equal.equals(zonedAt[0], DateTime.makeZonedUnsafe(1709164800000, { timeZone: 3600000 })), Equal.equals(zonedAt[0], DateTime.makeZonedUnsafe(1709164800000, { timeZone: 7200000 }))]",
   "whens.map((d) => [seen(DateTime.setZone(d, DateTime.zoneMakeOffset(7200000))), seen(pipe(d, DateTime.setZone(DateTime.zoneMakeOffset(-3600000), { adjustForTimeZone: true }))), seen(DateTime.setZoneOffset(d, 5400000)), seen(pipe(d, DateTime.setZoneOffset(5400000, { adjustForTimeZone: true })))])",
@@ -1431,6 +1440,7 @@ const graphs: ReadonlyArray<string> = [
   "[{}, { a: 1 }, { b: 1 }, { a: undefined }, { a: 'x' }, { a: null }].map((value) => [Schema.is(Schema.Struct({ a: Schema.optionalKey(Schema.Number).pipe(Schema.withDecodingDefaultKey(Effect.succeed(7))) }))(value), Schema.decodeUnknownOption(Schema.Struct({ a: Schema.optionalKey(Schema.Number).pipe(Schema.withDecodingDefaultKey(Effect.succeed(7))) }))(value), Schema.encodeUnknownOption(Schema.Struct({ a: Schema.optionalKey(Schema.Number).pipe(Schema.withDecodingDefaultKey(Effect.succeed(7))) }))(value)])",
   "[{}, { a: 1 }, { b: 1 }, { a: undefined }, { a: 'x' }, { a: null }].map((value) => [Schema.is(Schema.Struct({ a: Schema.optional(Schema.Number).pipe(Schema.withDecodingDefaultType(Effect.succeed(7))) }))(value), Schema.decodeUnknownOption(Schema.Struct({ a: Schema.optional(Schema.Number).pipe(Schema.withDecodingDefaultType(Effect.succeed(7))) }))(value), Schema.encodeUnknownOption(Schema.Struct({ a: Schema.optional(Schema.Number).pipe(Schema.withDecodingDefaultType(Effect.succeed(7))) }))(value)])",
   "[{}, { a: 1 }, { b: 1 }, { a: undefined }, { a: 'x' }, { a: null }].map((value) => [Schema.is(Schema.Struct({ a: Schema.optionalKey(Schema.Number).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(7))) }))(value), Schema.decodeUnknownOption(Schema.Struct({ a: Schema.optionalKey(Schema.Number).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(7))) }))(value), Schema.encodeUnknownOption(Schema.Struct({ a: Schema.optionalKey(Schema.Number).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(7))) }))(value)])",
+  "[{}, { a: undefined, b: undefined, c: undefined }, { a: 1, b: 1, c: 1 }, { a: null, b: null, c: null }].map((value) => [Schema.is(Schema.Struct({ a: Schema.optional(Schema.Number).pipe(Schema.withDecodingDefaultKey(Effect.succeed(7))), b: Schema.optionalKey(Schema.Number).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(8))), c: Schema.optional(Schema.Number).pipe(Schema.withDecodingDefault(Effect.succeed(9))) }))(value), Schema.decodeUnknownOption(Schema.Struct({ a: Schema.optional(Schema.Number).pipe(Schema.withDecodingDefaultKey(Effect.succeed(7))), b: Schema.optionalKey(Schema.Number).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(8))), c: Schema.optional(Schema.Number).pipe(Schema.withDecodingDefault(Effect.succeed(9))) }))(value)])",
   "[{}, { a: 1 }, { b: 1 }, { a: undefined }, { a: 'x' }, { a: null }].map((value) => [Schema.is(Schema.Struct({ a: Schema.optional(Schema.NumberFromString).pipe(Schema.withDecodingDefault(Effect.succeed('3'))), b: Schema.optionalKey(Schema.NumberFromString).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(4))) }))(value), Schema.decodeUnknownOption(Schema.Struct({ a: Schema.optional(Schema.NumberFromString).pipe(Schema.withDecodingDefault(Effect.succeed('3'))), b: Schema.optionalKey(Schema.NumberFromString).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(4))) }))(value), Schema.encodeUnknownOption(Schema.Struct({ a: Schema.optional(Schema.NumberFromString).pipe(Schema.withDecodingDefault(Effect.succeed('3'))), b: Schema.optionalKey(Schema.NumberFromString).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(4))) }))(value)])",
   "[1, 2, 'a'].map((value) => [Schema.decodeUnknownOption(Schema.Number.pipe(Schema.decodeTo(Schema.Number, SchemaTransformation.transform({ decode: (n) => n + 1, encode: (n) => n - 1 }))))(value), Schema.encodeUnknownOption(Schema.Number.pipe(Schema.decodeTo(Schema.Number, SchemaTransformation.transform({ decode: (n) => n + 1, encode: (n) => n - 1 }))))(value)])",
   "['', 'a', 'abc', '3', '8', 1, 2, 3, 4, 7, -2, 1.5, null, undefined, [], { a: 2 }, { a: '3' }].map((value) => [Schema.is(Schema.Number.pipe(Schema.decodeTo(Schema.Number, doubled)))(value), Schema.decodeUnknownOption(Schema.Number.pipe(Schema.decodeTo(Schema.Number, doubled)))(value), Schema.encodeUnknownOption(Schema.Number.pipe(Schema.decodeTo(Schema.Number, doubled)))(value)])",

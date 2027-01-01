@@ -554,26 +554,24 @@ export const SandboxProvider = () =>
               }),
             ),
           );
-          return (
-            all
-              // Declared sandboxes and the ones bindings create at run time
-              // both carry `alchemy::stack`, so `nuke` finds both.
-              .filter((sandbox) => sandbox.metadata?.["alchemy::stack"] !== undefined)
-              .map((sandbox): SandboxAttributes => ({
-                sandboxId: sandbox.sandboxID,
-                templateId: sandbox.templateID,
-                templateBuild: undefined,
-                mounts: (sandbox.volumeMounts ?? []).map((mount) => ({
-                  volume: { name: mount.name },
-                  path: mount.path,
-                })),
-                domain,
-                trafficAccessToken: undefined,
-                metadata: userMetadata(sandbox.metadata as Record<string, string>),
-                cpuCount: sandbox.cpuCount,
-                memoryMB: sandbox.memoryMB,
-              }))
-          );
+          return all
+            // Declared sandboxes and the ones bindings create at run time
+            // both carry `alchemy::stack`, so `nuke` finds both.
+            .filter((sandbox) => sandbox.metadata?.["alchemy::stack"] !== undefined)
+            .map((sandbox): SandboxAttributes => ({
+              sandboxId: sandbox.sandboxID,
+              templateId: sandbox.templateID,
+              templateBuild: undefined,
+              mounts: (sandbox.volumeMounts ?? []).map((mount) => ({
+                volume: { name: mount.name },
+                path: mount.path,
+              })),
+              domain,
+              trafficAccessToken: undefined,
+              metadata: userMetadata(sandbox.metadata as Record<string, string>),
+              cpuCount: sandbox.cpuCount,
+              memoryMB: sandbox.memoryMB,
+            }));
         }),
       };
     }),

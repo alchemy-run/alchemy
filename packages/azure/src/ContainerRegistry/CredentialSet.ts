@@ -3,7 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
-import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -42,9 +42,10 @@ export interface CredentialSetProps {
   usernameSecretIdentifier: string;
   /**
    * Key Vault secret URI holding the upstream password or access token.
-   * Azure marks it sensitive, so it is `Redacted`.
+   * It only names the secret, so a plain string works; a `Redacted` value is
+   * accepted too.
    */
-  passwordSecretIdentifier: Redacted.Redacted<string>;
+  passwordSecretIdentifier: string | Redacted.Redacted<string>;
 }
 
 export interface CredentialSet extends Resource<
@@ -91,7 +92,7 @@ export interface CredentialSet extends Resource<
  *   registry: registry.registryName,
  *   loginServer: "docker.io",
  *   usernameSecretIdentifier: "https://myvault.vault.azure.net/secrets/hub-user",
- *   passwordSecretIdentifier: Redacted.make("https://myvault.vault.azure.net/secrets/hub-token"),
+ *   passwordSecretIdentifier: "https://myvault.vault.azure.net/secrets/hub-token",
  * });
  * const nginx = yield* Azure.ContainerRegistry.CacheRule("nginx", {
  *   registry: registry.registryName,
@@ -189,7 +190,7 @@ export const CredentialSetProvider = () =>
         {
           name: "Credential1" as const,
           usernameSecretIdentifier: news.usernameSecretIdentifier,
-          passwordSecretIdentifier: news.passwordSecretIdentifier,
+          passwordSecretIdentifier: reveal(news.passwordSecretIdentifier),
         },
       ];
       const where = {
@@ -223,7 +224,7 @@ export const CredentialSetProvider = () =>
       const current = observed.properties?.authCredentials?.[0];
       if (
         current?.usernameSecretIdentifier !== news.usernameSecretIdentifier ||
-        !sameValue(current?.passwordSecretIdentifier, news.passwordSecretIdentifier) ||
+        current?.passwordSecretIdentifier !== reveal(news.passwordSecretIdentifier) ||
         observed.identity?.type?.toLowerCase() !== "systemassigned"
       ) {
         yield* containerregistry.UpdateCredentialSet({

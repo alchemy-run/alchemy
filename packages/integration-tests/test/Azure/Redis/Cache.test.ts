@@ -53,9 +53,9 @@ test.provider.skipIf(!runExpensive)(
         resourceGroupName: group.resourceGroupName,
         name: cache.cacheName,
       });
-      expect(keys.primaryKey?.length).toBeGreaterThan(0);
+      expect(keys.primaryKey ? Redacted.value(keys.primaryKey).length : 0).toBeGreaterThan(0);
       expect(cache.primaryKey ? Redacted.value(cache.primaryKey) : undefined).toEqual(
-        keys.primaryKey,
+        keys.primaryKey ? Redacted.value(keys.primaryKey) : undefined,
       );
       expect(Redacted.value(cache.primaryConnectionString!)).toContain(
         `${cache.hostName}:6380,password=`,

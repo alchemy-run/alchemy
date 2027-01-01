@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -264,14 +265,14 @@ const toAttrs = (
 ): GlobalVmExtensionPolicy["Attributes"] => {
   const parsed = parseDescription(policy.description);
   return {
-    policyName: policy.name ?? policy.id ?? "",
+    policyName: policy.name ?? int64Strings(policy.id) ?? "",
     project,
     description: parsed.description,
     extensionPolicies: policy.extensionPolicies ?? {},
     rolloutOperation: policy.rolloutOperation,
     priority: policy.priority,
     instanceSelectors: policy.instanceSelectors ?? [],
-    policyId: policy.id,
+    policyId: int64Strings(policy.id),
     selfLink: policy.selfLink,
     creationTimestamp: policy.creationTimestamp,
     updateTimestamp: policy.updateTimestamp,

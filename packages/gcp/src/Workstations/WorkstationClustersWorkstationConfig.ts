@@ -8,6 +8,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -607,7 +608,7 @@ const toPersistent = (
 ): PersistentDirectory => ({
   mountPath: value.mountPath,
   gcePd: value.gcePd,
-  gceHd: value.gceHd,
+  gceHd: int64Strings(value.gceHd),
 });
 
 const toEphemeral = (

@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   configIdOf,
@@ -319,26 +320,26 @@ const toAttrs = (row: rtb.PretargetingConfig, project: string) => {
     project,
     displayName: parseDisplayName(row.displayName).displayName,
     state: row.state,
-    billingId: row.billingId,
-    invalidGeoIds: row.invalidGeoIds,
+    billingId: int64Strings(row.billingId),
+    invalidGeoIds: int64Strings(row.invalidGeoIds),
     includedFormats: row.includedFormats,
     includedEnvironments: row.includedEnvironments,
     includedPlatforms: row.includedPlatforms,
     includedUserIdTypes: row.includedUserIdTypes,
     includedLanguages: row.includedLanguages,
-    includedMobileOperatingSystemIds: row.includedMobileOperatingSystemIds,
-    excludedContentLabelIds: row.excludedContentLabelIds,
+    includedMobileOperatingSystemIds: int64Strings(row.includedMobileOperatingSystemIds),
+    excludedContentLabelIds: int64Strings(row.excludedContentLabelIds),
     allowedUserTargetingModes: row.allowedUserTargetingModes,
     interstitialTargeting: row.interstitialTargeting,
-    maximumQps: row.maximumQps,
+    maximumQps: int64Strings(row.maximumQps),
     minimumViewabilityDecile: row.minimumViewabilityDecile,
-    geoTargeting: row.geoTargeting,
-    userListTargeting: row.userListTargeting,
-    verticalTargeting: row.verticalTargeting,
+    geoTargeting: int64Strings(row.geoTargeting),
+    userListTargeting: int64Strings(row.userListTargeting),
+    verticalTargeting: int64Strings(row.verticalTargeting),
     webTargeting: row.webTargeting,
     publisherTargeting: row.publisherTargeting,
-    appTargeting: row.appTargeting,
-    includedCreativeDimensions: row.includedCreativeDimensions,
+    appTargeting: int64Strings(row.appTargeting),
+    includedCreativeDimensions: int64Strings(row.includedCreativeDimensions),
   };
 };
 

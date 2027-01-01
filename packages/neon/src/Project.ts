@@ -757,7 +757,9 @@ const unlimitedQuota: ProjectQuotaLimits = {
 const quotaBytes = (field: keyof ProjectQuota, input: ByteSize.Input | undefined) =>
   input === undefined
     ? Effect.succeed(0)
-    : Effect.fromOption(Option.flatMap(ByteSize.fromInput(input), ByteSize.toNumber)).pipe(
+    : ByteSize.fromInput(input).pipe(
+        Option.flatMap(ByteSize.toNumber),
+        Effect.fromOption,
         Effect.mapError(
           () =>
             new InvalidProjectQuota({

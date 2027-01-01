@@ -134,7 +134,7 @@ test.provider.skipIf(!!process.env.FAST)(
         zone: ZONE,
         instance: created.instanceName,
       });
-      expect(vm2.id).toEqual(created.instanceId);
+      expect(String(vm2.id)).toEqual(created.instanceId);
       expect(vm2.labels?.phase).toEqual("updated");
       expect(vm2.metadata?.items?.find((item) => item.key === "smoke-phase")?.value).toEqual(
         "updated",

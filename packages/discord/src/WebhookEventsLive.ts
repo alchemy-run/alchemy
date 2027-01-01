@@ -34,22 +34,17 @@ export const WebhookEventsLive = Layer.effect(
     const makeKey = yield* PublicKey;
     const makeWebhook = yield* EventWebhook;
 
-    return Effect.fn(function* (
+    return Effect.fn(function* <Req>(
       props: WebhookEventsProps,
-      handler: (event: WebhookEvent) => Effect.Effect<void, never, never>,
+      handler: (event: WebhookEvent) => Effect.Effect<void, never, Req>,
     ) {
       const path = webhookEventsPath(props);
       const key = yield* Namespace.push(host.LogicalId, makeKey("DiscordPublicKey", {}));
       if (!globalThis.__ALCHEMY_RUNTIME__) {
-        yield* Namespace.push(
-          host.LogicalId,
-          Effect.asVoid(
-            makeWebhook("DiscordEventWebhook", {
-              url: Output.interpolate`${host.url}${path}`,
-              types: [...props.types],
-            }),
-          ),
-        );
+        yield* makeWebhook("DiscordEventWebhook", {
+          url: Output.interpolate`${host.url}${path}`,
+          types: [...props.types],
+        }).pipe(Effect.asVoid, Namespace.push(host.LogicalId));
       }
       const publicKey = yield* Output.named(key.publicKey, "DISCORD_PUBLIC_KEY");
       yield* host.route(path, (request) =>

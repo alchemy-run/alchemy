@@ -91,7 +91,10 @@ export default CognitoTriggerFunction.make(
 
           const signIn = yield* auth.initiateAuth({
             AuthFlow: "USER_PASSWORD_AUTH",
-            AuthParameters: { USERNAME: username, PASSWORD },
+            AuthParameters: {
+              USERNAME: Redacted.make(username),
+              PASSWORD: Redacted.make(PASSWORD),
+            },
           });
 
           yield* admin.adminDeleteUser({ Username: Redacted.make(username) });

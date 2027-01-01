@@ -348,14 +348,13 @@ const environmentIdOf = (value: unknown): string | undefined => {
     : undefined;
 };
 
-const redact = (value: string | undefined): Redacted.Redacted<string> | undefined =>
-  value !== undefined && value.length > 0 ? Redacted.make(value) : undefined;
-
-/** Railway marks `secretAccessKey` sensitive, so it already arrives `Redacted`. */
-const nonEmpty = (
-  value: Redacted.Redacted<string> | undefined,
-): Redacted.Redacted<string> | undefined =>
-  value !== undefined && Redacted.value(value).length > 0 ? value : undefined;
+const redact = (
+  value: string | Redacted.Redacted<string> | undefined,
+): Redacted.Redacted<string> | undefined => {
+  if (value === undefined) return undefined;
+  const secret = typeof value === "string" ? Redacted.make(value) : value;
+  return Redacted.value(secret).length > 0 ? secret : undefined;
+};
 
 const keepSecret = (
   next: Redacted.Redacted<string> | undefined,
@@ -407,7 +406,7 @@ const toAttrs = (
   s3Region: extra.credentials?.region ?? extra.previous?.s3Region,
   accessKeyId: keepSecret(redact(extra.credentials?.accessKeyId), extra.previous?.accessKeyId),
   secretAccessKey: keepSecret(
-    nonEmpty(extra.credentials?.secretAccessKey),
+    redact(extra.credentials?.secretAccessKey),
     extra.previous?.secretAccessKey,
   ),
   createdAt: bucket.createdAt,
@@ -634,7 +633,7 @@ export const BucketProvider = () =>
         urlStyle: credentials.urlStyle,
         s3Region: credentials.region,
         accessKeyId: redact(credentials.accessKeyId),
-        secretAccessKey: nonEmpty(credentials.secretAccessKey),
+        secretAccessKey: redact(credentials.secretAccessKey),
       };
     }),
 

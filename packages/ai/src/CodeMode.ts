@@ -660,13 +660,14 @@ throw __alchemyFailed;`;
  * @layer
  * @provides AI.CodeModeConvention
  */
-export const CodeModeAsync: Layer.Layer<CodeModeConvention, never, Eval> = Layer.effect(
-  CodeModeConvention,
-  Effect.map(Effect.service(Eval), (evaluator) => ({
+export const CodeModeAsync: Layer.Layer<CodeModeConvention, never, Eval> = Eval.pipe(
+  Effect.service,
+  Effect.map((evaluator) => ({
     kind: "shared" as const,
     convention: Effect.succeed(asyncConvention),
     evaluator,
   })),
+  Layer.effect(CodeModeConvention),
 );
 
 /**
@@ -689,9 +690,9 @@ export const CodeModeAsync: Layer.Layer<CodeModeConvention, never, Eval> = Layer
  * @layer
  * @provides AI.CodeModeConvention
  */
-export const CodeModeEffect: Layer.Layer<CodeModeConvention, never, Eval> = Layer.effect(
-  CodeModeConvention,
-  Effect.map(Effect.service(Eval), (evaluator) => ({
+export const CodeModeEffect: Layer.Layer<CodeModeConvention, never, Eval> = Eval.pipe(
+  Effect.service,
+  Effect.map((evaluator) => ({
     kind: "shared" as const,
     // The runtime is ~190KB of source: load it only where it is used.
     convention: load(() => import("./internal/codemode-effect.generated.ts")).pipe(
@@ -701,6 +702,7 @@ export const CodeModeEffect: Layer.Layer<CodeModeConvention, never, Eval> = Laye
     ),
     evaluator,
   })),
+  Layer.effect(CodeModeConvention),
 );
 
 /**
@@ -731,23 +733,17 @@ export const EvalQuickJS = (
     readonly memoryLimitBytes?: number;
   } = {},
 ): Layer.Layer<Eval> =>
-  Layer.succeed(
-    Eval,
-    quickJSEvaluator(
-      load(async () => {
-        const { CodemodeSandbox } = await import("@earendil-works/pi-codemode");
-        const cap = options.timeoutMs;
-        if (cap === undefined) return new CodemodeSandbox(options);
-        return new (class extends CodemodeSandbox {
-          override start(code: string, run: CodemodeRunOptions) {
-            const timeoutMs =
-              run.timeoutMs !== undefined && run.timeoutMs < cap ? run.timeoutMs : cap;
-            return super.start(code, { ...run, timeoutMs });
-          }
-        })(options);
-      }),
-    ),
-  );
+  load(async () => {
+    const { CodemodeSandbox } = await import("@earendil-works/pi-codemode");
+    const cap = options.timeoutMs;
+    if (cap === undefined) return new CodemodeSandbox(options);
+    return new (class extends CodemodeSandbox {
+      override start(code: string, run: CodemodeRunOptions) {
+        const timeoutMs = run.timeoutMs !== undefined && run.timeoutMs < cap ? run.timeoutMs : cap;
+        return super.start(code, { ...run, timeoutMs });
+      }
+    })(options);
+  }).pipe(quickJSEvaluator, Layer.succeed(Eval));
 
 /** The sandbox, running each script wrapped by `wrap`. */
 export const wrapScripts = (

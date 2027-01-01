@@ -18,10 +18,13 @@ import * as State from "alchemy/State";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { getCurrentVersion } from "effect/Version";
 import { railwayApi } from "../Railway/limit.ts";
 import { suitePartition } from "../Railway/suiteProject.ts";
 import { waitUntilVolumeGone } from "../Railway/waitUntilVolumeGone.ts";
@@ -49,15 +52,15 @@ const sharedStack = Core.scratchStack(testOptions, "ClusterRailway", import.meta
 let baseUrl = "";
 
 test.provider(
-  "hosted configuration stays redacted through the pool and Railway runner environment",
+  "the Railway runner installs external packages and keeps hosted configuration redacted",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const url = "postgres://localhost/cluster";
-      const pool = ClusterRailway.ServicePool("Runners").pipe(
-        Layer.provide(Cluster.Database.fromUrl({ url: Redacted.make(url) })),
-        Layer.orDie,
-      );
+      const pool = ClusterRailway.ServicePool("Runners", {
+        // sql-pg needs Effect: install it too, so the runner shares one copy.
+        build: { install: { "@effect/sql-pg": "*", effect: getCurrentVersion() } },
+      }).pipe(Layer.provide(Cluster.Database.fromUrl({ url: Redacted.make(url) })), Layer.orDie);
       let runner: Railway.Service | undefined;
       // Deploy the cluster resources locally and resolve the Service input
       // against their persisted outputs without provisioning a Railway project.
@@ -81,6 +84,22 @@ test.provider(
         if (!State.isResourceState(row)) continue;
         outputs[fqn] = row.attr;
       }
+      const dir = yield* Output.evaluate(runner?.Props.context, outputs).pipe(
+        Effect.provide(stack.state),
+      );
+      if (!dir) return yield* Effect.die("expected a Railway runner build context");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const read = (file: string) => fs.readFileString(path.join(dir, file));
+      const manifest = JSON.parse(yield* read("package.json"));
+      expect(manifest.dependencies).toEqual({
+        "@effect/sql-pg": expect.stringMatching(/^\d+\.\d+\.\d+/),
+        effect: getCurrentVersion(),
+      });
+      expect(yield* read("runner.mjs")).toContain('from "@effect/sql-pg"');
+      expect(yield* read("Dockerfile")).toContain(
+        "COPY package.json /app/package.json\nRUN npm install --omit=dev",
+      );
       const env = yield* Output.evaluate(runner?.Props.env, outputs).pipe(
         Effect.provide(stack.state),
       );

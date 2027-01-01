@@ -211,7 +211,8 @@ export const filterMapWhile = dual(2, (self, f) => {
   for (const a of list(self)) {
     const next = f(a, i);
     i++;
-    if (!R.isSuccess(next)) {
+    // It stops at a failure, and takes whatever else it is given as a success.
+    if (R.isFailure(next)) {
       break;
     }
     out.push(next.success);

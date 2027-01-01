@@ -150,8 +150,9 @@ export const internalsOf = (model: {
   readonly modelName: string;
 }): Effect.Effect<Internals["Service"], never, Internals> =>
   Effect.map(Effect.context<Internals>(), (context) =>
-    Option.getOrElse(Context.getOption(context, internalsKey(model.modelName)), () =>
-      Context.get(context, Internals),
+    context.pipe(
+      Context.getOption(internalsKey(model.modelName)),
+      Option.getOrElse(() => Context.get(context, Internals)),
     ),
   );
 
@@ -1376,10 +1377,9 @@ const build = Effect.fn(function* <A, E, R>(
   };
   // Under the model's own name too: another model hosted beside this one
   // replaces `Internals`, and an Api must still find its own model's.
-  const hosted = Context.add(
-    Context.add(hosts, Internals, internals),
-    internalsKey(modelName),
-    internals,
+  const hosted = hosts.pipe(
+    Context.add(Internals, internals),
+    Context.add(internalsKey(modelName), internals),
   );
   return hosted as typeof hosts;
 });
@@ -2192,10 +2192,13 @@ const streamHost = (
               events: encoded,
             };
             // In a projection run, held until its handler returns; otherwise written now.
-            return Effect.flatMap(Effect.serviceOption(HeldAppends), (held) =>
-              Option.isSome(held)
-                ? Effect.sync(() => held.value.hold(store, meta.key, write))
-                : store.append(meta.key, [write]),
+            return HeldAppends.pipe(
+              Effect.serviceOption,
+              Effect.flatMap((held) =>
+                Option.isSome(held)
+                  ? Effect.sync(() => held.value.hold(store, meta.key, write))
+                  : store.append(meta.key, [write]),
+              ),
             );
           }),
         );

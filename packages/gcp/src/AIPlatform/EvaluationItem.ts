@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -50,7 +51,7 @@ export type EvaluationItemProps = {
   /**
    * Inlined evaluation request (prompt, golden response, candidates).
    */
-  evaluationRequest?: aiplatform.GoogleCloudAiplatformV1EvaluationRequest;
+  evaluationRequest?: Int64Strings<aiplatform.GoogleCloudAiplatformV1EvaluationRequest>;
   /**
    * Arbitrary caller metadata.
    */
@@ -80,9 +81,13 @@ export type EvaluationItem = Resource<
     /** GCS object URI, if set. */
     gcsUri: string | undefined;
     /** Inlined evaluation request, if set. */
-    evaluationRequest: aiplatform.GoogleCloudAiplatformV1EvaluationRequest | undefined;
+    evaluationRequest:
+      | Int64Strings<aiplatform.GoogleCloudAiplatformV1EvaluationRequest>
+      | undefined;
     /** Evaluation result (RESULT items). */
-    evaluationResponse: aiplatform.GoogleCloudAiplatformV1EvaluationResult | undefined;
+    evaluationResponse:
+      | Int64Strings<aiplatform.GoogleCloudAiplatformV1EvaluationResult>
+      | undefined;
     /** Caller metadata. */
     metadata: unknown;
     /** User labels (Alchemy ownership labels stripped). */
@@ -145,8 +150,8 @@ const toAttrs = (item: aiplatform.GoogleCloudAiplatformV1EvaluationItem, project
     displayName: item.displayName,
     evaluationItemType: item.evaluationItemType,
     gcsUri: item.gcsUri,
-    evaluationRequest: item.evaluationRequest,
-    evaluationResponse: item.evaluationResponse,
+    evaluationRequest: int64Strings(item.evaluationRequest),
+    evaluationResponse: int64Strings(item.evaluationResponse),
     metadata: item.metadata,
     labels: userLabels(item.labels),
     error: item.error,

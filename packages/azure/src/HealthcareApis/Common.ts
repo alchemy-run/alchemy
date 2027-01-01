@@ -251,11 +251,10 @@ export const markerTagsDiffer = (
 
 /**
  * FHIR/DICOM services reject writes and deletes with ARM `RequestConflict`
- * (mapped client-wide to `CognitiveServicesRequestConflict`) while their
- * provisioning state is not terminal, e.g. during a slow create.
+ * while their provisioning state is not terminal, e.g. during a slow create.
  */
 export const whileNotTerminal = {
-  while: (e: { readonly _tag: string }) => e._tag === "CognitiveServicesRequestConflict",
+  while: (e: { readonly _tag: string }) => e._tag === "RequestConflict",
   schedule: Schedule.spaced("20 seconds"),
   times: 45,
 } as const;

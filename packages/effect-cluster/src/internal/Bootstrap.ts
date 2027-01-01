@@ -65,11 +65,11 @@ const SHUTDOWN_BUDGET_MS = 30_000;
  * The runner's client to the cluster's database: `CLUSTER_DATABASE_URL`,
  * holding at most the pool's `databaseConnections`.
  */
-const clusterDatabase = Layer.unwrap(
-  Effect.map(
-    Effect.all([databaseMaxConnections, env("CLUSTER_DATABASE_URL")]),
-    ([maxConnections, url]) => PgClient.layer({ url: Redacted.make(url!), maxConnections }),
+const clusterDatabase = Effect.all([databaseMaxConnections, env("CLUSTER_DATABASE_URL")]).pipe(
+  Effect.map(([maxConnections, url]) =>
+    PgClient.layer({ url: Redacted.make(url!), maxConnections }),
   ),
+  Layer.unwrap,
 );
 
 /** Whether an IPv4 address is in a CIDR range (`10.46.0.0/16`). */
@@ -153,6 +153,7 @@ const runnerHost = Effect.gen(function* () {
 export const runExternal = (
   definitions: ReadonlyArray<{ readonly name: string; readonly value: unknown }>,
   programSource: string,
+  directory?: string,
 ): Promise<void> =>
   runProcess(
     "Effect Cluster runner",
@@ -161,8 +162,11 @@ export const runExternal = (
       const host = yield* runnerHost;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      // The program ships inside the runner; write it out to run it.
-      const programDir = yield* fs.makeTempDirectoryScoped({ prefix: "cluster-program-" });
+      // Node looks for node_modules above the program file, not in the runner's cwd.
+      const programDir = yield* fs.makeTempDirectoryScoped({
+        directory,
+        prefix: "cluster-program-",
+      });
       const programFile = path.join(programDir, "program.mjs");
       yield* fs.writeFileString(programFile, programSource);
       const programEnv = {
@@ -201,7 +205,7 @@ export const runExternal = (
       const gateway = gatewayLayer(entities, (yield* env("CLUSTER_GATEWAY_TOKEN")) ?? "").pipe(
         Layer.provide(NodeHttpServer.layer(createServer, { port: GATEWAY_PORT })),
       );
-      return yield* Effect.raceFirst(Layer.launch(gateway.pipe(Layer.provide(cluster))), exited);
+      return yield* gateway.pipe(Layer.provide(cluster), Layer.launch, Effect.raceFirst(exited));
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeServices.layer, FetchHttpClient.layer)),

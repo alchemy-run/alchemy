@@ -82,8 +82,8 @@ test.provider(
                   toolSchema: {
                     inlinePayload: [
                       {
-                        name: "lookup_code",
-                        description: "Look up the secret code for a word.",
+                        name: Redacted.make("lookup_code"),
+                        description: Redacted.make("Look up the secret code for a word."),
                         inputSchema: {
                           type: "object",
                           properties: { word: { type: "string" } },

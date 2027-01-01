@@ -6,6 +6,7 @@ import * as re2 from "@distilled.cloud/aws/resource-explorer-2";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import ResourceExplorerTestFunctionLive, { ResourceExplorerTestFunction } from "./handler.ts";
 
@@ -103,8 +104,8 @@ describe.sequential(
           const live = yield* re2.getIndex({});
           expect(live.Arn).toBe(index.indexArn);
           expect(live.State).toBe("ACTIVE");
-          expect(live.Tags?.purpose).toBe("alchemy-re2-test");
-          expect(live.Tags?.["alchemy::id"]).toBe("Explorer");
+          expect(live.Tags?.purpose?.pipe(Redacted.value)).toBe("alchemy-re2-test");
+          expect(live.Tags?.["alchemy::id"]?.pipe(Redacted.value)).toBe("Explorer");
 
           // Canonical list() coverage — the singleton is reported.
           const provider = yield* Provider.findProvider(Index);
@@ -115,9 +116,9 @@ describe.sequential(
           const { index: retagged } = yield* stack.deploy(make({ tags: { team: "platform" } }));
           expect(retagged.indexArn).toBe(index.indexArn);
           const afterTags = yield* re2.getIndex({});
-          expect(afterTags.Tags?.team).toBe("platform");
+          expect(afterTags.Tags?.team?.pipe(Redacted.value)).toBe("platform");
           expect(afterTags.Tags?.purpose).toBeUndefined();
-          expect(afterTags.Tags?.["alchemy::id"]).toBe("Explorer");
+          expect(afterTags.Tags?.["alchemy::id"]?.pipe(Redacted.value)).toBe("Explorer");
 
           // Update — promote to AGGREGATOR in place (single-region account:
           // replication settles quickly). GATED: promoting and then deleting
@@ -179,16 +180,16 @@ describe.sequential(
           expect(view.scope).toBeDefined();
 
           const observed = yield* re2.getView({ ViewArn: view.viewArn });
-          expect(observed.View?.Filters?.FilterString).toBe("service:s3");
+          expect(observed.View?.Filters?.FilterString?.pipe(Redacted.value)).toBe("service:s3");
           expect(observed.View?.IncludedProperties).toEqual([{ Name: "tags" }]);
-          expect(observed.Tags?.["alchemy::id"]).toBe("TestView");
+          expect(observed.Tags?.["alchemy::id"]?.pipe(Redacted.value)).toBe("TestView");
 
           // Update — change the filter and clear included properties
           // (UpdateView replaces both).
           const { view: updated } = yield* stack.deploy(make({ filterString: "service:sqs" }));
           expect(updated.viewArn).toBe(view.viewArn);
           const afterUpdate = yield* re2.getView({ ViewArn: view.viewArn });
-          expect(afterUpdate.View?.Filters?.FilterString).toBe("service:sqs");
+          expect(afterUpdate.View?.Filters?.FilterString?.pipe(Redacted.value)).toBe("service:sqs");
           expect(afterUpdate.View?.IncludedProperties ?? []).toEqual([]);
 
           // Canonical list() coverage.

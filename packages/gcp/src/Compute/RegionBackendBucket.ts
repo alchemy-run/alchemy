@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -73,7 +74,7 @@ export type RegionBackendBucketProps = {
    * Cloud CDN policy. Only applied when set; omitted values leave the
    * observed policy in place.
    */
-  cdnPolicy?: compute.BackendBucketCdnPolicy;
+  cdnPolicy?: Int64Strings<compute.BackendBucketCdnPolicy>;
 };
 
 export type RegionBackendBucket = Resource<
@@ -99,7 +100,7 @@ export type RegionBackendBucket = Resource<
     /** Load balancing scheme, if set. */
     loadBalancingScheme: string | undefined;
     /** Cloud CDN policy, if configured. */
-    cdnPolicy: compute.BackendBucketCdnPolicy | undefined;
+    cdnPolicy: Int64Strings<compute.BackendBucketCdnPolicy> | undefined;
     /** Server-defined resource URL. */
     selfLink: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -199,8 +200,8 @@ const sameList = (
 ): boolean => sameJson(left ?? [], right ?? []);
 
 const normalizeCdnPolicy = (
-  policy: compute.BackendBucketCdnPolicy | undefined,
-): compute.BackendBucketCdnPolicy | undefined => {
+  policy: Int64Strings<compute.BackendBucketCdnPolicy> | undefined,
+): Int64Strings<compute.BackendBucketCdnPolicy> | undefined => {
   if (policy === undefined) return undefined;
   const { signedUrlKeyNames: _signed, ...rest } = policy;
   return rest;
@@ -221,10 +222,10 @@ const toAttrs = (
     compressionMode: bucket.compressionMode,
     customResponseHeaders: bucket.customResponseHeaders ?? [],
     loadBalancingScheme: bucket.loadBalancingScheme,
-    cdnPolicy: bucket.cdnPolicy,
+    cdnPolicy: int64Strings(bucket.cdnPolicy),
     selfLink: bucket.selfLink,
     creationTimestamp: bucket.creationTimestamp,
-    id: bucket.id,
+    id: int64Strings(bucket.id),
   };
 };
 
@@ -348,7 +349,7 @@ export const RegionBackendBucketProvider = () =>
           insertBody.customResponseHeaders = desiredHeaders;
         }
         if (news.cdnPolicy !== undefined) {
-          insertBody.cdnPolicy = news.cdnPolicy;
+          insertBody.cdnPolicy = int64Input(news.cdnPolicy);
         }
         yield* runRegionOp(
           env.project,
@@ -372,7 +373,10 @@ export const RegionBackendBucketProvider = () =>
       const headersChanged = !sameList(current.customResponseHeaders, desiredHeaders);
       const policyChanged =
         news.cdnPolicy !== undefined &&
-        !sameJson(normalizeCdnPolicy(current.cdnPolicy), normalizeCdnPolicy(news.cdnPolicy));
+        !sameJson(
+          normalizeCdnPolicy(int64Strings(current.cdnPolicy)),
+          normalizeCdnPolicy(news.cdnPolicy),
+        );
 
       if (
         descriptionChanged ||
@@ -400,7 +404,7 @@ export const RegionBackendBucketProvider = () =>
           patchBody.customResponseHeaders = desiredHeaders;
         }
         if (news.cdnPolicy !== undefined) {
-          patchBody.cdnPolicy = news.cdnPolicy;
+          patchBody.cdnPolicy = int64Input(news.cdnPolicy);
         }
         yield* runRegionOp(
           env.project,

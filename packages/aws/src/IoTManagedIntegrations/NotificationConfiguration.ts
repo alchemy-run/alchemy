@@ -8,9 +8,10 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
-import { syncManagedIntegrationsTags, toTagRecord } from "./internal.ts";
+import { syncManagedIntegrationsTags } from "./internal.ts";
 
 export class IoTManagedIntegrationsNotificationConfigurationUnexpectedResponse extends Data.TaggedError(
   "IoTManagedIntegrationsNotificationConfigurationUnexpectedResponse",
@@ -126,7 +127,7 @@ export const NotificationConfigurationProvider = () =>
           eventType: configuration.EventType,
           destinationName: configuration.DestinationName,
           notificationConfigurationArn: yield* configurationArn(configuration.EventType),
-          tags: toTagRecord(configuration.Tags),
+          tags: revealTagValues(configuration.Tags),
         };
       });
 
@@ -160,7 +161,7 @@ export const NotificationConfigurationProvider = () =>
               .createNotificationConfiguration({
                 EventType: news.eventType,
                 DestinationName: news.destinationName,
-                Tags: desiredTags,
+                Tags: redactTagValues(desiredTags),
               })
               .pipe(Effect.catchTag("ConflictException", () => Effect.void));
             configuration = yield* observe(news.eventType);
@@ -186,7 +187,7 @@ export const NotificationConfigurationProvider = () =>
           // Sync tags — diff against OBSERVED cloud tags.
           yield* syncManagedIntegrationsTags(
             yield* configurationArn(news.eventType),
-            toTagRecord(configuration.Tags),
+            revealTagValues(configuration.Tags),
             desiredTags,
           );
 

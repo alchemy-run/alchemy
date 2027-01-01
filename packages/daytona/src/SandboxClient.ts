@@ -8,6 +8,7 @@ import * as lsp from "@distilled.cloud/daytona/lsp";
 import * as port from "@distilled.cloud/daytona/port";
 import * as process from "@distilled.cloud/daytona/process";
 import type { DaytonaOpError } from "@distilled.cloud/daytona/Protocol";
+import * as Pty from "@distilled.cloud/daytona/Pty";
 import * as sandboxes from "@distilled.cloud/daytona/sandbox";
 import * as server from "@distilled.cloud/daytona/server";
 import * as system from "@distilled.cloud/daytona/system";
@@ -16,11 +17,13 @@ import * as toolboxStreams from "@distilled.cloud/daytona/Toolbox";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
 import { shellArg } from "alchemy/Util/shell";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
@@ -77,11 +80,12 @@ type SandboxOperations = Pick<typeof sandboxes, (typeof SANDBOX_OPERATIONS)[numb
  */
 export type DaytonaError =
   | DaytonaOpError
+  | process.CommandTimedOut
   | process.SessionNotFound
   | process.SessionCommandNotFound
   | process.SessionInputNotReady
   | sandboxes.SandboxNotFound
-  | toolboxStreams.PtyError
+  | Pty.PtyError
   | toolboxStreams.ToolboxSocketError
   | HttpClientError.HttpClientError;
 
@@ -148,7 +152,7 @@ export interface PtyConnection extends Sandbox.PtyConnection<DaytonaError> {
   /** Kill the terminal's session. */
   readonly kill: Effect.Effect<void, DaytonaError, RuntimeContext>;
   /** Wait for the shell to exit. */
-  readonly exit: Effect.Effect<toolboxStreams.PtyExit, DaytonaError, RuntimeContext>;
+  readonly exit: Effect.Effect<Pty.PtyExit, DaytonaError, RuntimeContext>;
 }
 
 /** Terminals. */
@@ -173,20 +177,12 @@ export interface SandboxProcessStreams {
    * killed.
    */
   createPty(
-    request: toolboxStreams.CreatePtyRequest,
-  ): Effect.Effect<
-    toolboxStreams.PtyConnection,
-    toolboxStreams.PtyError,
-    RuntimeContext | Scope.Scope
-  >;
+    request: Pty.CreatePtyRequest,
+  ): Effect.Effect<Pty.PtyConnection["Service"], Pty.PtyError, RuntimeContext | Scope.Scope>;
   /** Connect to an existing terminal session. The connection closes with the scope. */
   connectPty(request: {
     readonly sessionId: string;
-  }): Effect.Effect<
-    toolboxStreams.PtyConnection,
-    toolboxStreams.PtyError,
-    RuntimeContext | Scope.Scope
-  >;
+  }): Effect.Effect<Pty.PtyConnection["Service"], Pty.PtyError, RuntimeContext | Scope.Scope>;
   /**
    * Follow a session command's output while it runs, as stdout and
    * stderr pieces. The stream ends when the command exits.
@@ -385,6 +381,10 @@ const shellLine = (command: Command) =>
 const viaShell = (line: string) =>
   Effect.sync(() => `sh -c "echo '${Buffer.from(line).toString("base64")}' | base64 -d | sh"`);
 
+/** Open a terminal's connection in the caller's scope. */
+const openPty = <E, R>(connection: Layer.Layer<Pty.PtyConnection, E, R>) =>
+  Effect.map(Layer.build(connection), Context.get(Pty.PtyConnection));
+
 /** A fresh session ID, from WebCrypto (every runtime a handle runs on has it). */
 const newSessionId = (prefix: string) =>
   Effect.gen(function* () {
@@ -421,7 +421,7 @@ export const makeSandboxMethods = (
     );
   // Sockets dial with the runtime's global WebSocket (Workers, Node 22+, Bun, Deno).
   const socket = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    toolbox(Effect.provide(effect, Socket.layerWebSocketConstructorGlobal));
+    effect.pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal), toolbox);
   const stream = <A, E, R>(body: Stream.Stream<A, E, R>) =>
     Effect.context<Credentials | HttpClient.HttpClient | Socket.WebSocketConstructor>().pipe(
       Effect.map((context) => Stream.provideContext(body, context)),
@@ -514,7 +514,7 @@ export const makeSandboxMethods = (
   };
 
   /** The shared terminal shape over Daytona's connection. */
-  const terminal = (connection: toolboxStreams.PtyConnection): PtyConnection => ({
+  const terminal = (connection: Pty.PtyConnection["Service"]): PtyConnection => ({
     id: connection.sessionId,
     output: connection.output,
     write: connection.write,
@@ -526,18 +526,15 @@ export const makeSandboxMethods = (
   const pty: SandboxPty = {
     open: (options) =>
       Effect.flatMap(options?.id ? Effect.succeed(options.id) : newSessionId("alchemy-pty"), (id) =>
-        socket(
-          toolboxStreams.createPty({
-            id,
-            cols: options?.cols,
-            rows: options?.rows,
-            cwd: options?.cwd,
-            envs: options?.env,
-          }),
-        ).pipe(Effect.map(terminal)),
+        Pty.create({
+          id,
+          cols: options?.cols,
+          rows: options?.rows,
+          cwd: options?.cwd,
+          envs: options?.env,
+        }).pipe(openPty, socket, Effect.map(terminal)),
       ),
-    connect: (sessionId) =>
-      socket(toolboxStreams.connectPty({ sessionId })).pipe(Effect.map(terminal)),
+    connect: (sessionId) => Pty.connect({ sessionId }).pipe(openPty, socket, Effect.map(terminal)),
   };
 
   const getTcpPort = (port: number) =>
@@ -577,8 +574,8 @@ export const makeSandboxMethods = (
     ...scopeModule(pick(sandboxes, SANDBOX_OPERATIONS), fixed, run),
     process: {
       ...scopeModule(process, {}, toolbox),
-      createPty: (request) => socket(toolboxStreams.createPty(request)),
-      connectPty: (request) => socket(toolboxStreams.connectPty(request)),
+      createPty: (request) => Pty.create(request).pipe(openPty, socket),
+      connectPty: (request) => Pty.connect(request).pipe(openPty, socket),
       followSessionCommandLogs: (request) =>
         stream(toolboxStreams.followSessionCommandLogs(request)),
       followEntrypointLogs: () => stream(toolboxStreams.followEntrypointLogs()),

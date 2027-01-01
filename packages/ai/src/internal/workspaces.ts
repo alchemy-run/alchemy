@@ -42,7 +42,7 @@ export const workspacesFromMount = <E, R>(
       // its host is granted the storage, not what the sandbox starts from.
       const creator = createdBy === undefined ? undefined : yield* Binding.Host;
       // What fails here is a declaration that failed: the deploy's to report.
-      const bound = Effect.orDie(Effect.provideContext(mount, context));
+      const bound = mount.pipe(Effect.provideContext(context), Effect.orDie);
       return {
         mount: Effect.map(
           creator === undefined ? bound : bound.pipe(Binding.withHost(creator)),

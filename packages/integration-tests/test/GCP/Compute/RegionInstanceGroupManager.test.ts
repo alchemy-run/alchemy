@@ -157,7 +157,7 @@ test.provider(
       });
       expect(replacedFetched.baseInstanceName).toEqual("app");
       expect(replacedFetched.description).toContain("replaced mig");
-      expect(replacedFetched.id).toEqual(replaced.manager.managerId);
+      expect(String(replacedFetched.id)).toEqual(replaced.manager.managerId);
 
       yield* stack.destroy();
 

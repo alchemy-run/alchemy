@@ -99,8 +99,8 @@ export const make = (
 
   /** A stream of the code, as one the library runs. */
   const real = (timeline: Timeline.Timeline, self: Flow): Real =>
-    Stream.fromPull(
-      Effect.map(Timeline.real(timeline, self.open), (pull) => {
+    Timeline.real(timeline, self.open).pipe(
+      Effect.map((pull) => {
         const next: Effect.Effect<readonly [V, ...Array<V>], Held | Cause.Done> = Effect.flatMap(
           Timeline.real(timeline, pull),
           (chunk) =>
@@ -112,6 +112,7 @@ export const make = (
         );
         return next;
       }),
+      Stream.fromPull,
     );
 
   /** A stream the library made, as one of the code: opened in the scope of whatever runs it. */
@@ -125,17 +126,16 @@ export const make = (
     open: Effect.gen(function* () {
       // A stream is opened in a scope: each that runs one gives it one, or turns the code down first.
       const scope = Option.getOrThrow(yield* Effect.serviceOption(Scope.Scope));
-      const pull = yield* Effect.provideService(Stream.toPull(made), Scope.Scope, scope);
+      const pull = yield* made.pipe(Stream.toPull, Effect.provideService(Scope.Scope, scope));
       return Timeline.back(
         timeline,
         Timeline.waiting(
           timeline,
           "waits for a stream that gives nothing more and does not end",
           site,
-          Effect.catchCauseIf(
-            Effect.map(pull, (chunk): ReadonlyArray<V> | undefined => chunk.map(give)),
-            Pull.isDoneCause,
-            () => Effect.succeed(undefined),
+          pull.pipe(
+            Effect.map((chunk): ReadonlyArray<V> | undefined => chunk.map(give)),
+            Effect.catchCauseIf(Pull.isDoneCause, () => Effect.succeed(undefined)),
           ),
         ),
         (chunk) => chunk,
@@ -455,14 +455,13 @@ export const make = (
                     Stream.flatMap(
                       real(timeline, self),
                       (item) =>
-                        Stream.unwrap(
-                          Effect.flatMap(
-                            Timeline.real(timeline, host.call(f, [item], site)),
-                            (inner) =>
-                              isFlow(inner)
-                                ? Effect.succeed(real(timeline, inner))
-                                : Timeline.real(timeline, wrongArguments(site, "Stream.flatMap")),
+                        Timeline.real(timeline, host.call(f, [item], site)).pipe(
+                          Effect.flatMap((inner) =>
+                            isFlow(inner)
+                              ? Effect.succeed(real(timeline, inner))
+                              : Timeline.real(timeline, wrongArguments(site, "Stream.flatMap")),
                           ),
+                          Stream.unwrap,
                         ),
                       { concurrency },
                     ),
@@ -502,11 +501,11 @@ export const make = (
       tools.effectOf(timeline, v, site) ?? wrong();
     /** A stream the code gives, or one a function of the code gives. */
     const sub = (v: V | undefined): Real =>
-      isFlow(v) ? real(timeline, v) : Stream.unwrap(Effect.as(wrong<never>(), Stream.empty));
+      isFlow(v) ? real(timeline, v) : wrong<never>().pipe(Effect.as(Stream.empty), Stream.unwrap);
     const inner =
       (f: V | undefined) =>
       (...args: ReadonlyArray<V>): Real =>
-        Stream.unwrap(Effect.map(fn(f)(...args), sub));
+        fn(f)(...args).pipe(Effect.map(sub), Stream.unwrap);
     const cause = (failed: Cause.Cause<unknown>): Effect.Effect<V, Held> =>
       // A failure is an exit that holds its cause.
       Effect.map(
@@ -637,38 +636,47 @@ export const make = (
     ),
     "effect/Stream:catchCause": lift("Stream.catchCause", (to, self, [f]) =>
       Stream.catchCause(self, (cause) =>
-        Stream.unwrap(Effect.map(to.cause(cause), (held) => to.inner(f)(held))),
+        to.cause(cause).pipe(
+          Effect.map((held) => to.inner(f)(held)),
+          Stream.unwrap,
+        ),
       ),
     ),
     "effect/Stream:catchCauseIf": lift("Stream.catchCauseIf", (to, self, [test, f]) =>
       Stream.catchCause(self, (cause) =>
-        Stream.unwrap(
-          Effect.flatMap(to.cause(cause), (held) =>
+        to.cause(cause).pipe(
+          Effect.flatMap((held) =>
             Effect.map(to.test(test)(held), (holds): Stream.Stream<V, unknown> =>
               holds ? to.inner(f)(held) : Stream.failCause(cause),
             ),
           ),
+          Stream.unwrap,
         ),
       ),
     ),
     "effect/Stream:ignore": lift("Stream.ignore", (_, self) => Stream.ignore(self)),
     "effect/Stream:ignoreCause": lift("Stream.ignoreCause", (to, self) =>
-      Stream.catchCause(self, (cause) => Stream.unwrap(Effect.as(to.cause(cause), Stream.empty))),
+      Stream.catchCause(self, (cause) =>
+        to.cause(cause).pipe(Effect.as(Stream.empty), Stream.unwrap),
+      ),
     ),
     "effect/Stream:mapBoth": lift("Stream.mapBoth", (to, self, [given]) =>
-      Stream.mapEffect(
-        Stream.catch(self, (error) => {
+      self.pipe(
+        Stream.catch((error) => {
           const mapped = failed(to.fn(field(given, "onError")))(error);
-          return Stream.unwrap(Effect.map(mapped, failing));
+          return mapped.pipe(Effect.map(failing), Stream.unwrap);
         }),
-        (item) => to.fn(field(given, "onElement"))(item),
+        Stream.mapEffect((item) => to.fn(field(given, "onElement"))(item)),
       ),
     ),
     "effect/Stream:result": lift("Stream.result", (_, self) =>
-      Stream.map(Stream.result(self), (result) =>
-        Result.isSuccess(result)
-          ? Brands.success(result.success)
-          : failed(Brands.failure)(result.failure),
+      self.pipe(
+        Stream.result,
+        Stream.map((result) =>
+          Result.isSuccess(result)
+            ? Brands.success(result.success)
+            : failed(Brands.failure)(result.failure),
+        ),
       ),
     ),
     "effect/Stream:flatten": lift("Stream.flatten", (to, self, [given]) =>
@@ -681,13 +689,15 @@ export const make = (
       ),
     ),
     "effect/Stream:flattenIterable": lift("Stream.flattenIterable", (to, self) =>
-      Stream.flattenIterable(
-        Stream.mapEffect(self, (item) => to.read(tools.items(to.name, item, to.site))),
+      self.pipe(
+        Stream.mapEffect((item) => to.read(tools.items(to.name, item, to.site))),
+        Stream.flattenIterable,
       ),
     ),
     "effect/Stream:flattenArray": lift("Stream.flattenArray", (to, self) =>
-      Stream.flattenIterable(
-        Stream.mapEffect(self, (item) => to.read(tools.items(to.name, item, to.site))),
+      self.pipe(
+        Stream.mapEffect((item) => to.read(tools.items(to.name, item, to.site))),
+        Stream.flattenIterable,
       ),
     ),
     "effect/Stream:switchMap": lift("Stream.switchMap", (to, self, [f, given]) =>
@@ -695,35 +705,41 @@ export const make = (
     ),
     "effect/Stream:forever": lift("Stream.forever", (_, self) => Stream.forever(self)),
     "effect/Stream:scanEffect": lift("Stream.scanEffect", (to, self, [initial, f]) =>
-      Stream.unwrap(
-        Effect.map(to.fn(initial)(), (first) =>
-          Stream.scanEffect(
-            self,
-            () => first,
-            (state, item) => to.fn(f)(state, item),
+      to
+        .fn(initial)()
+        .pipe(
+          Effect.map((first) =>
+            Stream.scanEffect(
+              self,
+              () => first,
+              (state, item) => to.fn(f)(state, item),
+            ),
           ),
+          Stream.unwrap,
         ),
-      ),
     ),
     "effect/Stream:mapAccumEffect": lift("Stream.mapAccumEffect", (to, self, [initial, f]) =>
-      Stream.unwrap(
-        Effect.map(to.fn(initial)(), (first) =>
-          Stream.mapAccumEffect(
-            self,
-            () => first,
-            (state: V, item) =>
-              Effect.flatMap(
-                to.fn(f)(state, item),
-                Effect.fn(function* (pair) {
-                  const [next, out] = yield* to.read(tools.items(to.name, pair, to.site));
-                  const values = yield* to.read(tools.items(to.name, out, to.site));
-                  // A pair whose second is an array has a first before it.
-                  return [next!, values] as const;
-                }),
-              ),
+      to
+        .fn(initial)()
+        .pipe(
+          Effect.map((first) =>
+            Stream.mapAccumEffect(
+              self,
+              () => first,
+              (state: V, item) =>
+                Effect.flatMap(
+                  to.fn(f)(state, item),
+                  Effect.fn(function* (pair) {
+                    const [next, out] = yield* to.read(tools.items(to.name, pair, to.site));
+                    const values = yield* to.read(tools.items(to.name, out, to.site));
+                    // A pair whose second is an array has a first before it.
+                    return [next!, values] as const;
+                  }),
+                ),
+            ),
           ),
+          Stream.unwrap,
         ),
-      ),
     ),
     "effect/Stream:takeWhileEffect": lift("Stream.takeWhileEffect", (to, self, [f]) =>
       Stream.takeWhileEffect(self, (item, index) => to.test(f)(item, Value.num(index))),
@@ -771,7 +787,7 @@ export const make = (
       const held = tools.scheduleOf(given);
       return held
         ? Stream.repeatElements(self, held)
-        : Stream.unwrap(Effect.as(to.wrong<never>(), Stream.empty));
+        : to.wrong<never>().pipe(Effect.as(Stream.empty), Stream.unwrap);
     }),
     "effect/Stream:timeoutOrElse": on("Stream.timeoutOrElse", (timeline, self, [given], site) =>
       Effect.map(tools.written("Stream.timeoutOrElse", field(given, "duration"), site), (time) => {
@@ -805,15 +821,21 @@ export const make = (
       Stream.mergeRight(self, that),
     ),
     "effect/Stream:cross": lift2("Stream.cross", (_, self, that) =>
-      Stream.map(Stream.cross(self, that), ([left, right]): V => arr([left, right])),
+      self.pipe(
+        Stream.cross(that),
+        Stream.map(([left, right]): V => arr([left, right])),
+      ),
     ),
     "effect/Stream:crossWith": lift2("Stream.crossWith", (to, self, that, [f]) =>
-      Stream.mapEffect(Stream.cross(self, that), ([left, right]) => to.fn(f)(left, right)),
+      self.pipe(
+        Stream.cross(that),
+        Stream.mapEffect(([left, right]) => to.fn(f)(left, right)),
+      ),
     ),
     "effect/Stream:bindTo": lift("Stream.bindTo", (to, self, [name]) =>
       name?._tag === "Str"
         ? Stream.map(self, (item): V => Value.obj({ [name.value]: item }))
-        : Stream.unwrap(Effect.as(to.wrong<never>(), Stream.empty)),
+        : to.wrong<never>().pipe(Effect.as(Stream.empty), Stream.unwrap),
     ),
     "effect/Stream:bind": lift("Stream.bind", (to, self, [name, f, given]) =>
       name?._tag === "Str"
@@ -825,7 +847,7 @@ export const make = (
               ),
             readOptions(given),
           )
-        : Stream.unwrap(Effect.as(to.wrong<never>(), Stream.empty)),
+        : to.wrong<never>().pipe(Effect.as(Stream.empty), Stream.unwrap),
     ),
     "effect/Stream:let": lift("Stream.let", (to, self, [name, f]) =>
       name?._tag === "Str"
@@ -834,7 +856,7 @@ export const make = (
               Value.obj({ ...(item._tag === "Obj" ? item.fields : {}), [name.value]: made }),
             ),
           )
-        : Stream.unwrap(Effect.as(to.wrong<never>(), Stream.empty)),
+        : to.wrong<never>().pipe(Effect.as(Stream.empty), Stream.unwrap),
     ),
     "effect/Stream:fromEffectDrain": source("Stream.fromEffectDrain", (to, [effect]) =>
       Stream.fromEffectDrain(to.eff(effect)),
@@ -848,36 +870,34 @@ export const make = (
         const held = tools.scheduleOf(given);
         return held
           ? Stream.fromEffectSchedule(to.eff(effect), held)
-          : Stream.unwrap(Effect.as(to.wrong<never>(), Stream.empty));
+          : to.wrong<never>().pipe(Effect.as(Stream.empty), Stream.unwrap);
       },
     ),
     "effect/Stream:failSync": source("Stream.failSync", (to, [f]) =>
-      Stream.unwrap(Effect.map(to.fn(f)(), failing)),
+      to.fn(f)().pipe(Effect.map(failing), Stream.unwrap),
     ),
     "effect/Stream:fromArrays": source("Stream.fromArrays", (to, args) =>
-      Stream.unwrap(
-        Effect.map(
-          Effect.forEach(args, (each) => to.read(tools.items(to.name, each, to.site))),
-          (all) => Stream.fromIterable(all.flat()),
-        ),
+      Effect.forEach(args, (each) => to.read(tools.items(to.name, each, to.site))).pipe(
+        Effect.map((all) => Stream.fromIterable(all.flat())),
+        Stream.unwrap,
       ),
     ),
     "effect/Stream:runForEachArray": ran_("Stream.runForEachArray", (to, self, [f]) =>
-      Effect.as(
-        Stream.runForEachArray(self, (chunk) => to.fn(f)(arr(chunk))),
-        Value.undef,
+      self.pipe(
+        Stream.runForEachArray((chunk) => to.fn(f)(arr(chunk))),
+        Effect.as(Value.undef),
       ),
     ),
     "effect/Stream:runIntoQueue": ran_("Stream.runIntoQueue", (to, self, [queue]) => {
       const held = tools.heldOf<Queue.Queue<V, Held | Cause.Done>>("Queue", queue);
-      return held ? Effect.as(Stream.runIntoQueue(self, held), Value.undef) : to.wrong<V>();
+      return held ? self.pipe(Stream.runIntoQueue(held), Effect.as(Value.undef)) : to.wrong<V>();
     }),
   });
 
   // ---- Yet more of `Stream`.
 
   const wrongStream = (to: Handing): Stream.Stream<never, Held> =>
-    Stream.unwrap(Effect.as(to.wrong<never>(), Stream.empty));
+    to.wrong<never>().pipe(Effect.as(Stream.empty), Stream.unwrap);
   /** A function of the code, called for what it gives: an effect it gives is a value, and is not run. */
   const straight =
     (to: Handing, f: V | undefined) =>
@@ -949,24 +969,37 @@ export const make = (
       Stream.zipRight(self, that),
     ),
     "effect/Stream:zipFlatten": lift2("Stream.zipFlatten", (to, self, that) =>
-      Stream.mapEffect(Stream.zip(self, that), ([left, right]) =>
-        Effect.map(to.read(tools.items(to.name, left, to.site)), (all): V => arr([...all, right])),
+      self.pipe(
+        Stream.zip(that),
+        Stream.mapEffect(([left, right]) =>
+          Effect.map(to.read(tools.items(to.name, left, to.site)), (all): V =>
+            arr([...all, right]),
+          ),
+        ),
       ),
     ),
     "effect/Stream:zipWithNext": lift("Stream.zipWithNext", (_, self) =>
-      Stream.map(Stream.zipWithNext(self), ([item, next]): V => arr([item, option(next)])),
+      self.pipe(
+        Stream.zipWithNext,
+        Stream.map(([item, next]): V => arr([item, option(next)])),
+      ),
     ),
     "effect/Stream:zipWithPrevious": lift("Stream.zipWithPrevious", (_, self) =>
-      Stream.map(Stream.zipWithPrevious(self), ([before, item]): V => arr([option(before), item])),
+      self.pipe(
+        Stream.zipWithPrevious,
+        Stream.map(([before, item]): V => arr([option(before), item])),
+      ),
     ),
     "effect/Stream:zipWithPreviousAndNext": lift("Stream.zipWithPreviousAndNext", (_, self) =>
-      Stream.map(Stream.zipWithPreviousAndNext(self), ([before, item, next]): V =>
-        arr([option(before), item, option(next)]),
+      self.pipe(
+        Stream.zipWithPreviousAndNext,
+        Stream.map(([before, item, next]): V => arr([option(before), item, option(next)])),
       ),
     ),
     "effect/Stream:zipLatestWith": lift2("Stream.zipLatestWith", (to, self, that, [f]) =>
-      Stream.mapEffect(Stream.zipLatest(self, that), ([left, right]) =>
-        straight(to, f)(left, right),
+      self.pipe(
+        Stream.zipLatest(that),
+        Stream.mapEffect(([left, right]) => straight(to, f)(left, right)),
       ),
     ),
     "effect/Stream:zipLatestAll": source("Stream.zipLatestAll", (to, args) =>
@@ -995,11 +1028,12 @@ export const make = (
       return held ? Stream.failCause(held) : wrongStream(to);
     }),
     "effect/Stream:failCauseSync": source("Stream.failCauseSync", (to, [f]) =>
-      Stream.unwrap(
-        Effect.map(straight(to, f)(), (cause) => {
+      straight(to, f)().pipe(
+        Effect.map((cause) => {
           const held = tools.realCause(cause);
           return held ? Stream.failCause(held) : wrongStream(to);
         }),
+        Stream.unwrap,
       ),
     ),
     "effect/Stream:catchDefect": lift("Stream.catchDefect", (to, self, [f]) =>
@@ -1028,8 +1062,8 @@ export const make = (
     ),
     "effect/Stream:mapAccumArray": lift("Stream.mapAccumArray", (to, self, [initial, f, given]) =>
       unset(given)
-        ? Stream.unwrap(
-            Effect.map(straight(to, initial)(), (first) =>
+        ? straight(to, initial)().pipe(
+            Effect.map((first) =>
               Stream.mapAccumArrayEffect(
                 self,
                 () => first,
@@ -1037,6 +1071,7 @@ export const make = (
                   Effect.flatMap(straight(to, f)(state, arr(chunk)), (pair) => stepped(to, pair)),
               ),
             ),
+            Stream.unwrap,
           )
         : wrongStream(to),
     ),
@@ -1044,8 +1079,8 @@ export const make = (
       "Stream.mapAccumArrayEffect",
       (to, self, [initial, f, given]) =>
         unset(given)
-          ? Stream.unwrap(
-              Effect.map(straight(to, initial)(), (first) =>
+          ? straight(to, initial)().pipe(
+              Effect.map((first) =>
                 Stream.mapAccumArrayEffect(
                   self,
                   () => first,
@@ -1053,6 +1088,7 @@ export const make = (
                     Effect.flatMap(to.fn(f)(state, arr(chunk)), (pair) => stepped(to, pair)),
                 ),
               ),
+              Stream.unwrap,
             )
           : wrongStream(to),
     ),
@@ -1067,8 +1103,13 @@ export const make = (
       Stream.drainFork(self, that),
     ),
     "effect/Stream:mergeResult": lift2("Stream.mergeResult", (_, self, that) =>
-      Stream.map(Stream.mergeResult(self, that), (result) =>
-        Result.isSuccess(result) ? Brands.success(result.success) : Brands.failure(result.failure),
+      self.pipe(
+        Stream.mergeResult(that),
+        Stream.map((result) =>
+          Result.isSuccess(result)
+            ? Brands.success(result.success)
+            : Brands.failure(result.failure),
+        ),
       ),
     ),
     "effect/Stream:scoped": lift("Stream.scoped", (_, self) => Stream.scoped(self)),
@@ -1080,10 +1121,16 @@ export const make = (
       ),
     ),
     "effect/Stream:accumulate": lift("Stream.accumulate", (_, self) =>
-      Stream.map(Stream.accumulate(self), (all): V => arr([...all])),
+      self.pipe(
+        Stream.accumulate,
+        Stream.map((all): V => arr([...all])),
+      ),
     ),
     "effect/Stream:collect": lift("Stream.collect", (_, self) =>
-      Stream.map(Stream.collect(self), (all): V => arr([...all])),
+      self.pipe(
+        Stream.collect,
+        Stream.map((all): V => arr([...all])),
+      ),
     ),
     "effect/Stream:bindEffect": lift("Stream.bindEffect", (to, self, [name, f, given]) =>
       name?._tag === "Str"
@@ -1140,28 +1187,35 @@ export const make = (
     "effect/Stream:runIntoPubSub": ran_("Stream.runIntoPubSub", (to, self, [pubsub, given]) => {
       const held = tools.heldOf<PubSub.PubSub<V>>("PubSub", pubsub);
       return held
-        ? Effect.as(Stream.runIntoPubSub(self, held, readOptions(given)), Value.undef)
+        ? self.pipe(Stream.runIntoPubSub(held, readOptions(given)), Effect.as(Value.undef))
         : to.wrong<V>();
     }),
     "effect/Stream:toQueue": scoped_("Stream.toQueue", (to, self, [given]) => {
       const options = readOptions<never>(given);
       return options
-        ? Effect.map(Stream.toQueue(self, options), (queue) => tools.wrap("Queue", queue))
+        ? self.pipe(
+            Stream.toQueue(options),
+            Effect.map((queue) => tools.wrap("Queue", queue)),
+          )
         : to.wrong<V>();
     }),
     "effect/Stream:toPubSub": scoped_("Stream.toPubSub", (to, self, [given]) => {
       const options = readOptions<never>(given);
       return options
-        ? Effect.map(Stream.toPubSub(self, options), (pubsub) => tools.wrap("PubSub", pubsub))
+        ? self.pipe(
+            Stream.toPubSub(options),
+            Effect.map((pubsub) => tools.wrap("PubSub", pubsub)),
+          )
         : to.wrong<V>();
     }),
     "effect/Stream:broadcastN": scoped_("Stream.broadcastN", (to, self, [given]) => {
       const options = readOptions<never>(given);
       return options
-        ? Effect.map(
-            Stream.broadcastN(self, options),
-            (all: ReadonlyArray<Stream.Stream<V, unknown>>): V =>
+        ? self.pipe(
+            Stream.broadcastN(options),
+            Effect.map((all: ReadonlyArray<Stream.Stream<V, unknown>>): V =>
               arr(all.map((each) => flow(to.timeline, each, to.site, same))),
+            ),
           )
         : to.wrong<V>();
     }),
@@ -1178,9 +1232,12 @@ export const make = (
     );
   };
   const passes = (to: Handing, filter: V | undefined) => (item: V) =>
-    Effect.map(
-      Effect.flatMap(straight(to, filter)(item), (made) => sorted(to, made)),
-      Result.isSuccess,
+    straight(
+      to,
+      filter,
+    )(item).pipe(
+      Effect.flatMap((made) => sorted(to, made)),
+      Effect.map(Result.isSuccess),
     );
   const parted = (
     name: string,
@@ -1224,14 +1281,16 @@ export const make = (
       Stream.catch(
         self,
         failed((rejection) =>
-          Stream.unwrap(
-            Effect.map(
-              Effect.flatMap(straight(to, filter)(rejection), (made) => sorted(to, made)),
-              (made): Stream.Stream<V, unknown> => {
-                if (Result.isSuccess(made)) return to.inner(f)(made.success);
-                return unset(orElse) ? failing(made.failure) : to.inner(orElse)(made.failure);
-              },
-            ),
+          straight(
+            to,
+            filter,
+          )(rejection).pipe(
+            Effect.flatMap((made) => sorted(to, made)),
+            Effect.map((made): Stream.Stream<V, unknown> => {
+              if (Result.isSuccess(made)) return to.inner(f)(made.success);
+              return unset(orElse) ? failing(made.failure) : to.inner(orElse)(made.failure);
+            }),
+            Stream.unwrap,
           ),
         ),
       ),
@@ -1359,22 +1418,28 @@ export const make = (
     "effect/Stream:fromIterableEffectRepeat": source(
       "Stream.fromIterableEffectRepeat",
       (to, [effect]) =>
-        Stream.fromIterableEffectRepeat(
-          Effect.flatMap(to.eff(effect), (given) => to.read(tools.items(to.name, given, to.site))),
+        to.eff(effect).pipe(
+          Effect.flatMap((given) => to.read(tools.items(to.name, given, to.site))),
+          Stream.fromIterableEffectRepeat,
         ),
     ),
     "effect/Stream:catchCauseFilter": lift("Stream.catchCauseFilter", (to, self, [filter, f]) =>
       Stream.catchCause(self, (cause) =>
-        Stream.unwrap(
-          Effect.flatMap(to.cause(cause), (held) =>
-            Effect.map(
-              Effect.flatMap(straight(to, filter)(held), (made) => sorted(to, made)),
-              (made): Stream.Stream<V, unknown> =>
+        to.cause(cause).pipe(
+          Effect.flatMap((held) =>
+            straight(
+              to,
+              filter,
+            )(held).pipe(
+              Effect.flatMap((made) => sorted(to, made)),
+              Effect.map((made): Stream.Stream<V, unknown> =>
                 Result.isSuccess(made)
                   ? to.inner(f)(made.success, held)
                   : Stream.failCause(tools.realCause(made.failure) ?? cause),
+              ),
             ),
           ),
+          Stream.unwrap,
         ),
       ),
     ),
@@ -1446,16 +1511,14 @@ export const make = (
       isFlow(self) && f
         ? Effect.succeed<V>({
             _tag: "Stream",
-            open: Effect.flatMap(
-              Effect.flatMap(
-                Effect.suspend(() => host.call(f, [wiring.context()], site)),
-                (made_) => wiring.provides("Stream.updateContext", made_, site),
-              ),
-              (held) =>
+            open: Effect.suspend(() => host.call(f, [wiring.context()], site)).pipe(
+              Effect.flatMap((made_) => wiring.provides("Stream.updateContext", made_, site)),
+              Effect.flatMap((held) =>
                 wiring.replacing(
                   held,
                   Effect.map(self.open, (pull) => wiring.replacing(held, pull)),
                 ),
+              ),
             ),
           })
         : wrongArguments(site, "Stream.updateContext"),
@@ -1518,7 +1581,11 @@ export const make = (
     },
     // Text as bytes, and bytes as text, as the library's own encoder and decoder make them.
     "effect/Stream:encodeText": lift("Stream.encodeText", (to, self) =>
-      Stream.map(Stream.encodeText(Stream.mapEffect(self, (item) => textOf(to, item))), bytes),
+      self.pipe(
+        Stream.mapEffect((item) => textOf(to, item)),
+        Stream.encodeText,
+        Stream.map(bytes),
+      ),
     ),
     "effect/Stream:decodeText": lift("Stream.decodeText", (to, self, [given]) => {
       const options = readOptions<{ readonly encoding?: string }>(given);
@@ -1533,35 +1600,40 @@ export const make = (
     "effect/Stream:limitBytes": lift("Stream.limitBytes", (to, self, [size, onLimit]) => {
       const limit = tools.plainOf(size);
       return typeof limit === "number" || typeof limit === "bigint" || typeof limit === "string"
-        ? Stream.map(
-            Stream.limitBytes(
-              Stream.mapEffect(self, (item) => bytesIn(to, item)),
-              limit as number,
-              () => Stream.mapEffect(to.inner(onLimit)(), (item) => bytesIn(to, item)),
+        ? self.pipe(
+            Stream.mapEffect((item) => bytesIn(to, item)),
+            Stream.limitBytes(limit as number, () =>
+              Stream.mapEffect(to.inner(onLimit)(), (item) => bytesIn(to, item)),
             ),
-            bytes,
+            Stream.map(bytes),
           )
-        : Stream.unwrap(Effect.as(to.wrong<never>(), Stream.empty));
+        : to.wrong<never>().pipe(Effect.as(Stream.empty), Stream.unwrap);
     }),
     "effect/Stream:mkUint8Array": ran_("Stream.mkUint8Array", (to, self) =>
-      Effect.map(Stream.mkUint8Array(Stream.mapEffect(self, (item) => bytesIn(to, item))), bytes),
+      self.pipe(
+        Stream.mapEffect((item) => bytesIn(to, item)),
+        Stream.mkUint8Array,
+        Effect.map(bytes),
+      ),
     ),
     "effect/Stream:mkArrayBuffer": ran_("Stream.mkArrayBuffer", (to, self) =>
-      Effect.map(
-        Stream.mkArrayBuffer(Stream.mapEffect(self, (item) => bytesIn(to, item))),
-        (buffer): V => ({ _tag: "Host", value: buffer, name: "ArrayBuffer" }),
+      self.pipe(
+        Stream.mapEffect((item) => bytesIn(to, item)),
+        Stream.mkArrayBuffer,
+        Effect.map((buffer): V => ({ _tag: "Host", value: buffer, name: "ArrayBuffer" })),
       ),
     ),
     "effect/Stream:splitLines": lift("Stream.splitLines", (to, self) =>
-      Stream.map(Stream.splitLines(Stream.mapEffect(self, (item) => textOf(to, item))), (line): V =>
-        Value.str(line),
+      self.pipe(
+        Stream.mapEffect((item) => textOf(to, item)),
+        Stream.splitLines,
+        Stream.map((line): V => Value.str(line)),
       ),
     ),
     // The key and the value of each item, from an effect of the code: a stream for each key.
     "effect/Stream:groupBy": lift("Stream.groupBy", (to, self, [f, given]) =>
-      Stream.map(
+      self.pipe(
         Stream.groupBy(
-          self,
           (item) =>
             Effect.flatMap(to.fn(f)(item), (pair) =>
               Effect.flatMap(to.read(tools.items(to.name, pair, to.site)), ([key, value]) =>
@@ -1573,23 +1645,23 @@ export const make = (
             ),
           readOptions(given),
         ),
-        ([key, group]): V => arr([keyed(key), flow(to.timeline, group, to.site, same)]),
+        Stream.map(([key, group]): V => arr([keyed(key), flow(to.timeline, group, to.site, same)])),
       ),
     ),
     // A stream of each key, and a stream of the items that have it.
     "effect/Stream:groupByKey": lift("Stream.groupByKey", (to, self, [f, given]) =>
-      Stream.map(
-        Stream.groupByKey(
-          Stream.mapEffect(self, (item) =>
-            Effect.map(
-              Effect.flatMap(straight(to, f)(item), (key) => keyOf(to, key)),
-              (key) => [key, item] as const,
-            ),
+      self.pipe(
+        Stream.mapEffect((item) =>
+          straight(
+            to,
+            f,
+          )(item).pipe(
+            Effect.flatMap((key) => keyOf(to, key)),
+            Effect.map((key) => [key, item] as const),
           ),
-          ([key]) => key,
-          readOptions(given),
         ),
-        ([key, group]): V =>
+        Stream.groupByKey(([key]) => key, readOptions(given)),
+        Stream.map(([key, group]): V =>
           arr([
             keyed(key),
             flow(
@@ -1599,6 +1671,7 @@ export const make = (
               same,
             ),
           ]),
+        ),
       ),
     ),
   });

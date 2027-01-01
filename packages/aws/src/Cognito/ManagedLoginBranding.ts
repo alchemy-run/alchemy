@@ -274,7 +274,10 @@ export const ManagedLoginBrandingProvider = () =>
             observed = yield* cip
               .createManagedLoginBranding({
                 UserPoolId: userPoolId,
-                ClientId: clientId,
+                // Distilled types this as `Redacted` or `string` by version; every version accepts a string.
+                ClientId: Redacted.value(
+                  clientId,
+                ) as unknown as cip.CreateManagedLoginBrandingRequest["ClientId"],
                 UseCognitoProvidedValues: useProvided,
                 Settings: news.settings,
                 Assets: toWireAssets(news.assets),

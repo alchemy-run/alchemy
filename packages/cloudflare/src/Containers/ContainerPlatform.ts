@@ -2,6 +2,7 @@ import { HttpServer, type HttpEffect } from "alchemy/Http";
 import * as Output from "alchemy/Output";
 import { Platform } from "alchemy/Platform";
 import { serveRpc } from "alchemy/Rpc";
+import { captureServices } from "alchemy/Runtime/CaptureServices";
 import type { ProcessContext } from "alchemy/Runtime/ServerHost";
 import { envStrings, packEnvValueKeepRedacted, readEnvValue } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -166,8 +167,8 @@ export const ContainerPlatform: Platform<
           }),
         get: <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>,
         run: ((effect: Effect.Effect<void, never, any>) =>
-          Effect.sync(() => {
-            runners.push(effect);
+          Effect.map(captureServices(), (services) => {
+            runners.push(Effect.provide(effect, services));
           })) as unknown as ProcessContext["run"],
         serve,
         exports: Effect.sync(() => ({

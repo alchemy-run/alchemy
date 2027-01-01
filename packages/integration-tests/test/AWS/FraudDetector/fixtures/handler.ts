@@ -141,8 +141,8 @@ export default FraudDetectorTestFunction.make(
             eventTimestamp: new Date().toISOString(),
             entities: [
               {
-                entityType: resolvedEntityTypeName,
-                entityId: body.entityId ?? "cust-1",
+                entityType: Redacted.make(resolvedEntityTypeName),
+                entityId: Redacted.make(body.entityId ?? "cust-1"),
               },
             ],
             eventVariables: {
@@ -171,8 +171,8 @@ export default FraudDetectorTestFunction.make(
             eventTimestamp: new Date().toISOString(),
             entities: [
               {
-                entityType: yield* entityTypeName,
-                entityId: body.entityId ?? "cust-1",
+                entityType: Redacted.make(yield* entityTypeName),
+                entityId: Redacted.make(body.entityId ?? "cust-1"),
               },
             ],
             eventVariables: {

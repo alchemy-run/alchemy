@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { listLocations } from "./names.ts";
@@ -203,13 +204,13 @@ const toAttrs = (schedule: aiplatform.GoogleCloudAiplatformV1Schedule, project: 
     cron: schedule.cron,
     state: schedule.state,
     paused: schedule.state === "PAUSED",
-    maxConcurrentRunCount: schedule.maxConcurrentRunCount,
-    maxConcurrentActiveRunCount: schedule.maxConcurrentActiveRunCount,
-    maxRunCount: schedule.maxRunCount,
+    maxConcurrentRunCount: int64Strings(schedule.maxConcurrentRunCount),
+    maxConcurrentActiveRunCount: int64Strings(schedule.maxConcurrentActiveRunCount),
+    maxRunCount: int64Strings(schedule.maxRunCount),
     startTime: schedule.startTime,
     endTime: schedule.endTime,
     allowQueueing: schedule.allowQueueing === true,
-    startedRunCount: schedule.startedRunCount,
+    startedRunCount: int64Strings(schedule.startedRunCount),
     nextRunTime: schedule.nextRunTime,
     createTime: schedule.createTime,
     updateTime: schedule.updateTime,
@@ -344,9 +345,9 @@ export const ScheduleProvider = () =>
           .createProjectsLocationsSchedules({
             displayName,
             cron: news.cron,
-            maxConcurrentRunCount,
-            maxConcurrentActiveRunCount: news.maxConcurrentActiveRunCount,
-            maxRunCount: news.maxRunCount,
+            maxConcurrentRunCount: int64Input(maxConcurrentRunCount),
+            maxConcurrentActiveRunCount: int64Input(news.maxConcurrentActiveRunCount),
+            maxRunCount: int64Input(news.maxRunCount),
             startTime: news.startTime,
             endTime: news.endTime,
             allowQueueing: news.allowQueueing === true ? true : undefined,
@@ -378,10 +379,12 @@ export const ScheduleProvider = () =>
       const name = current.name ?? "";
       const cronChanged = (current.cron ?? "") !== news.cron;
       const displayChanged = (current.displayName ?? "") !== displayName;
-      const concurrentChanged = (current.maxConcurrentRunCount ?? "") !== maxConcurrentRunCount;
+      const concurrentChanged =
+        (int64Strings(current.maxConcurrentRunCount) ?? "") !== maxConcurrentRunCount;
       const activeChanged =
-        (current.maxConcurrentActiveRunCount ?? "") !== (news.maxConcurrentActiveRunCount ?? "");
-      const maxRunChanged = (current.maxRunCount ?? "") !== (news.maxRunCount ?? "");
+        (int64Strings(current.maxConcurrentActiveRunCount) ?? "") !==
+        (news.maxConcurrentActiveRunCount ?? "");
+      const maxRunChanged = (int64Strings(current.maxRunCount) ?? "") !== (news.maxRunCount ?? "");
       const startChanged = (current.startTime ?? "") !== (news.startTime ?? "");
       const endChanged = (current.endTime ?? "") !== (news.endTime ?? "");
       const queueChanged = (current.allowQueueing === true) !== (news.allowQueueing === true);
@@ -399,9 +402,9 @@ export const ScheduleProvider = () =>
         current = yield* aiplatform.patchProjectsLocationsSchedules({
           displayName,
           cron: news.cron,
-          maxConcurrentRunCount,
-          maxConcurrentActiveRunCount: news.maxConcurrentActiveRunCount,
-          maxRunCount: news.maxRunCount,
+          maxConcurrentRunCount: int64Input(maxConcurrentRunCount),
+          maxConcurrentActiveRunCount: int64Input(news.maxConcurrentActiveRunCount),
+          maxRunCount: int64Input(news.maxRunCount),
           startTime: news.startTime,
           endTime: news.endTime,
           allowQueueing: news.allowQueueing === true,

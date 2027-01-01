@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -296,7 +297,9 @@ const initializeParamsOf = (
     diskType: disk.diskType,
     diskName: disk.diskName,
     labels: disk.labels,
-    diskSizeGb: disk.diskSizeGb !== undefined ? String(disk.diskSizeGb) : undefined,
+    diskSizeGb: int64Input(
+      disk.diskSizeGb !== undefined ? int64Input(String(disk.diskSizeGb)) : undefined,
+    ),
   };
 };
 
@@ -364,7 +367,7 @@ const toAttrs = (
   canIpForward: template.properties?.canIpForward === true,
   sourceImage: bootSourceImage(template),
   selfLink: template.selfLink,
-  templateId: template.id,
+  templateId: int64Strings(template.id),
   creationTimestamp: template.creationTimestamp,
 });
 

@@ -118,7 +118,7 @@ const makeSpannerExecutor = Effect.fn(function* (options: {
     Effect.gen(function* () {
       const result = yield* executeBatchDml({
         transaction: { begin: { readWrite: {} } },
-        seqno: "1",
+        seqno: 1n,
         statements: statements.map((sql) => ({ sql })),
         session,
       }).pipe(Effect.mapError(migrationError(`Spanner DML on ${database}`)));

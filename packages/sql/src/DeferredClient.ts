@@ -133,8 +133,8 @@ export const makeDeferredClient = Effect.fn(function* <Client extends SqlClient.
         transformRows,
       ),
     executeStream: (sql, params, transformRows) => {
-      const rows = Stream.unwrap(
-        Effect.map(connected, (real) =>
+      const rows = connected.pipe(
+        Effect.map((real) =>
           real
             .withoutTransforms()
             .unsafe<object>(sql, params)
@@ -143,6 +143,7 @@ export const makeDeferredClient = Effect.fn(function* <Client extends SqlClient.
               Stream.provideService(References.TracerEnabled, false),
             ),
         ),
+        Stream.unwrap,
       );
       return transformRows === undefined
         ? rows
@@ -216,7 +217,11 @@ export const makeDeferredClient = Effect.fn(function* <Client extends SqlClient.
     reactive: <A, Err, Req>(
       keys: Parameters<SqlClient.SqlClient["reactive"]>[0],
       effect: Effect.Effect<A, Err, Req>,
-    ) => Stream.unwrap(Effect.map(reactivity, (instance) => instance.stream(keys, effect))),
+    ) =>
+      reactivity.pipe(
+        Effect.map((instance) => instance.stream(keys, effect)),
+        Stream.unwrap,
+      ),
     reactiveMailbox: <A, Err, Req>(
       keys: Parameters<SqlClient.SqlClient["reactiveMailbox"]>[0],
       effect: Effect.Effect<A, Err, Req>,

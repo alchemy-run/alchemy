@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -288,9 +289,9 @@ const toAttrs = (
     labels: userLabels(dataset.labels),
     description: full.description,
     friendlyName: dataset.friendlyName,
-    defaultTableExpirationMs: full.defaultTableExpirationMs,
-    defaultPartitionExpirationMs: full.defaultPartitionExpirationMs,
-    maxTimeTravelHours: full.maxTimeTravelHours,
+    defaultTableExpirationMs: int64Strings(full.defaultTableExpirationMs),
+    defaultPartitionExpirationMs: int64Strings(full.defaultPartitionExpirationMs),
+    maxTimeTravelHours: int64Strings(full.maxTimeTravelHours),
     storageBillingModel: full.storageBillingModel,
     isCaseInsensitive: full.isCaseInsensitive === true,
     defaultCollation: full.defaultCollation,
@@ -300,8 +301,8 @@ const toAttrs = (
     type: dataset.type,
     selfLink: full.selfLink,
     etag: full.etag,
-    creationTime: full.creationTime,
-    lastModifiedTime: full.lastModifiedTime,
+    creationTime: int64Strings(full.creationTime),
+    lastModifiedTime: int64Strings(full.lastModifiedTime),
   };
 };
 
@@ -404,9 +405,9 @@ export const DatasetProvider = () =>
             labels: desiredLabels,
             description: news.description,
             friendlyName: news.friendlyName,
-            defaultTableExpirationMs: news.defaultTableExpirationMs,
-            defaultPartitionExpirationMs: news.defaultPartitionExpirationMs,
-            maxTimeTravelHours: news.maxTimeTravelHours,
+            defaultTableExpirationMs: int64Input(news.defaultTableExpirationMs),
+            defaultPartitionExpirationMs: int64Input(news.defaultPartitionExpirationMs),
+            maxTimeTravelHours: int64Input(news.maxTimeTravelHours),
             storageBillingModel: news.storageBillingModel,
             isCaseInsensitive: news.isCaseInsensitive === true ? true : undefined,
             defaultCollation: news.defaultCollation,
@@ -440,13 +441,16 @@ export const DatasetProvider = () =>
       const friendlyNameChanged = !sameString(current.friendlyName, news.friendlyName);
       const tableExpirationChanged =
         news.defaultTableExpirationMs !== undefined &&
-        !sameString(current.defaultTableExpirationMs, news.defaultTableExpirationMs);
+        !sameString(int64Strings(current.defaultTableExpirationMs), news.defaultTableExpirationMs);
       const partitionExpirationChanged =
         news.defaultPartitionExpirationMs !== undefined &&
-        !sameString(current.defaultPartitionExpirationMs, news.defaultPartitionExpirationMs);
+        !sameString(
+          int64Strings(current.defaultPartitionExpirationMs),
+          news.defaultPartitionExpirationMs,
+        );
       const timeTravelChanged =
         news.maxTimeTravelHours !== undefined &&
-        !sameString(current.maxTimeTravelHours, news.maxTimeTravelHours);
+        !sameString(int64Strings(current.maxTimeTravelHours), news.maxTimeTravelHours);
       const billingChanged =
         news.storageBillingModel !== undefined &&
         (current.storageBillingModel ?? "") !== news.storageBillingModel;
@@ -490,13 +494,13 @@ export const DatasetProvider = () =>
           body.friendlyName = news.friendlyName ?? "";
         }
         if (tableExpirationChanged) {
-          body.defaultTableExpirationMs = news.defaultTableExpirationMs;
+          body.defaultTableExpirationMs = int64Input(news.defaultTableExpirationMs);
         }
         if (partitionExpirationChanged) {
-          body.defaultPartitionExpirationMs = news.defaultPartitionExpirationMs;
+          body.defaultPartitionExpirationMs = int64Input(news.defaultPartitionExpirationMs);
         }
         if (timeTravelChanged) {
-          body.maxTimeTravelHours = news.maxTimeTravelHours;
+          body.maxTimeTravelHours = int64Input(news.maxTimeTravelHours);
         }
         if (billingChanged) {
           body.storageBillingModel = news.storageBillingModel;

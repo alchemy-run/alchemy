@@ -110,7 +110,7 @@ export const makeFakeManagementApi = (
       fromApiToken({
         apiToken: Redacted.make("fake-service-token"),
         apiBaseUrl: FAKE_API_BASE_URL,
-      }),
+      }).pipe(Layer.orDie),
     ),
     captured,
   };

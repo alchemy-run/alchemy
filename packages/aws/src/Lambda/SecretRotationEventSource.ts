@@ -58,8 +58,8 @@ export const isSecretRotationEvent = (event: any): event is SecretRotationEvent 
 export const SecretRotationEventSource = Layer.effect(
   SecretsManagerRotationEventSource,
   // The impl resolves plan-time services (Permission, RotationSchedule)
-  // whereas RotationEventSourceService erases the requirement channel to
-  // `never`.
+  // whereas RotationEventSourceService only carries the handler's
+  // requirements.
   // @effect-diagnostics-next-line missingEffectContext:off
   Effect.gen(function* () {
     // this layer can only be used in a Lambda Function

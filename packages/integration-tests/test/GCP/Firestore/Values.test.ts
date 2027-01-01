@@ -64,10 +64,10 @@ describe("Values codec", () => {
     Effect.sync(() => {
       expect(encodeFields(sample)).toEqual({
         str: { stringValue: "hello" },
-        int: { integerValue: "42" },
-        negative: { integerValue: "-7" },
+        int: { integerValue: 42n },
+        negative: { integerValue: -7n },
         double: { doubleValue: 3.5 },
-        big: { integerValue: "9007199254740993" },
+        big: { integerValue: 9007199254740993n },
         yes: { booleanValue: true },
         no: { booleanValue: false },
         nothing: { nullValue: "NULL_VALUE" },
@@ -76,11 +76,11 @@ describe("Values codec", () => {
         list: {
           arrayValue: {
             values: [
-              { integerValue: "1" },
+              { integerValue: 1n },
               { stringValue: "two" },
               { booleanValue: false },
               { nullValue: "NULL_VALUE" },
-              { mapValue: { fields: { x: { integerValue: "3" } } } },
+              { mapValue: { fields: { x: { integerValue: 3n } } } },
             ],
           },
         },

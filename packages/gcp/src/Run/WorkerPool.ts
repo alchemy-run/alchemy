@@ -44,6 +44,7 @@ import {
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   deleteSecretEnv,
@@ -793,7 +794,7 @@ const toAttrs = (
     latestReadyRevision: pool.latestReadyRevision,
     terminalConditionState: pool.terminalCondition?.state,
     reconciling: pool.reconciling === true,
-    generation: pool.generation,
+    generation: int64Strings(pool.generation),
     image: pool.template?.containers?.[0]?.image,
     createTime: pool.createTime,
     updateTime: pool.updateTime,

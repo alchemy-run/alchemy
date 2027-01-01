@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -230,7 +231,7 @@ const toAttrs = (item: ssm.PullRequestComment, project: string, region: string) 
                 ? undefined
                 : {
                     path: item.code.position.path,
-                    line: item.code.position.line,
+                    line: int64Strings(item.code.position.line),
                   },
           },
     createTime: item.createTime,
@@ -254,7 +255,7 @@ const encodeBodies = (
       code: {
         body: news.code.body,
         reply: news.code.reply,
-        position: news.code.position,
+        position: int64Input(news.code.position),
       },
     };
   }

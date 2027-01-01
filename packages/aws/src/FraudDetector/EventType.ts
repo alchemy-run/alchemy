@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { readFraudDetectorTags, syncFraudDetectorTags } from "./internal.ts";
@@ -119,8 +120,8 @@ export const EventTypeProvider = () =>
       });
 
       const toAttrs = (eventType: frauddetector.EventType) => ({
-        name: eventType.name!,
-        arn: eventType.arn!,
+        name: Redacted.value(eventType.name!),
+        arn: Redacted.value(eventType.arn!),
       });
 
       return {
@@ -147,7 +148,7 @@ export const EventTypeProvider = () =>
           const eventType = yield* get(name);
           if (eventType === undefined) return undefined;
           const attrs = toAttrs(eventType);
-          const tags = yield* readFraudDetectorTags(eventType.arn!);
+          const tags = yield* readFraudDetectorTags(attrs.arn);
           return (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
         }),
 
@@ -171,12 +172,12 @@ export const EventTypeProvider = () =>
                 : undefined,
           });
 
-          const eventType = yield* get(name);
+          const attrs = toAttrs((yield* get(name))!);
           // Sync tags — diff against OBSERVED cloud tags.
-          yield* syncFraudDetectorTags(eventType!.arn!, desiredTags);
+          yield* syncFraudDetectorTags(attrs.arn, desiredTags);
 
           yield* session.note(name);
-          return toAttrs(eventType!);
+          return attrs;
         }),
 
         delete: Effect.fn(function* ({ output }) {

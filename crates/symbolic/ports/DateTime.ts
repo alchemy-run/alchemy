@@ -305,9 +305,9 @@ export const zoneFromString = (zone) => {
   if (typeof zone !== "string") {
     return Internal.unread("a zone made of something that is no text");
   }
-  const start = zone.startsWith("GMT") ? zone.slice(3) : zone;
-  if (start[0] === "+" || start[0] === "-") {
-    const offset = parseOffset(zone);
+  const at = zone.startsWith("GMT") ? 3 : 0;
+  if (zone[at] === "+" || zone[at] === "-") {
+    const offset = parseOffset(zone, at);
     return offset === null ? Option.none() : Option.some(zoneMakeOffset(offset));
   }
   return Internal.unread("a zone that is named, which is read from the machine the code runs on");
@@ -386,20 +386,19 @@ const makeZonedFromAdjusted = (adjustedMillis, zone) => {
   }
   return makeZonedProto(adjustedMillis - zone.offset, zone);
 };
-// A sign, two digits, a colon or none, and two digits, at the end of a text.
-const parseOffset = (offset) => {
+// A sign, hours from 00 to 23, a colon or none, and minutes from 00 to 59, at the end of a
+// text. Given `at`, the sign has to be there: the offset is the whole of what follows it.
+const parseOffset = (offset, at) => {
   const n = offset.length;
   const from = offset[n - 3] === ":" ? n - 6 : n - 5;
   const minutes = n - 2;
-  if (from < 0 || (offset[from] !== "+" && offset[from] !== "-")) return null;
+  if (from < 0 || (at !== undefined && from !== at)) return null;
+  if (offset[from] !== "+" && offset[from] !== "-") return null;
   if (!isDigits(offset, from + 1, 2) || !isDigits(offset, minutes, 2)) return null;
-  return (
-    (offset[from] === "+" ? 1 : -1) *
-    (Internal.number(offset.slice(from + 1, from + 3)) * 60 +
-      Internal.number(offset.slice(minutes))) *
-    60 *
-    1000
-  );
+  const hours = Internal.number(offset.slice(from + 1, from + 3));
+  const mins = Internal.number(offset.slice(minutes));
+  if (hours > 23 || mins > 59) return null;
+  return (offset[from] === "+" ? 1 : -1) * (hours * 60 + mins) * 60 * 1000;
 };
 // What the library does to the `Date` of a moment, done to the time it holds.
 const mutating = (self, f) => {
@@ -444,26 +443,19 @@ export const add = dual(2, (self, parts) => {
   }
   return mutating(shifted, (given) => {
     let t = given;
-    if (parts.days) {
-      t = setDate(t, date(t) + parts.days);
+    // Years and months share one clamp, so days and weeks are added to a valid date.
+    if (parts.years || parts.months) {
+      const day = date(t);
+      t = setFullYear(t, year(t) + (parts.years || 0), month(t) + (parts.months || 0) + 1, 0);
+      if (day < date(t)) {
+        t = setDate(t, day);
+      }
     }
     if (parts.weeks) {
       t = setDate(t, date(t) + parts.weeks * 7);
     }
-    if (parts.months) {
-      const day = date(t);
-      t = setMonth(t, month(t) + parts.months + 1, 0);
-      if (day < date(t)) {
-        t = setDate(t, day);
-      }
-    }
-    if (parts.years) {
-      const day = date(t);
-      const of = month(t);
-      t = setFullYear(t, year(t) + parts.years, of + 1, 0);
-      if (day < date(t)) {
-        t = setDate(t, day);
-      }
+    if (parts.days) {
+      t = setDate(t, date(t) + parts.days);
     }
     return t;
   });

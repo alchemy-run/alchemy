@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -42,7 +43,7 @@ export type ReverseSshConnectivity = dm.ReverseSshConnectivity;
 export type PerformanceConfig = dm.PerformanceConfig;
 export type MigrationJobObjectsConfig = dm.MigrationJobObjectsConfig;
 export type SqlServerToPostgresConfig = dm.SqlServerToPostgresConfig;
-export type OracleToPostgresConfig = dm.OracleToPostgresConfig;
+export type OracleToPostgresConfig = Int64Strings<dm.OracleToPostgresConfig>;
 export type PostgresToSqlServerConfig = dm.PostgresToSqlServerConfig;
 export type MySqlHomogeneousConfig = dm.MySqlHomogeneousConfig;
 export type PostgresHomogeneousConfig = dm.PostgresHomogeneousConfig;
@@ -375,7 +376,7 @@ const toAttrs = (job: dm.MigrationJob, project: string) => {
     cmekKeyName: job.cmekKeyName,
     originalMigrationName: job.originalMigrationName,
     sqlserverToPostgresConfig: job.sqlserverToPostgresConfig,
-    oracleToPostgresConfig: job.oracleToPostgresConfig,
+    oracleToPostgresConfig: int64Strings(job.oracleToPostgresConfig),
     postgresToSqlserverConfig: job.postgresToSqlserverConfig,
     mysqlHomogeneousConfig: job.mysqlHomogeneousConfig,
     postgresHomogeneousConfig: job.postgresHomogeneousConfig,
@@ -546,7 +547,7 @@ export const MigrationJobProvider = () =>
         cmekKeyName: news.cmekKeyName,
         originalMigrationName: news.originalMigrationName,
         sqlserverToPostgresConfig: news.sqlserverToPostgresConfig,
-        oracleToPostgresConfig: news.oracleToPostgresConfig,
+        oracleToPostgresConfig: int64Input(news.oracleToPostgresConfig),
         postgresToSqlserverConfig: news.postgresToSqlserverConfig,
         mysqlHomogeneousConfig: news.mysqlHomogeneousConfig,
         postgresHomogeneousConfig: news.postgresHomogeneousConfig,
@@ -612,7 +613,7 @@ export const MigrationJobProvider = () =>
           stablePrunedJson(news.sqlserverHomogeneousMigrationJobConfig) ||
         stablePrunedJson(current.sqlserverToPostgresConfig) !==
           stablePrunedJson(news.sqlserverToPostgresConfig) ||
-        stablePrunedJson(current.oracleToPostgresConfig) !==
+        stablePrunedJson(int64Strings(current.oracleToPostgresConfig)) !==
           stablePrunedJson(news.oracleToPostgresConfig) ||
         stablePrunedJson(current.postgresToSqlserverConfig) !==
           stablePrunedJson(news.postgresToSqlserverConfig);

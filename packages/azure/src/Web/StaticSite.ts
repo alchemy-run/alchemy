@@ -24,7 +24,7 @@ import { AzureEnvironment } from "../Environment.ts";
 import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { changedKeys, lower, sameLocation } from "./common.ts";
+import { changedKeys, lower, redactSettings, revealSettings, sameLocation } from "./common.ts";
 
 /** Static Web Apps pricing plan. */
 export type StaticSiteSku = "Free" | "Standard" | "Dedicated";
@@ -469,10 +469,10 @@ export const StaticSiteProvider = () =>
       // Sync app settings (full replace) against the observed settings.
       const appSettings = news.appSettings ?? {};
       const settings = yield* web.ListStaticSiteStaticSiteAppSettings(where);
-      if (!settingsMatch(appSettings, settings.properties)) {
+      if (!settingsMatch(appSettings, revealSettings(settings.properties))) {
         yield* web.StaticSitesCreateOrUpdateStaticSiteAppSettings({
           ...where,
-          properties: appSettings,
+          properties: redactSettings(appSettings),
         });
       }
 

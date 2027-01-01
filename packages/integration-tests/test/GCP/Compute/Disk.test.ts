@@ -57,7 +57,7 @@ test.provider(
       });
       expect(fetched.name).toEqual(created.diskName);
       expect(fetched.labels?.env).toEqual("test");
-      expect(fetched.sizeGb).toEqual("10");
+      expect(fetched.sizeGb).toEqual(10n);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
@@ -80,7 +80,7 @@ test.provider(
         zone: updated.zone,
         disk: updated.diskName,
       });
-      expect(fetchedUpdated.sizeGb).toEqual("11");
+      expect(fetchedUpdated.sizeGb).toEqual(11n);
       expect(fetchedUpdated.labels?.env).toEqual("prod");
       expect(fetchedUpdated.labels?.role).toEqual("data");
 

@@ -48,7 +48,7 @@ Event Grid delivers at least once. A handler that fails (a defect) fails
 the invocation, and Event Grid retries it with backoff for up to 24 hours.
 Right after the first deploy the Indexer's data roles may not have
 propagated yet; the handler retries those 403s (typed
-`SchemaRegistryStorageAccessDenied` / `TablePermissionDenied`) for about
+`StorageAuthorizationFailure` / `TablePermissionDenied`) for about
 25 seconds before it gives the event back to Event Grid.
 The Indexer upserts each row, so a redelivered event rewrites it with the
 same values. If the blob is gone by the time the event arrives, the

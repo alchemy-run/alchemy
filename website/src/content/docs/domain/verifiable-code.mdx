@@ -301,7 +301,7 @@ hole(); // the same, where a value is wanted
 
 ## Numbers
 
-A whole number is exact, and a `bigint` is exact with no limit. `Verify.model` proves a rule of a whole number only where each command is [shown to keep it within ±2^53](/domain/verifying-models#keep-whole-numbers-exact). `Verify.aggregate` and `Prove.report` assume it, and list it under what they assume.
+A whole number is exact, and a `bigint` is exact with no limit. `Verify.model` marks a proof that holds only [while whole numbers stay below 2^53](/domain/verifying-models#keep-whole-numbers-exact). `Verify.aggregate` and `Prove.report` assume it, and list it under what they assume.
 
 ```typescript title="Supported"
 a + b * 2 - 1;

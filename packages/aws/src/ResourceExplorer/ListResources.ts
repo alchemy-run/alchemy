@@ -22,7 +22,7 @@ export interface ListResourcesRequest extends Omit<RE2.ListResourcesInput, "View
  *
  * // runtime
  * const page = yield* listResources({
- *   Filters: { FilterString: "service:s3" },
+ *   Filters: { FilterString: Redacted.make("service:s3") },
  *   MaxResults: 100,
  * });
  * for (const resource of page.Resources ?? []) {

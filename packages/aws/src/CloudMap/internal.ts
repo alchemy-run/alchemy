@@ -29,13 +29,13 @@ export class CloudMapOperationFailed extends Data.TaggedError("CloudMapOperation
 const untilTerminalStatus = <E, R>(
   self: Effect.Effect<sd.GetOperationResponse, E, R>,
 ): Effect.Effect<sd.Operation | undefined, E, R> =>
-  Effect.repeat(
-    Effect.map(self, (response) => response.Operation),
-    {
+  self.pipe(
+    Effect.map((response) => response.Operation),
+    Effect.repeat({
       schedule: Schedule.spaced("2 seconds"),
       until: (operation) => operation?.Status === "SUCCESS" || operation?.Status === "FAIL",
       times: 60,
-    },
+    }),
   );
 
 /**

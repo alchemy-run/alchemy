@@ -1,6 +1,7 @@
+import type { ConfigError } from "@distilled.cloud/core/errors";
 import { Query } from "@distilled.cloud/core/query";
 import {
-  CredentialsFromToken,
+  CredentialsFromApiToken,
   GraphQLLive,
   Railway,
   type GqlTransport,
@@ -52,7 +53,7 @@ export const loginSessionUrl = (
  * mutations are public: they run before the user has a token.
  */
 const anonymousRailwayCredentials = (apiBaseUrl?: string) =>
-  CredentialsFromToken({ token: Redacted.make(""), tokenKind: "account", apiBaseUrl });
+  CredentialsFromApiToken({ token: Redacted.make(""), apiBaseUrl });
 
 const anonymousRailway = (apiBaseUrl?: string) =>
   Layer.mergeAll(GraphQLLive, anonymousRailwayCredentials(apiBaseUrl), FetchHttpClient.layer);
@@ -60,7 +61,7 @@ const anonymousRailway = (apiBaseUrl?: string) =>
 export const provideAnonymousRailway = <A, E>(
   effect: Effect.Effect<A, E, GqlTransport>,
   apiBaseUrl?: string,
-): Effect.Effect<A, E> => effect.pipe(Effect.provide(anonymousRailway(apiBaseUrl)));
+): Effect.Effect<A, E | ConfigError> => effect.pipe(Effect.provide(anonymousRailway(apiBaseUrl)));
 
 const LOGIN_POLL_TIMES = 300;
 

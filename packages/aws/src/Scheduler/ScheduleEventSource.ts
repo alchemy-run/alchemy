@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type * as scheduler from "@distilled.cloud/aws/scheduler";
 import * as Binding from "alchemy/Binding";
 import * as Effect from "effect/Effect";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import * as IAM from "../IAM/index.ts";
 import type { Function as LambdaFunction } from "../Lambda/Function.ts";
 import { qualifiedArnOf } from "../Lambda/QualifiedArn.ts";
@@ -131,7 +132,7 @@ export const ScheduleEventSource = Binding.Service<ScheduleEventSource>(
 export type ScheduleEventSourceService = <Req = never>(
   descriptor: ScheduleDescriptor,
   process: (event: ScheduleEvent) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Consume a schedule's invocations on the host Lambda Function — the "cron
@@ -159,12 +160,12 @@ export type ScheduleEventSourceService = <Req = never>(
 export function consumeSchedule<Req = never>(
   builder: ScheduleBuilder,
   process: (event: ScheduleEvent) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, ScheduleEventSource | Req>;
+): Effect.Effect<void, never, ScheduleEventSource | HandlerRequirements<Req>>;
 export function consumeSchedule<Req = never>(
   id: string,
   builder: ScheduleBuilder,
   process: (event: ScheduleEvent) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, ScheduleEventSource | Req>;
+): Effect.Effect<void, never, ScheduleEventSource | HandlerRequirements<Req>>;
 export function consumeSchedule(...args: any[]) {
   const process = args[args.length - 1] as (
     event: ScheduleEvent,

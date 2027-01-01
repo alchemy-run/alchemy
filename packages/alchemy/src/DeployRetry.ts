@@ -109,7 +109,10 @@ export const policy: Factory = (lastError) => ({
   schedule: Schedule.max([
     Schedule.exponential(Duration.millis(BASE_MS), 2).pipe(
       Schedule.modifyDelay(({ duration }) =>
-        Effect.map(Ref.get(lastError), (error) => delayAfter(error, Duration.toMillis(duration))),
+        lastError.pipe(
+          Ref.get,
+          Effect.map((error) => delayAfter(error, Duration.toMillis(duration))),
+        ),
       ),
     ),
     Schedule.recurs(MAX_RETRIES),

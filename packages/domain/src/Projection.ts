@@ -356,16 +356,15 @@ export const make = <
       return Implemented.at(
         "Projection",
         name,
-        Layer.effect(
-          Tag,
+        build.pipe(
+          framed("Projection", name, { hosted: false }),
           // Built as a term of its own: what the projection binds is recorded under it.
-          Effect.map(
-            framed("Projection", name, { hosted: false })(build),
-            (built): Implementation<I, W> =>
-              typeof built === "function"
-                ? { handle: built, rewrite: undefined, options }
-                : { handle: built.write, rewrite: built.rewrite, options },
+          Effect.map((built): Implementation<I, W> =>
+            typeof built === "function"
+              ? { handle: built, rewrite: undefined, options }
+              : { handle: built.write, rewrite: built.rewrite, options },
           ),
+          Layer.effect(Tag),
         ),
       );
     }

@@ -23,6 +23,7 @@ const STEPS = [
   "each",
   "across",
   "tally",
+  "earned",
   "settled",
   "kinds",
   "decisions",
@@ -78,14 +79,12 @@ it.effect(
       expect(real.invariants.NeverOnFive!({ at })).toBe(true);
       expect(real.invariants.NeverOnFive!(real.evolve.Stepped!({ at }, {}))).toBe(false);
 
-      // One a proof does not follow says where it stops: here in the rule, which asks how
-      // long a text is.
+      // One a proof does not follow says where it stops: here in the rule, which divides.
       expect(rules["Tag.NeverLong"]).toMatchObject({
         name: "Tag.NeverLong",
         kind: "aggregate",
         standing: "checked",
-        unproved:
-          "the proof is not followed through the rule: line 43, `.length` is something only a search runs",
+        unproved: "the proof stops in the rule: Stride.model.ts:43: `/`",
         why: { reason: "not-followed" },
       });
 
@@ -105,7 +104,7 @@ it.effect(
       expect(rendered).toContain(
         '      ▸ fails from  at = 3, by Step with id = "", where it records Stepped',
       );
-      expect(rendered).toContain("      the proof is not followed through the rule");
+      expect(rendered).toContain("      the proof stops in the rule");
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
@@ -119,7 +118,7 @@ interface Miles {
 }
 
 it.effect(
-  "a rule is not proved of whole numbers a step can take past the ones held exactly",
+  "told to be strict, a rule is not proved of whole numbers a step can take past the ones held exactly",
   () =>
     Effect.gen(function* () {
       const garage = new URL("./fixtures/Odometer.model.ts", import.meta.url);
@@ -131,6 +130,7 @@ it.effect(
         source: garage,
         apis: [GarageApi],
         proofs: true,
+        strict: true,
       });
       expect(strict.unread ?? []).toEqual([]);
       expect(strict.refuted ?? []).toEqual([]);
@@ -185,6 +185,27 @@ it.effect(
         }),
       ).toBe(false);
 
+      // Told neither, the same is proved, and the one rule that leans on it says so: the
+      // meter that stops at a thousand does not.
+      const default_ = yield* Native.check(Garage, {
+        source: garage,
+        apis: [GarageApi],
+        proofs: true,
+      });
+      expect(default_.rules.map((rule) => [rule.name, rule.standing, rule.given])).toEqual([
+        ["Odometer.ADriveMoves", "proved", "exact-numbers"],
+        ["Trip.AHopMoves", "proved", undefined],
+      ]);
+      // It says which command, and what would show it.
+      expect(default_.assumed).toEqual([
+        `${said}: to have it shown, say the most Drive is given (\`Schema.isLessThanOrEqualTo\`, at most 4294967296), or refuse in \`decide\` what would take one past a limit`,
+      ]);
+      expect(
+        Verify.render(yield* Verify.report(Garage, { source: garage, apis: [GarageApi] })),
+      ).toContain(
+        "✓ Odometer.ADriveMoves: proved, of every state and every input, while whole numbers stay below 2^53",
+      );
+
       // With no proofs there is nothing taken for granted, and nothing said.
       const searched = yield* Native.check(Garage, {
         source: garage,
@@ -237,7 +258,7 @@ it.effect(
       expect(other.questions!.solved).toBeGreaterThan(0);
       expect(other.rules).toEqual(fresh.rules);
       // A file cut off in the middle of a line, or with something else in it, is read past.
-      fs.appendFileSync(path.join(cache, "answers"), "not an answer\n0123 1\n00ff");
+      fs.appendFileSync(path.join(cache, "Strides.answers"), "not an answer\n0123 1\n00ff");
       const mended = yield* check(Strides, StridesApi as never, "Stride");
       expect(mended.questions!.solved).toBe(0);
       expect(mended.rules).toEqual(first.rules);
@@ -282,9 +303,7 @@ it.effect(
       });
       expect(
         logged.rules.find((rule) => rule.name === "EveryNoteIsLogged")?.unproved?.split("\n"),
-      ).toEqual([
-        "the proof is not followed through Redact: line 78, `.some(…)` is something only a search runs",
-      ]);
+      ).toEqual(["the proof stops in Redact: Journal.model.ts:78: `.some(…)`"]);
       // One a step is not shown to keep names the command, and what it was sent.
       expect(why.NoOrderIsBig).toEqual([
         "Place is not shown to keep it",

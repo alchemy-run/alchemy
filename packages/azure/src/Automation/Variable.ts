@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -139,7 +140,7 @@ const toAttrs = (
   automationAccount,
   resourceGroup,
   isEncrypted: variable.properties?.isEncrypted ?? false,
-  value: variable.properties?.isEncrypted ? undefined : variable.properties?.value,
+  value: variable.properties?.isEncrypted ? undefined : reveal(variable.properties?.value),
   description: variable.properties?.description,
 });
 
@@ -200,7 +201,7 @@ export const VariableProvider = () =>
         observed === undefined ||
         (isEncrypted
           ? olds === undefined || serialize(olds.value) !== value
-          : (observed.properties?.value ?? undefined) !== value);
+          : reveal(observed.properties?.value) !== value);
 
       // Ensure + sync: the PUT is a synchronous upsert.
       if (
@@ -214,7 +215,11 @@ export const VariableProvider = () =>
           automationAccountName: automationAccount,
           variableName: name,
           name,
-          properties: { value, description: news.description, isEncrypted },
+          properties: {
+            value: value === undefined ? undefined : Redacted.make(value),
+            description: news.description,
+            isEncrypted,
+          },
         });
       }
 

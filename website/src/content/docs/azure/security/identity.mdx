@@ -135,7 +135,7 @@ can't assign roles. See [Setup](/azure/setup).
 
 A new role assignment takes a minute or more to reach the data plane.
 Until then calls fail with a typed error, such as Storage's
-`SchemaRegistryStorageAccessDenied`. Retry the first call in tests:
+`StorageAuthorizationFailure`. Retry the first call in tests:
 
 ```typescript
 const res = yield* client.get(`${url}/files/hello.txt`).pipe(

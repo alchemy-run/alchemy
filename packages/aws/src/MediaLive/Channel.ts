@@ -1,6 +1,6 @@
 import * as medialive from "@distilled.cloud/aws/medialive";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -379,20 +379,22 @@ export const ChannelProvider = () =>
             const deepDrift =
               olds === undefined
                 ? true
-                : JSON.stringify({
-                    a: olds.inputAttachments,
-                    e: olds.encoderSettings,
-                    d: olds.destinations,
-                    i: olds.inputSpecification,
-                    c: olds.cdiInputSpecification,
-                  }) !==
-                  JSON.stringify({
-                    a: news.inputAttachments,
-                    e: news.encoderSettings,
-                    d: news.destinations,
-                    i: news.inputSpecification,
-                    c: news.cdiInputSpecification,
-                  });
+                : !deepEqual(
+                    {
+                      a: olds.inputAttachments,
+                      e: olds.encoderSettings,
+                      d: olds.destinations,
+                      i: olds.inputSpecification,
+                      c: olds.cdiInputSpecification,
+                    },
+                    {
+                      a: news.inputAttachments,
+                      e: news.encoderSettings,
+                      d: news.destinations,
+                      i: news.inputSpecification,
+                      c: news.cdiInputSpecification,
+                    },
+                  );
             if (nameDrift || logDrift || roleDrift || deepDrift) {
               yield* medialive
                 .updateChannel({

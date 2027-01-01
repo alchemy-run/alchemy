@@ -95,9 +95,12 @@ const firstCredentials = (bucketId: string, environmentId: string, projectId: st
     Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 8 }),
   );
 
+const redacted = (value: string | Redacted.Redacted<string>) =>
+  typeof value === "string" ? Redacted.make(value) : value;
+
 const withBucketS3 = <A, E, R>(
   creds: {
-    accessKeyId: string;
+    accessKeyId: string | Redacted.Redacted<string>;
     secretAccessKey: Redacted.Redacted<string>;
     endpoint: string;
     region: string;
@@ -109,7 +112,7 @@ const withBucketS3 = <A, E, R>(
       Layer.mergeAll(
         fromCredentials(
           {
-            accessKeyId: Redacted.make(creds.accessKeyId),
+            accessKeyId: redacted(creds.accessKeyId),
             secretAccessKey: creds.secretAccessKey,
           },
           creds.region as RegionName,

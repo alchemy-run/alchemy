@@ -103,7 +103,7 @@ export const NamespaceProvider = () =>
       if (olds.label !== undefined) return undefined;
       const label = yield* physicalName(id);
       const named = yield* observeByLabel(label);
-      return Option.getOrUndefined(Option.map(named, toAttrs));
+      return named.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

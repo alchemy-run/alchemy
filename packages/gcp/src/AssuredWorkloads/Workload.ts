@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -340,10 +341,12 @@ const toAttrs = (
     partnerServicesBillingAccount: workload.partnerServicesBillingAccount,
     partnerPermissions: workload.partnerPermissions,
     enableSovereignControls: workload.enableSovereignControls,
-    resources: (workload.resources ?? []).map((resource) => ({
-      resourceId: resource.resourceId,
-      resourceType: resource.resourceType,
-    })),
+    resources: int64Strings(
+      (workload.resources ?? []).map((resource) => ({
+        resourceId: resource.resourceId,
+        resourceType: resource.resourceType,
+      })),
+    ),
     createTime: workload.createTime,
     etag: workload.etag,
     kajEnrollmentState: workload.kajEnrollmentState,

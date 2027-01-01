@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitForSqlOperation } from "./operations.ts";
@@ -187,14 +188,14 @@ const toAttrs = (backup: sqladmin.Backup, project: string) => {
     type: backup.type,
     state: backup.state,
     backupKind: backup.backupKind,
-    ttlDays: backup.ttlDays,
+    ttlDays: int64Strings(backup.ttlDays),
     expiryTime: backup.expiryTime,
     databaseVersion: backup.databaseVersion,
     backupRun: backup.backupRun,
     selfLink: backup.selfLink,
     timeZone: backup.timeZone,
     kmsKey: backup.kmsKey,
-    maxChargeableBytes: backup.maxChargeableBytes,
+    maxChargeableBytes: int64Strings(backup.maxChargeableBytes),
     backupInterval: backup.backupInterval,
   };
 };
@@ -323,7 +324,7 @@ const waitUntilGone = (name: string) =>
 const nameFromOperation = (project: string, operation: sqladmin.Operation) => {
   const fromContext = operation.backupContext?.name;
   if (fromContext !== undefined && fromContext.length > 0) return fromContext;
-  const backupId = operation.backupContext?.backupId;
+  const backupId = int64Strings(operation.backupContext?.backupId);
   if (backupId !== undefined && backupId.length > 0) {
     return backupNameOf(project, backupId);
   }
@@ -396,7 +397,7 @@ export const BackupProvider = () =>
             instance,
             description: desiredDescription,
             location: news.location,
-            ttlDays: ttlDaysOf(news.ttlDays),
+            ttlDays: int64Input(ttlDaysOf(news.ttlDays)),
             parent: `projects/${env.project}`,
           })
           .pipe(

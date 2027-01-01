@@ -426,7 +426,7 @@ const toAttrs = (
   resourceGroup: string,
   name: string,
   topic: ObservedTopic,
-  keys: { key1?: string; key2?: string } | undefined,
+  keys: { key1?: Redacted.Redacted<string>; key2?: Redacted.Redacted<string> } | undefined,
 ): Topic["Attributes"] => ({
   topicName: name,
   topicId: topic.id ?? "",

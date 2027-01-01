@@ -186,10 +186,13 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
       ),
     ),
     "effect/Effect:flip": onEffect("Effect.flip", 0, (self) =>
-      Effect.flatMap(attempt(self), (result) => {
-        const read = Brands.resultOf(result)!;
-        return read._tag === "Success" ? rejected(read.success) : Effect.succeed(read.failure);
-      }),
+      self.pipe(
+        attempt,
+        Effect.flatMap((result) => {
+          const read = Brands.resultOf(result)!;
+          return read._tag === "Success" ? rejected(read.success) : Effect.succeed(read.failure);
+        }),
+      ),
     ),
     "effect/Effect:zip": pairing("Effect.zip", (self, that, [options], site) =>
       plain(options, "concurrent")
@@ -368,12 +371,15 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
       const succeeded = handlerOf(cases, "onSuccess");
       if (!failed || !succeeded) return wrongArguments(site, "Effect.matchEffect");
       // A failure of `onSuccess` is not one `onFailure` handles.
-      return Effect.flatMap(attempt(self), (result) => {
-        const read = Brands.resultOf(result)!;
-        return read._tag === "Success"
-          ? ran(succeeded, [read.success], site)
-          : ran(failed, [read.failure], site);
-      });
+      return self.pipe(
+        attempt,
+        Effect.flatMap((result) => {
+          const read = Brands.resultOf(result)!;
+          return read._tag === "Success"
+            ? ran(succeeded, [read.success], site)
+            : ran(failed, [read.failure], site);
+        }),
+      );
     }),
     "effect/Effect:result": onEffect("Effect.result", 0, attempt),
     "effect/Effect:option": onEffect("Effect.option", 0, (self) =>
@@ -519,12 +525,15 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
       const effect_ = self as V & { readonly _tag: "Effect" };
       return Effect.succeed<V>({
         _tag: "Effect",
-        run: Effect.flatMap(Effect.serviceOption(Scope.Scope), (scope) =>
-          Option.isSome(scope)
-            ? effect_.run
-            : Effect.fail(
-                Value.notTranslated(site, "calls Effect.withSpanScoped outside Effect.scoped"),
-              ),
+        run: Scope.Scope.pipe(
+          Effect.serviceOption,
+          Effect.flatMap((scope) =>
+            Option.isSome(scope)
+              ? effect_.run
+              : Effect.fail(
+                  Value.notTranslated(site, "calls Effect.withSpanScoped outside Effect.scoped"),
+                ),
+          ),
         ),
       });
     }),

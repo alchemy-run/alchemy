@@ -97,7 +97,7 @@ test.provider.skipIf(!!process.env.FAST)(
       const messageId = published.messageIds?.[0];
       expect(messageId).toEqual(expect.any(String));
       const marker = yield* storage
-        .getObjects({ bucket: out.bucket, object: `ping-${messageId}.txt` })
+        .getObjectsMetadata({ bucket: out.bucket, object: `ping-${messageId}.txt` })
         .pipe(
           Effect.map((object) => object.size),
           Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
@@ -107,7 +107,7 @@ test.provider.skipIf(!!process.env.FAST)(
             times: 24,
           }),
         );
-      expect(marker).toEqual("5");
+      expect(marker).toEqual(5n);
 
       yield* stack.destroy();
 

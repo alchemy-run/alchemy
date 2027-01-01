@@ -44,7 +44,7 @@ export const onHost =
       const deploymentUrl = yield* url;
       const key = token === undefined ? undefined : yield* token;
       const layer = Layer.mergeAll(
-        fromDeployment({ url: deploymentUrl, token: key }),
+        fromDeployment({ url: deploymentUrl, token: key }).pipe(Layer.orDie),
         FetchHttpClient.layer,
       );
       return yield* effect.pipe(Effect.provide(layer));

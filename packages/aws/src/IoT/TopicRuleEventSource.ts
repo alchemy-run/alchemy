@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 
 /**
  * The JSON message delivered to the handler. This is exactly the payload
@@ -90,17 +91,17 @@ type MessagesHandler<Req> = (stream: Stream.Stream<IoTMessage>) => Effect.Effect
 export function consumeTopicMessages<Req = never>(
   topicFilter: string,
   process: MessagesHandler<Req>,
-): Effect.Effect<void, never, TopicRuleEventSource>;
+): Effect.Effect<void, never, TopicRuleEventSource | HandlerRequirements<Req>>;
 export function consumeTopicMessages<Req = never>(
   topicFilter: string,
   props: TopicRuleEventSourceProps,
   process: MessagesHandler<Req>,
-): Effect.Effect<void, never, TopicRuleEventSource>;
+): Effect.Effect<void, never, TopicRuleEventSource | HandlerRequirements<Req>>;
 export function consumeTopicMessages<Req = never>(
   topicFilter: string,
   propsOrProcess: TopicRuleEventSourceProps | MessagesHandler<Req>,
   maybeProcess?: MessagesHandler<Req>,
-): Effect.Effect<void, never, TopicRuleEventSource> {
+): Effect.Effect<void, never, TopicRuleEventSource | HandlerRequirements<Req>> {
   const [props, process] =
     typeof propsOrProcess === "function"
       ? [{} as TopicRuleEventSourceProps, propsOrProcess]
@@ -128,4 +129,4 @@ export type TopicRuleEventSourceService = <Req = never>(
   topicFilter: string,
   props: TopicRuleEventSourceProps,
   process: (stream: Stream.Stream<IoTMessage>) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;

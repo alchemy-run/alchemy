@@ -29,6 +29,7 @@ export const LanguageModelHttp = Layer.effect(
       return makeLanguageModelLayer({
         converse: yield* converse(first, ...rest),
         converseStream: yield* converseStream(first, ...rest),
+        modelId: first,
         parameters: options?.parameters,
       });
     });

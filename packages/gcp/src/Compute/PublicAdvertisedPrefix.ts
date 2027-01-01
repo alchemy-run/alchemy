@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -194,7 +195,7 @@ const toAttrs = (
     byoipApiVersion: prefix.byoipApiVersion,
     fingerprint: prefix.fingerprint,
     selfLink: prefix.selfLink,
-    prefixId: prefix.id,
+    prefixId: int64Strings(prefix.id),
     creationTimestamp: prefix.creationTimestamp,
     kind: prefix.kind,
   };

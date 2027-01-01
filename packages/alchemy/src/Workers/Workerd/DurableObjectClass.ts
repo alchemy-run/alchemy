@@ -230,7 +230,7 @@ export const makeDurableObjectClass = <
       return class extends effectClass(tag as Effect.Effect<any, never, any>) {
         static readonly [HostedExport] = className;
         static make = (impl: Effect.Effect<Effect.Effect<any>, never, any>) =>
-          Layer.effect(tag, make(impl));
+          impl.pipe(make, Layer.effect(tag));
 
         static from = (worker: unknown) => {
           // Resolve `worker` to an Effect that yields the actual Worker

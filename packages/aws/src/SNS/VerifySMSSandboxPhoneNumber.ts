@@ -15,8 +15,8 @@ export interface VerifySMSSandboxPhoneNumberRequest extends sns.VerifySMSSandbox
  * ```typescript
  * const verifySandboxNumber = yield* SNS.VerifySMSSandboxPhoneNumber();
  * yield* verifySandboxNumber({
- *   PhoneNumber: "+15555550123",
- *   OneTimePassword: "123456",
+ *   PhoneNumber: Redacted.make("+15555550123"),
+ *   OneTimePassword: Redacted.make("123456"),
  * });
  * ```
  *

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -370,7 +371,7 @@ const ipVersionOf = (value: string | undefined) =>
 const toAttrs = (rule: compute.ForwardingRule, project: string) => ({
   forwardingRuleName: rule.name ?? "",
   project,
-  forwardingRuleId: rule.id,
+  forwardingRuleId: int64Strings(rule.id),
   selfLink: rule.selfLink,
   ipAddress: rule.IPAddress,
   ipProtocol: rule.IPProtocol,
@@ -385,7 +386,7 @@ const toAttrs = (rule: compute.ForwardingRule, project: string) => ({
   fingerprint: rule.fingerprint,
   labelFingerprint: rule.labelFingerprint,
   creationTimestamp: rule.creationTimestamp,
-  pscConnectionId: rule.pscConnectionId,
+  pscConnectionId: int64Strings(rule.pscConnectionId),
   pscConnectionStatus: rule.pscConnectionStatus,
   baseForwardingRule: rule.baseForwardingRule,
   kind: rule.kind,
