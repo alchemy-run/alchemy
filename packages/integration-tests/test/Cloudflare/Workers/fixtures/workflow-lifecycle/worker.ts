@@ -381,12 +381,15 @@ export default class LifecycleWorker extends Cloudflare.Worker<LifecycleWorker>(
     const workflow = yield* LifecycleWorkflow;
     const journals = yield* Journal;
     const start = Effect.fn(function* (id: string, scenario: Scenario | "ready", stage?: string) {
-      // Retrying anonymous create() could duplicate an accepted start; createBatch is idempotent by ID.
+      // A retry can follow a start Cloudflare already accepted: that's the same run.
       yield* retryWorkflowControl(
-        "createBatch",
-        workflow.createBatch([{ id, params: { scenario, stage } }]),
+        "create",
+        workflow.create({ id, params: { scenario, stage } }).pipe(
+          Effect.catchTag("WorkflowInstanceAlreadyExists", () => Effect.void),
+          Effect.orDie,
+        ),
       );
-      return yield* retryWorkflowControl("get", workflow.get(id));
+      return yield* retryWorkflowControl("get", workflow.get(id).pipe(Effect.orDie));
     });
     // A read the test polls: Cloudflare can fail a Durable Object call with a
     // transient "internal error; reference = <id>", and reading again is safe.
@@ -417,9 +420,12 @@ export default class LifecycleWorker extends Cloudflare.Worker<LifecycleWorker>(
             const instance = yield* start(id, "ready");
             return yield* HttpServerResponse.json({ id: instance.id });
           }
-          const instance = yield* retryWorkflowControl("get", workflow.get(value));
+          const instance = yield* retryWorkflowControl(
+            "get",
+            workflow.get(value).pipe(Effect.orDie),
+          );
           return yield* HttpServerResponse.json(
-            yield* retryWorkflowControl("status", instance.status()),
+            yield* retryWorkflowControl("status", instance.status().pipe(Effect.orDie)),
           );
         }
         if (action === "start" && request.method === "POST") {
@@ -432,7 +438,10 @@ export default class LifecycleWorker extends Cloudflare.Worker<LifecycleWorker>(
           return yield* HttpServerResponse.json({ id: instance.id });
         }
         if (action === "restart") {
-          const instance = yield* retryWorkflowControl("get", workflow.get(value));
+          const instance = yield* retryWorkflowControl(
+            "get",
+            workflow.get(value).pipe(Effect.orDie),
+          );
           yield* instance.restart({
             from: { name: "replay-checkpoint", type: "do" },
           });
@@ -442,9 +451,12 @@ export default class LifecycleWorker extends Cloudflare.Worker<LifecycleWorker>(
           return yield* HttpServerResponse.json((yield* readEntries(value)) ?? []);
         }
         if (action === "status") {
-          const instance = yield* retryWorkflowControl("get", workflow.get(value));
+          const instance = yield* retryWorkflowControl(
+            "get",
+            workflow.get(value).pipe(Effect.orDie),
+          );
           return yield* HttpServerResponse.json({
-            ...(yield* retryWorkflowControl("status", instance.status())),
+            ...(yield* retryWorkflowControl("status", instance.status().pipe(Effect.orDie))),
             entries: (yield* readEntries(value)) ?? [],
           });
         }

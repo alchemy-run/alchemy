@@ -95,10 +95,46 @@ const startInstance = (url: string, path = "/workflow/start/world") =>
   });
 
 /**
+ * Ask the fixture's `/workflow/outcomes/:id` route to collide an id, read a
+ * missing instance and start a batch with one id already in use. A fresh id
+ * per attempt, so a retry never trips over an earlier attempt's instance.
+ */
+const readOutcomes = (url: string) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const id = `outcomes-${yield* Effect.sync(() => crypto.randomUUID().slice(0, 8))}`;
+    const res = yield* client.get(`${url}/workflow/outcomes/${id}`);
+    if (res.status !== 200) {
+      return yield* Effect.fail(new Error(`Worker not ready: ${res.status}`));
+    }
+    return { id, body: yield* res.json };
+  }).pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 15 }));
+
+const expectedOutcomes = (id: string) => ({
+  again: "WorkflowInstanceAlreadyExists",
+  missing: "WorkflowInstanceNotFound",
+  created: [`${id}-batch`],
+  errors: [{ index: 0, code: 10405 }],
+  terminateAgain: "WorkflowInstanceCannotTerminate",
+  afterDelete: "WorkflowInstanceNotFound",
+});
+
+/** Start 300 instances at once through `/workflow/burst/:id`. */
+const burst = (url: string) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const id = `burst-${yield* Effect.sync(() => crypto.randomUUID().slice(0, 8))}`;
+    const res = yield* client.get(`${url}/workflow/burst/${id}`);
+    expect(res.status).toBe(200);
+    return ((yield* res.json) as { outcomes: string[] }).outcomes;
+  });
+
+/**
  * Poll one instance without retrying failed workflow executions.
  *
- * Cloudflare's `get(id).status()` can answer `(instance.not_found)` for an
- * instance `create()` just returned: instance reads are eventually consistent,
+ * Cloudflare's `get(id).status()` can answer `WorkflowInstanceNotFound` (a 404
+ * from the fixture) for an instance `create()` just returned: instance reads are
+ * eventually consistent,
  * and on a freshly created live Workflow an early instance can stay invisible.
  * That state is retried briefly and then surfaced as
  * `WorkflowInstanceNotVisible`, which `runInstance` answers with a fresh
@@ -112,7 +148,7 @@ const waitForTerminal = (url: string, instanceId: string) =>
         : res.text.pipe(
             Effect.flatMap((body) =>
               Effect.fail(
-                res.status === 500 && body.includes("(instance.not_found)")
+                res.status === 404
                   ? new WorkflowInstanceNotVisible({ instanceId })
                   : new WorkflowStatusFailed({ status: res.status, body }),
               ),
@@ -312,6 +348,10 @@ test.provider(
 
       // Drive the workflow through the binding against local workerd.
       const url = deployed.worker.url!;
+      const outcomes = yield* readOutcomes(url);
+      expect(outcomes.body).toEqual(expectedOutcomes(outcomes.id));
+      // The local engine has no creation rate limit.
+      expect(yield* burst(url)).toEqual(["created", "created", "created"]);
       const instanceId = yield* startInstance(url);
       const status = yield* waitForTerminal(url, instanceId);
 

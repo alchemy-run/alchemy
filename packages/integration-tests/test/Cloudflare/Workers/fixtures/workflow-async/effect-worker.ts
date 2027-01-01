@@ -41,7 +41,15 @@ export default class ColdEffectWorker extends Cloudflare.Worker<ColdEffectWorker
           return yield* HttpServerResponse.json(yield* instance.status());
         }
         return HttpServerResponse.text("ok");
-      }),
+      }).pipe(
+        // A Workflow handle's expected failures, answered over HTTP.
+        Effect.catchTags({
+          WorkflowInstanceNotFound: (error) =>
+            HttpServerResponse.json({ error: error._tag }, { status: 404 }),
+          WorkflowCreationRateLimited: (error) =>
+            HttpServerResponse.json({ error: error._tag }, { status: 429 }),
+        }),
+      ),
     };
   }),
 ) {}
