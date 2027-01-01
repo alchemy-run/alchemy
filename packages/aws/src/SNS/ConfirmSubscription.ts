@@ -24,7 +24,7 @@ export interface ConfirmSubscriptionRequest extends Omit<
  * const confirmSubscription = yield* SNS.ConfirmSubscription(subscription);
  *
  * // runtime: token comes from the SubscriptionConfirmation message
- * const response = yield* confirmSubscription({ Token: token });
+ * const response = yield* confirmSubscription({ Token: Redacted.make(token) });
  * // response.SubscriptionArn
  * ```
  *

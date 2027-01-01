@@ -18,7 +18,7 @@ import type { Workspace } from "./Workspace.ts";
  *
  * const { workspace: ws } = yield* associateLicense({
  *   licenseType: "ENTERPRISE",
- *   grafanaToken: token,
+ *   grafanaToken: Redacted.make(token),
  * });
  * // ws.licenseType → "ENTERPRISE"
  * ```
