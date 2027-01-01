@@ -166,6 +166,44 @@ describe("makeHttpStateStore", { tags: ["unit", "local"] }, () => {
     }).pipe(Effect.provide(stubHttpClient(stub)));
   });
 
+  // The first plan after `alchemy state bootstrap` adopted a store failed
+  // with `DecodeError, HTTP 409`. The store Worker logged every request of
+  // the plan's read burst as 200: the 409 came from Cloudflare's edge, with a
+  // body the State API can't decode.
+  it.live("retries an edge 409 on a read and then succeeds", () => {
+    let calls = 0;
+    const stub: FetchStub = async () => {
+      calls++;
+      return calls < 2
+        ? new Response("<!DOCTYPE html><html>conflict</html>", {
+            status: 409,
+            headers: { "content-type": "text/html" },
+          })
+        : json(sampleValue);
+    };
+    return Effect.gen(function* () {
+      const store = yield* makeStore;
+      const result = yield* store.get({ stack: "s", stage: "dev", fqn: "stack/scope/a" });
+      expect(result).toEqual(sampleValue);
+      expect(calls).toBe(2);
+    }).pipe(Effect.provide(stubHttpClient(stub)));
+  });
+
+  it.live("the credential check retries an edge 409", () => {
+    let calls = 0;
+    const stub: FetchStub = async () => {
+      calls++;
+      return calls < 2 ? new Response("conflict", { status: 409 }) : json([]);
+    };
+    return checkHttpStateStoreAuth({ url: "https://state-store.test", authToken: "token" }).pipe(
+      Effect.map((authorized) => {
+        expect(authorized).toBe(true);
+        expect(calls).toBe(2);
+      }),
+      Effect.provide(stubHttpClient(stub)),
+    );
+  });
+
   it.live(
     "surfaces a persistent 5xx as a StateStoreError with status context",
     () => {
