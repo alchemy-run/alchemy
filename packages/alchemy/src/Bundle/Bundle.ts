@@ -10,6 +10,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import pathe from "pathe";
 import type * as rolldown from "rolldown";
+import { and, id, importerId, include, or } from "rolldown/filter";
 import { dotAlchemyDirectory } from "../AlchemyContext.ts";
 import { encodeFqn } from "../FQN.ts";
 import { ResourceContext } from "../ResourceContext.ts";
@@ -636,12 +637,8 @@ const watchResolved =
 
 const ENTRY_PREFIX = "\0virtual:alchemy-entry:";
 const ENTRY_REGEX = /^\0virtual:alchemy-entry:/;
-/**
- * Ids the `resolveId` hook looks at: the virtual entry ids themselves, plus
- * bare package specifiers (not starting with `.`, `/` or `\0`) so an
- * unresolvable import in a generated entry fails the build (below).
- */
-const ENTRY_OR_BARE_REGEX = /^(?:\0virtual:alchemy-entry:|[^./\0])/;
+/** A bare package specifier. */
+const BARE_REGEX = /^[^./\0]/;
 
 export const virtualEntryPlugin = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -675,7 +672,9 @@ export const virtualEntryPlugin = Effect.gen(function* () {
         },
       },
       resolveId: {
-        filter: { id: ENTRY_OR_BARE_REGEX },
+        // The virtual entry ids themselves, plus the bare imports a generated
+        // entry makes, so an unresolvable one fails the build (below).
+        filter: [include(or(id(ENTRY_REGEX), and(id(BARE_REGEX), importerId(ENTRY_REGEX))))],
         async handler(id, importer) {
           if (ENTRY_REGEX.test(id)) {
             return entries.has(id) ? { id } : null;

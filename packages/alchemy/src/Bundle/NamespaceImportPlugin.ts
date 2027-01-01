@@ -35,6 +35,19 @@ export interface NamespaceImportPluginOptions {
 const SUPPORTED_FILE_RE = /\.(?:m?[jt]sx?|cjs|cts)$/;
 
 /**
+ * A regex source for the start of every package name `patterns` (picomatch
+ * globs) can match, for a hook filter that rolldown runs natively. It lets
+ * some other names through, so the hook still has to match the whole name.
+ */
+export const packagePrefixes = (patterns: ReadonlyArray<string>): string =>
+  patterns
+    .map((pattern) => {
+      const { base, negated } = picomatch.scan(pattern, { unescape: true });
+      return negated ? "" : base.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+    })
+    .join("|");
+
+/**
  * Rolldown plugin that rewrites namespace imports of barrel packages into
  * named imports, so `experimental.lazyBarrel` only compiles the re-exports
  * a module actually uses.
@@ -59,7 +72,8 @@ const SUPPORTED_FILE_RE = /\.(?:m?[jt]sx?|cjs|cts)$/;
 export const namespaceImportPlugin = (
   options: NamespaceImportPluginOptions = {},
 ): rolldown.Plugin => {
-  const isMatch = picomatch([...DEFAULT_NAMESPACE_IMPORT_PACKAGES, ...(options.packages ?? [])]);
+  const patterns = [...DEFAULT_NAMESPACE_IMPORT_PACKAGES, ...(options.packages ?? [])];
+  const isMatch = picomatch(patterns);
   const matchesSpecifier = (specifier: string) => {
     const name = packageNameOf(specifier);
     return name !== null && isMatch(name);
@@ -68,7 +82,12 @@ export const namespaceImportPlugin = (
   return {
     name: "alchemy:namespace-imports",
     transform: {
-      filter: { id: SUPPORTED_FILE_RE, code: /import\s*\*\s*as\s/ },
+      // The package names are part of the filter because the hook has to parse
+      // the module, and most namespace imports are of other packages.
+      filter: {
+        id: SUPPORTED_FILE_RE,
+        code: new RegExp(`import\\s*\\*\\s*as\\s[^"';]*["'](?:${packagePrefixes(patterns)})`),
+      },
       async handler(code, id, meta) {
         const edits = await collectNamespaceImportEdits(code, id, matchesSpecifier);
         if (edits.length === 0) return null;
