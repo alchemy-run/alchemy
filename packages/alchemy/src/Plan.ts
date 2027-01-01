@@ -33,12 +33,14 @@ import {
   isResolved,
   type NoopDiff,
   type ReplaceDiff,
+  sortBindings,
   type UpdateDiff,
 } from "./Diff.ts";
 import { emit, type PlannedAction, type PlannedBinding, type PlannedResource } from "./Events.ts";
 import { parseFqn } from "./FQN.ts";
 import { generateInstanceId } from "./InstanceId.ts";
 import * as Output from "./Output.ts";
+import { planInputHash } from "./PlanInputHash.ts";
 import {
   tryFindProviderRegistrationByType,
   missingProviderError,
@@ -302,6 +304,7 @@ export type Plan<Output = any> = {
 
 const describeBinding = (binding: BindingNode): PlannedBinding => ({
   sid: binding.sid,
+  valueSource: binding.valueSource ?? "value",
   action: binding.action,
 });
 
@@ -310,6 +313,10 @@ export const describeResource = (node: CRUD): PlannedResource => ({
   fqn: node.resource.FQN,
   logicalId: node.resource.LogicalId,
   resourceType: node.resource.Type,
+  inputHash: planInputHash({
+    props: "props" in node ? node.props : node.state.props,
+    bindings: sortBindings(node.bindings),
+  }),
   action: node.action,
   bindings: node.bindings.map(describeBinding),
   providerMode: node.mode,
@@ -899,16 +906,13 @@ const makePlan = <A>(
        */
       readonly extent: string;
       /**
-       * The persisted bindings of a settled resource, for comparing them once
-       * the peers of its cycle are known.
+       * Compare a settled resource's bindings with persisted state once its
+       * peers are known, using the same provider semantics as the first pass.
        */
-      readonly oldBindings?: ResourceBinding[];
+      readonly bindingsChanged?: (bindings: ResourceBinding[]) => boolean;
       /** The replacement its provider asked for. */
       readonly replace?: ReplaceDiff;
     }
-
-    const haveBindingsChanged = (olds: ResourceBinding[], news: ResourceBinding[]) =>
-      diffBindings(olds, news).some((binding) => binding.action !== "noop");
 
     const exposeResource = (
       resourceExpr: Output.ResourceExpr<any, any>,
@@ -944,6 +948,10 @@ const makePlan = <A>(
         // diffs that hash/compare the arrays never churn on
         // registration-order flips (or on legacy unsorted state).
         const oldBindings = dedupeBindings(oldState.bindings ?? []);
+        const bindingsChanged = (news: ResourceBinding[]) =>
+          diffBindings(oldBindings, news, {
+            supportsInheritance: provider.nativeBindingInheritance === true,
+          }).some((binding) => binding.action !== "noop");
         const bindings = stack.bindings[resource.FQN] ?? [];
         // A cycle member's bindings hold its peers' outputs: they stay
         // unresolved, and are left out of the comparison, until those are known.
@@ -987,10 +995,7 @@ const makePlan = <A>(
               nothing;
 
         if (diff == null) {
-          if (
-            havePropsChanged(oldProps, props) ||
-            (!blind && haveBindingsChanged(oldBindings, newBindings))
-          ) {
+          if (havePropsChanged(oldProps, props) || (!blind && bindingsChanged(newBindings))) {
             // the props have changed but the provider did not provide any hints as to what is stable
             // so we must assume everything has changed
             return surviving;
@@ -1023,7 +1028,7 @@ const makePlan = <A>(
           oldState.status === "replaced"
         ) {
           // we can safely return the attributes if we know they have stabilized
-          return { value: oldState.attr, extent: "settled", oldBindings };
+          return { value: oldState.attr, extent: "settled", bindingsChanged };
         } else {
           // we must assume the resource doesn't exist if it hasn't stabilized
           return nothing;
@@ -1105,12 +1110,12 @@ const makePlan = <A>(
             let suspects = (yield* Effect.forEach(
               nodes,
               (node, i) => {
-                const { oldBindings } = first[i];
-                return oldBindings === undefined
+                const { bindingsChanged } = first[i];
+                return bindingsChanged === undefined
                   ? Effect.succeed([])
                   : resolveInput(stack.bindings[node.src.FQN] ?? [], undefined, peers).pipe(
                       Effect.map((bindings) =>
-                        haveBindingsChanged(oldBindings, dedupeBindings(bindings)) ? [node] : [],
+                        bindingsChanged(dedupeBindings(bindings)) ? [node] : [],
                       ),
                     );
               },
@@ -1857,7 +1862,9 @@ const makePlan = <A>(
       // deduped `stack.bindings[fqn]` rows, so action and payload can
       // never drift. `delete` rows keep the persisted old data.
       const applyBindingData = new Map(applyBindings.map((b) => [b.sid, b.data]));
-      const bindingDiffs = diffBindings(oldBindings, newBindings).map((b) =>
+      const bindingDiffs = diffBindings(oldBindings, newBindings, {
+        supportsInheritance: provider.nativeBindingInheritance === true,
+      }).map((b) =>
         b.action === "delete" || !applyBindingData.has(b.sid)
           ? b
           : { ...b, data: applyBindingData.get(b.sid) },
@@ -2729,6 +2736,7 @@ const makePlan = <A>(
               sid: binding.sid,
               action: "delete" as const,
               data: binding.data,
+              ...(binding.valueSource === undefined ? {} : { valueSource: binding.valueSource }),
             })),
           } satisfies Delete,
         ] as const;

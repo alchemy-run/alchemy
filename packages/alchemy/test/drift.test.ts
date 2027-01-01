@@ -782,7 +782,7 @@ describe("plan", { tags: ["unit", "local"] }, () => {
       const Site = (id: string) =>
         Effect.gen(function* () {
           const a = yield* DriftResource("A", { value: "a" });
-          yield* a.bind("Env", { env: { KEY: "on" } });
+          yield* a.bind("Env", { env: { KEY: "on" } }, { valueSource: "inherit" });
           return a;
         }).pipe(Namespace.push(id));
 
@@ -798,7 +798,9 @@ describe("plan", { tags: ["unit", "local"] }, () => {
       expect(node?.resource).toMatchObject({ FQN: "Site/A", LogicalId: "A" });
       expect(node?.resource.Namespace).toBeDefined();
       // persisted bindings surface as noop rows (topology, not changes)
-      expect(node?.bindings).toMatchObject([{ sid: "Env", action: "noop" }]);
+      expect(node?.bindings).toMatchObject([
+        { sid: "Env", action: "noop", valueSource: "inherit" },
+      ]);
     }).pipe(withCloud(cloud));
   });
 });

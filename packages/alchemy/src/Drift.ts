@@ -821,9 +821,8 @@ export const plan = (stack: {
         // as noop rows so the renderer shows the binding topology without
         // implying binding changes.
         bindings: (persisted.bindings ?? []).map((binding) => ({
-          sid: binding.sid,
+          ...binding,
           action: "noop" as const,
-          data: binding.data,
         })),
         downstream: persisted.downstream ?? [],
       } as Apply;
