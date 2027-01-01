@@ -1,3 +1,4 @@
+import type { ConfigError } from "@distilled.cloud/core/errors";
 import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl } from "@distilled.cloud/fly-io";
 import {
   AuthError,
@@ -75,7 +76,7 @@ export type FlyResolvedCredentials = {
   source: { type: FlyAuthConfig["method"] | "env"; details?: string };
 };
 
-const toAuthError = (e: FlyLoginError | AuthError | Interaction.InteractionError) =>
+const toAuthError = (e: FlyLoginError | AuthError | ConfigError | Interaction.InteractionError) =>
   e._tag === "AuthError" ? e : AuthError.make({ message: `Fly: ${e.message}`, cause: e });
 
 const tokenName = (profileName: string) => `alchemy ${profileName}`;

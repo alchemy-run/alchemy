@@ -53,7 +53,7 @@ const withOAuthCredentials = <A, E, R>(
       PsCredentialsModule.fromOAuth({
         accessToken: Redacted.make(accessToken),
         organization: "",
-      }),
+      }).pipe(Layer.orDie),
       FetchHttpClient.layer,
     ),
   );
