@@ -16,10 +16,11 @@ import { SecondaryStorage, toPromiseStorage } from "./SecondaryStorage.ts";
 /**
  * Better Auth options, minus the fields alchemy owns:
  *
- * - `database` comes from the {@link Database} platform layer
- *   (`Cloudflare.D1`, `Postgres`, `Memory`, ...)
- * - `secondaryStorage` comes from the optional {@link SecondaryStorage}
- *   layer (`Cloudflare.KV`)
+ * - `database` comes from the {@link Database} service, provided by a platform
+ *   layer (`CloudflareD1`, `Postgres`, `Memory`, ...)
+ * - `secondaryStorage` comes from the optional {@link SecondaryStorage} service,
+ *   provided by a layer you supply (e.g. a Redis-backed adapter); no built-in
+ *   layer ships, and Cloudflare KV is not a fit
  * - `secret` is widened to accept `Redacted` values and Effects (resource
  *   outputs), and defaults to an auto-provisioned stable random secret
  *
