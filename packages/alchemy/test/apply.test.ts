@@ -6285,6 +6285,100 @@ describe("static stable properties (provider.stables)", { tags: ["unit", "local"
         }),
     );
   });
+
+  describe("updating upstream exposes stable attributes to downstream diffs", () => {
+    interface Parent extends Resource<
+      "Test.Parent",
+      { label: string },
+      { id: string; label: string }
+    > {}
+    const Parent = Resource<Parent>("Test.Parent");
+
+    interface Child extends Resource<"Test.Child", { parentId: string }, { parentId: string }> {}
+    const Child = Resource<Child>("Test.Child");
+
+    class ParentCloud extends Context.Service<
+      ParentCloud,
+      { failParent: boolean; childSawResolvedParentId: boolean[] }
+    >()("ParentCloud") {}
+
+    class ParentUnavailable extends Data.TaggedError("ParentUnavailable")<{}> {}
+
+    const providers = Layer.mergeAll(
+      // `id` never changes after create.
+      Provider.succeed(Parent, {
+        stables: ["id"],
+        reconcile: Effect.fn(function* ({ news, output }) {
+          const cloud = yield* ParentCloud;
+          if (cloud.failParent) return yield* new ParentUnavailable();
+          return { id: output?.id ?? "parent-1", label: news.label };
+        }),
+        delete: () => Effect.void,
+      }),
+      // A child cannot move to another parent, so an unknown parent ID may be a change.
+      Provider.succeed(Child, {
+        diff: Effect.fn(function* ({ news, output }) {
+          const cloud = yield* ParentCloud;
+          const parentId = "parentId" in news ? news.parentId : undefined;
+          const resolved = parentId !== undefined && isResolved(parentId);
+          cloud.childSawResolvedParentId.push(resolved);
+          return resolved && parentId === output?.parentId
+            ? undefined
+            : ({ action: "replace" } as const);
+        }),
+        reconcile: Effect.fn(function* ({ news }) {
+          return { parentId: news.parentId };
+        }),
+        delete: () => Effect.void,
+      }),
+    ).pipe(
+      Layer.provideMerge(
+        Layer.effect(
+          ParentCloud,
+          Effect.sync(() => ({ failParent: false, childSawResolvedParentId: [] as boolean[] })),
+        ),
+      ),
+    );
+
+    const { test } = Test.make({ providers });
+
+    for (const label of ["a", "b"]) {
+      test.provider(
+        `a downstream diff sees the stable id of an upstream whose update failed (redeclared label ${label})`,
+        (stack) =>
+          Effect.gen(function* () {
+            const cloud = yield* ParentCloud;
+            yield* stack.destroy();
+            cloud.failParent = false;
+            const declare = (parentLabel: string) =>
+              Effect.gen(function* () {
+                const parent = yield* Parent("Parent", { label: parentLabel });
+                yield* Child("Child", { parentId: parent.id });
+              });
+            yield* stack.deploy(declare("a"));
+            // The Parent's update fails, leaving its row `updating`. With label
+            // "a" the update has unchanged props (forced); with "b" it renames.
+            cloud.failParent = true;
+            const failed = yield* Effect.exit(
+              label === "a"
+                ? stack.deploy(declare("a"), { force: true })
+                : stack.deploy(declare("b")),
+            );
+            expect(Exit.isFailure(failed)).toBe(true);
+            expect((yield* getState("Parent"))?.status).toEqual("updating");
+            cloud.failParent = false;
+            cloud.childSawResolvedParentId.length = 0;
+            const plan = yield* stack.plan(declare(label));
+            const actions = Object.fromEntries(
+              Object.values(plan.resources).map((node) => [node.resource.LogicalId, node.action]),
+            );
+            expect(actions).toEqual({ Parent: "update", Child: "noop" });
+            expect(cloud.childSawResolvedParentId).toEqual([true]);
+            yield* stack.destroy();
+          }),
+      );
+    }
+  });
 });
 
 describe("Redacted props/outputs survive deploy", { tags: ["unit", "local"] }, () => {

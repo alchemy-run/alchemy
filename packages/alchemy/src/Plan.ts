@@ -1014,7 +1014,18 @@ const makePlan = <A>(
         // without them the forced upstream would only expose
         // `provider.stables` and identity-sensitive consumers would
         // falsely plan a replacement (#1832).
-        if (options.force) {
+        //
+        // An `updating` row is the same when its interrupted update had
+        // unchanged props: the resource-graph pass diffs the same baseline
+        // and resumes the update in place, so its persisted stable
+        // attributes survive and downstream diffs must see them (#4139).
+        // When the failed attempt changed props, the graph pass diffs
+        // `oldState.props` while this pass diffs `oldState.old.props`; a
+        // revert could plan a replacement there, so keep exposing nothing.
+        if (
+          options.force ||
+          (oldState.status === "updating" && !havePropsChanged(oldState.old.props, oldState.props))
+        ) {
           return surviving;
         }
         if (
