@@ -226,7 +226,7 @@ const operationContext = Effect.gen(function* () {
           ),
           ModalTransport,
         ),
-      ).pipe(Effect.scoped);
+      ).pipe(Effect.orDie, Effect.scoped);
     }
     // A Modal Function or Server: call as the container (see `Bind`).
     const socket = yield* containerSocket;

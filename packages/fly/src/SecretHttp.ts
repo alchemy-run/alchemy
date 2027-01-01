@@ -141,7 +141,7 @@ export const makeKmsAuth = (ambient: Context.Context<HttpClient.HttpClient>): Se
                 credentials({
                   apiKey: Redacted.make("unused"),
                   apiBaseUrl: "http://localhost/v1",
-                }),
+                }).pipe(Layer.orDie),
               ),
             ),
           ),

@@ -1,3 +1,4 @@
+import type { ConfigError } from "@distilled.cloud/core/errors";
 import { Query } from "@distilled.cloud/core/query";
 import {
   CredentialsFromApiToken,
@@ -60,7 +61,7 @@ const anonymousRailway = (apiBaseUrl?: string) =>
 export const provideAnonymousRailway = <A, E>(
   effect: Effect.Effect<A, E, GqlTransport>,
   apiBaseUrl?: string,
-): Effect.Effect<A, E> => effect.pipe(Effect.provide(anonymousRailway(apiBaseUrl)));
+): Effect.Effect<A, E | ConfigError> => effect.pipe(Effect.provide(anonymousRailway(apiBaseUrl)));
 
 const LOGIN_POLL_TIMES = 300;
 
