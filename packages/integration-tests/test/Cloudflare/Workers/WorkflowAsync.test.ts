@@ -982,6 +982,82 @@ test.provider(
   },
 );
 
+const concurrencyHost = (
+  concurrency: Cloudflare.Workflows.WorkflowConcurrency | undefined,
+  compatibilityDate = "2025-01-01",
+) =>
+  Cloudflare.Worker("ConcurrencyHost", {
+    main: namedWorkflowMain,
+    compatibility: { date: compatibilityDate },
+    env: {
+      MY_WORKFLOW: Cloudflare.Workflow("MyWorkflow", { concurrency }),
+    },
+  });
+
+// Cloudflare records `concurrency` on each Workflow version; read the newest.
+const appliedConcurrency = (accountId: string, workflowName: string) =>
+  workflows.listVersions.items({ accountId, workflowName }).pipe(
+    Stream.runCollect,
+    Effect.map(
+      (versions) =>
+        Array.from(versions)
+          .sort((a, b) => b.createdOn.localeCompare(a.createdOn))
+          .at(0)?.concurrency?.limit ?? undefined,
+    ),
+  );
+
+const waitForConcurrency = (accountId: string, workflowName: string, expected?: number) =>
+  appliedConcurrency(accountId, workflowName).pipe(
+    Effect.flatMap((limit) =>
+      limit === expected
+        ? Effect.succeed(limit)
+        : Effect.fail(new Error(`concurrency limit ${limit}, expected ${expected}`)),
+    ),
+    Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 15 }),
+  );
+
+test.provider(
+  "applies a workflow's concurrency limit, keeps it across a Worker upload, and lifts it when removed",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      const host = yield* stack.deploy(concurrencyHost({ limit: 1 }));
+      const workflowName = yield* readWorkflowName(host.workerName);
+      expect(yield* waitForConcurrency(accountId, workflowName, 1)).toBe(1);
+
+      const settled = yield* stack.plan(concurrencyHost({ limit: 1 }));
+      expect(settled.resources.MyWorkflow?.action).toEqual("noop");
+
+      // A new upload of the host Worker alone keeps the Workflow's limit.
+      const workerOnly = yield* stack.plan(concurrencyHost({ limit: 1 }, "2025-01-02"));
+      expect(workerOnly.resources.MyWorkflow?.action).toEqual("noop");
+      yield* stack.deploy(concurrencyHost({ limit: 1 }, "2025-01-02"));
+      expect(yield* waitForConcurrency(accountId, workflowName, 1)).toBe(1);
+
+      const raised = yield* stack.plan(concurrencyHost({ limit: 3 }, "2025-01-02"));
+      expect(raised.resources.MyWorkflow?.action).toEqual("update");
+      yield* stack.deploy(concurrencyHost({ limit: 3 }, "2025-01-02"));
+      expect(yield* waitForConcurrency(accountId, workflowName, 3)).toBe(3);
+
+      yield* stack.deploy(concurrencyHost(undefined, "2025-01-02"));
+      expect(yield* waitForConcurrency(accountId, workflowName, undefined)).toBeUndefined();
+
+      yield* stack.destroy();
+      yield* expectWorkflowGone(accountId, workflowName);
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:worker",
+      "provider:cloudflare:workflow",
+      "live",
+    ],
+    timeout: 180_000,
+  },
+);
+
 const namedJurisdictionHost = (
   workflowName: string,
   jurisdiction: Cloudflare.Workflows.WorkflowJurisdiction,
