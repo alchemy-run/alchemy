@@ -6,6 +6,7 @@ import * as Repos from "@distilled.cloud/github/repos";
 import * as Output from "alchemy/Output";
 import { destroy } from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import { repoOf, expectFound } from "./lookup.ts";
 import { gh } from "./scope.ts";
@@ -267,6 +268,86 @@ test.provider.skipIf(!owner)(
     }).pipe(logLevel),
   {
     tags: ["provider:github", "provider:github:repository", "provider:github:variable", "live"],
+    timeout: 120_000,
+  },
+);
+
+test.provider.skipIf(!owner)(
+  "an environment that changes keeps its secrets and variables",
+  (stack) =>
+    Effect.gen(function* () {
+      const name = "alchemy-test-kept-secrets";
+
+      yield* stack.destroy();
+
+      const deployWith = (
+        deploymentBranchPolicy: GitHub.EnvironmentProps["deploymentBranchPolicy"],
+      ) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const repository = yield* GitHub.Repository("Repo", {
+              owner,
+              name: repo,
+              description: "alchemy-effect environment test",
+              visibility: "public",
+              autoInit: true,
+            });
+
+            const environment = yield* GitHub.Environment("Env", {
+              owner,
+              repository: repoName(repository),
+              name,
+              deploymentBranchPolicy,
+            }).pipe(destroy());
+
+            yield* GitHub.Secret("Secret", {
+              owner,
+              repository: repoName(repository),
+              environment,
+              name: "ALCHEMY_ENV_SECRET",
+              value: Redacted.make("kept"),
+            }).pipe(destroy());
+
+            yield* GitHub.Variable("Variable", {
+              owner,
+              repository: repoName(repository),
+              environment,
+              name: "ALCHEMY_ENV_VARIABLE",
+              value: "kept",
+            }).pipe(destroy());
+          }),
+        );
+
+      const scope = { owner, repo, environment_name: name };
+      const kept = Effect.gen(function* () {
+        const secret = yield* gh(
+          Actions.getEnvironmentSecret({ ...scope, secret_name: "ALCHEMY_ENV_SECRET" }),
+        ).pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+        const variable = yield* gh(
+          Actions.getEnvironmentVariable({ ...scope, name: "ALCHEMY_ENV_VARIABLE" }),
+        ).pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+        return { secret: secret?.name, variable: variable?.value };
+      });
+
+      yield* deployWith({ customBranchPolicies: ["main"] });
+      expect(yield* kept).toEqual({ secret: "ALCHEMY_ENV_SECRET", variable: "kept" });
+
+      // The environment updates in place, so what is scoped to it stays where it is: planned
+      // as a replacement, each would be written again, then deleted from that same place.
+      yield* deployWith({ customBranchPolicies: ["main", "release/*"] });
+      expect(yield* kept).toEqual({ secret: "ALCHEMY_ENV_SECRET", variable: "kept" });
+
+      yield* stack.destroy();
+      expect(yield* kept).toEqual({ secret: undefined, variable: undefined });
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:github",
+      "provider:github:repository",
+      "provider:github:secret",
+      "provider:github:variable",
+      "live",
+    ],
     timeout: 120_000,
   },
 );
