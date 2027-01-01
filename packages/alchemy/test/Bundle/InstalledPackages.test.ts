@@ -416,7 +416,11 @@ describe("Lambda external packages", { tags: ["unit", "local"] }, () => {
             }),
         });
 
-        expect(artifactPackageJson).toEqual({ private: true, dependencies: { sharp: "^0.34.5" } });
+        expect(artifactPackageJson).toEqual({
+          name: "alchemy-lambda-packages",
+          private: true,
+          dependencies: { sharp: "^0.34.5" },
+        });
         // No lockfile in the fixture means nothing to pin, so the install is a
         // single plain `npm install` instead of the lockfile-generate + ci pair.
         expect(installArgs).toEqual([npmPlainInstallArgs("arm64")]);
@@ -445,6 +449,28 @@ describe("Lambda external packages", { tags: ["unit", "local"] }, () => {
       } finally {
         yield* fs.remove(root, { recursive: true }).pipe(Effect.ignore);
       }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("returns the same files when it installs the same packages twice", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const install = installResolvedPackages({
+        resolved: { sharp: "0.34.5" },
+        architecture: "arm64",
+        // Like npm, name the lockfile after the directory of an unnamed package.
+        runNpmInstall: (directory) =>
+          Effect.gen(function* () {
+            const manifest = yield* fs.readFileString(path.join(directory, "package.json"));
+            const name = JSON.parse(manifest).name ?? path.basename(directory);
+            yield* fs.writeFileString(
+              path.join(directory, "package-lock.json"),
+              JSON.stringify({ name }),
+            );
+          }),
+      });
+      expect(yield* install).toEqual(yield* install);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
