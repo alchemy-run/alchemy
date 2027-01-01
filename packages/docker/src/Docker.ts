@@ -57,6 +57,154 @@ const decodeInspectResult = Schema.NonEmptyArray(Schema.Unknown).pipe(
   Schema.decodeEffect,
 );
 
+// Docker inspect output is open: keep fields this version doesn't know at
+// every object boundary so a decoded container can be passed through whole.
+const openStruct = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
+  Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)]);
+
+const mutableArray = <S extends Schema.Constraint>(schema: S) =>
+  Schema.Array(schema).pipe(Schema.mutable);
+
+const StringMap = Schema.Record(Schema.String, Schema.String);
+const NullableStringMap = StringMap.pipe(Schema.NullOr);
+const OptionalNullableStringMap = NullableStringMap.pipe(Schema.optionalKey);
+const NullableStringArray = Schema.String.pipe(mutableArray, Schema.NullOr);
+const OptionalNullableStringArray = NullableStringArray.pipe(Schema.optionalKey);
+
+const PortBinding = openStruct({
+  HostIp: Schema.String,
+  HostPort: Schema.String,
+});
+const NullablePortBinding = PortBinding.pipe(mutableArray, Schema.NullOr);
+const PortBindings = Schema.Record(Schema.String, NullablePortBinding).pipe(Schema.NullOr);
+
+const NetworkInspect = openStruct({
+  NetworkID: Schema.String,
+  Aliases: NullableStringArray,
+  IPAMConfig: openStruct({
+    IPv4Address: Schema.optionalKey(Schema.String),
+    IPv6Address: Schema.optionalKey(Schema.String),
+  }).pipe(Schema.NullOr, Schema.optionalKey),
+  IPAddress: Schema.optionalKey(Schema.String),
+  GlobalIPv6Address: Schema.optionalKey(Schema.String),
+  GwPriority: Schema.optionalKey(Schema.Number),
+  DriverOpts: OptionalNullableStringMap,
+});
+
+const ContainerInspect = openStruct({
+  Id: Schema.String,
+  Image: Schema.String,
+  Name: Schema.optionalKey(Schema.String),
+  State: openStruct({
+    Status: Schema.Literals([
+      "created",
+      "running",
+      "paused",
+      "restarting",
+      "removing",
+      "exited",
+      "dead",
+    ]),
+    Health: openStruct({
+      Status: Schema.Literals(["starting", "healthy", "unhealthy"]),
+    }).pipe(Schema.optionalKey),
+  }),
+  Created: Schema.String,
+  Config: openStruct({
+    Image: Schema.String,
+    Cmd: NullableStringArray,
+    Env: NullableStringArray,
+    Hostname: Schema.optionalKey(Schema.String),
+    Entrypoint: OptionalNullableStringArray,
+    WorkingDir: Schema.optionalKey(Schema.String),
+    Tty: Schema.optionalKey(Schema.Boolean),
+    OpenStdin: Schema.optionalKey(Schema.Boolean),
+    User: Schema.optionalKey(Schema.String),
+    StopSignal: Schema.optionalKey(Schema.String),
+    Labels: NullableStringMap,
+    StopTimeout: Schema.optionalKey(Schema.Number),
+    Healthcheck: openStruct({
+      Test: OptionalNullableStringArray,
+      Interval: Schema.optionalKey(Schema.Number),
+      Timeout: Schema.optionalKey(Schema.Number),
+      Retries: Schema.optionalKey(Schema.Number),
+      StartPeriod: Schema.optionalKey(Schema.Number),
+      StartInterval: Schema.optionalKey(Schema.Number),
+    }).pipe(Schema.NullOr, Schema.optionalKey),
+  }),
+  HostConfig: openStruct({
+    PortBindings,
+    Binds: NullableStringArray,
+    ExtraHosts: NullableStringArray,
+    Dns: OptionalNullableStringArray,
+    DnsSearch: OptionalNullableStringArray,
+    DnsOptions: OptionalNullableStringArray,
+    RestartPolicy: openStruct({
+      Name: Schema.String,
+      MaximumRetryCount: Schema.Number,
+    }),
+    AutoRemove: Schema.Boolean,
+    NetworkMode: Schema.optionalKey(Schema.String),
+    CapAdd: OptionalNullableStringArray,
+    CapDrop: OptionalNullableStringArray,
+    Memory: Schema.optionalKey(Schema.Number),
+    ShmSize: Schema.optionalKey(Schema.Number),
+    IpcMode: Schema.optionalKey(Schema.String),
+    PidMode: Schema.optionalKey(Schema.String),
+    Sysctls: OptionalNullableStringMap,
+    Privileged: Schema.optionalKey(Schema.Boolean),
+    DeviceRequests: openStruct({
+      Driver: Schema.optionalKey(Schema.String),
+      Count: Schema.optionalKey(Schema.Number),
+      DeviceIDs: OptionalNullableStringArray,
+      Capabilities: Schema.String.pipe(
+        mutableArray,
+        mutableArray,
+        Schema.NullOr,
+        Schema.optionalKey,
+      ),
+      Options: OptionalNullableStringMap,
+    }).pipe(mutableArray, Schema.NullOr, Schema.optionalKey),
+    MemorySwap: Schema.optionalKey(Schema.Number),
+    MemoryReservation: Schema.optionalKey(Schema.Number),
+    NanoCpus: Schema.optionalKey(Schema.Number),
+    CpusetCpus: Schema.optionalKey(Schema.String),
+    CpusetMems: Schema.optionalKey(Schema.String),
+    PidsLimit: Schema.Number.pipe(Schema.NullOr, Schema.optionalKey),
+    ReadonlyRootfs: Schema.optionalKey(Schema.Boolean),
+    SecurityOpt: OptionalNullableStringArray,
+    UsernsMode: Schema.optionalKey(Schema.String),
+    GroupAdd: OptionalNullableStringArray,
+    Ulimits: openStruct({
+      Name: Schema.String,
+      Soft: Schema.Number,
+      Hard: Schema.Number,
+    }).pipe(mutableArray, Schema.NullOr, Schema.optionalKey),
+    LogConfig: openStruct({
+      Type: Schema.String,
+      Config: NullableStringMap,
+    }).pipe(Schema.optionalKey),
+    OomScoreAdj: Schema.optionalKey(Schema.Number),
+    Init: Schema.Boolean.pipe(Schema.NullOr, Schema.optionalKey),
+    Tmpfs: OptionalNullableStringMap,
+    Devices: openStruct({
+      PathOnHost: Schema.String,
+      PathInContainer: Schema.String,
+      CgroupPermissions: Schema.String,
+    }).pipe(mutableArray, Schema.NullOr, Schema.optionalKey),
+  }),
+  AppArmorProfile: Schema.optionalKey(Schema.String),
+  NetworkSettings: openStruct({
+    Networks: Schema.Record(Schema.String, NetworkInspect).pipe(Schema.NullOr),
+    Ports: Schema.optionalKey(PortBindings),
+  }),
+});
+
+const decodeContainerInspect = Schema.NonEmptyArray(ContainerInspect).pipe(
+  Schema.fromJsonString,
+  Schema.decodeEffect,
+);
+
 const decodeSwarmInfo = Schema.Struct({
   NodeID: Schema.String,
   LocalNodeState: Schema.String,
@@ -198,7 +346,11 @@ export class Docker extends Context.Service<
         label?: Record<string, string>;
         context?: Docker.Target;
       }) => Effect.Effect<CommandOutput, PlatformError>;
-      /** Inspects a container. */
+      /**
+       * Inspects a container. The CLI output is validated against the container
+       * shape; malformed output fails with `PlatformError` (`InvalidData`), while
+       * a missing container fails with `PlatformError` (`NotFound`).
+       */
       readonly inspect: (
         name: string,
         context?: Docker.Target,
@@ -642,7 +794,7 @@ export declare namespace Docker {
       Labels: Record<string, string> | null;
       StopTimeout?: number;
       Healthcheck?: {
-        Test: string[] | null;
+        Test?: string[] | null;
         Interval?: number;
         Timeout?: number;
         Retries?: number;
@@ -654,9 +806,9 @@ export declare namespace Docker {
       PortBindings: Record<string, Array<{ HostIp: string; HostPort: string }> | null> | null;
       Binds: string[] | null;
       ExtraHosts: string[] | null;
-      Dns?: string[];
-      DnsSearch?: string[];
-      DnsOptions?: string[];
+      Dns?: string[] | null;
+      DnsSearch?: string[] | null;
+      DnsOptions?: string[] | null;
       RestartPolicy: { Name: string; MaximumRetryCount: number };
       AutoRemove: boolean;
       NetworkMode?: string;
@@ -672,15 +824,15 @@ export declare namespace Docker {
         Driver?: string;
         Count?: number;
         DeviceIDs?: string[] | null;
-        Capabilities?: string[][];
-        Options?: Record<string, string>;
+        Capabilities?: string[][] | null;
+        Options?: Record<string, string> | null;
       }> | null;
       MemorySwap?: number;
       MemoryReservation?: number;
       NanoCpus?: number;
       CpusetCpus?: string;
       CpusetMems?: string;
-      PidsLimit?: number;
+      PidsLimit?: number | null;
       ReadonlyRootfs?: boolean;
       SecurityOpt?: string[] | null;
       UsernsMode?: string;
@@ -879,20 +1031,27 @@ const makeDocker = (options: DockerOptions) =>
         Effect.scoped,
       );
 
-    const runInspect = <T>(args: Array<string>) =>
+    const runInspect = <T>(
+      args: Array<string>,
+      decode?: (stdout: string) => Effect.Effect<readonly [T, ...T[]], Schema.SchemaError>,
+      description = "Docker inspect returned malformed JSON or an empty result.",
+    ) =>
       run(args).pipe(
-        Effect.flatMap(({ stdout }) =>
-          decodeInspectResult(stdout).pipe(
-            Effect.map(([item]) => item as T),
+        Effect.flatMap(({ stdout }) => {
+          const decoded: Effect.Effect<T, Schema.SchemaError> =
+            decode === undefined
+              ? decodeInspectResult(stdout).pipe(Effect.map(([item]) => item as T))
+              : decode(stdout).pipe(Effect.map(([item]) => item));
+          return decoded.pipe(
             Effect.mapError(() =>
               systemError({
                 _tag: "InvalidData",
                 args,
-                description: "Docker inspect returned malformed JSON or an empty result.",
+                description,
               }),
             ),
-          ),
-        ),
+          );
+        }),
       );
 
     // Merge `credentials` into the ambient auth config: the process's
@@ -1119,12 +1278,11 @@ const makeDocker = (options: DockerOptions) =>
             env,
           ),
         inspect: (name, context) =>
-          runInspect<Docker.Container>([
-            ...dockerTargetArgs(context),
-            "container",
-            "inspect",
-            name,
-          ]),
+          runInspect<Docker.Container>(
+            [...dockerTargetArgs(context), "container", "inspect", name],
+            decodeContainerInspect,
+            "Docker container inspect returned malformed JSON or an invalid container.",
+          ),
         remove: (name, force, context) =>
           run([...dockerTargetArgs(context), "container", "rm", name, ...(force ? ["-f"] : [])]),
         start: (name, context) => run([...dockerTargetArgs(context), "container", "start", name]),
