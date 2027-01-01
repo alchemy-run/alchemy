@@ -79,7 +79,7 @@ const FakeHandlers = Layer.succeed(Git.Handlers, {
     mergePull: unexpected,
     pullFiles: unexpected,
   },
-  internal: { hashPart: echoBody },
+  internal: { hashPart: echoBody, buildBundle: echoBody },
 });
 
 const Authentication = HttpRouter.middleware((httpEffect) =>

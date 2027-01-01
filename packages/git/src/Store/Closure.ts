@@ -96,6 +96,11 @@ export interface ClosureOptions {
    * @default MANIFEST_CAP
    */
   readonly manifestCap?: number | undefined;
+  /**
+   * Filled with the tree-entry name each tree or blob was first reached
+   * under — the delta bundle groups versions of a file by it (DESIGN §22.19).
+   */
+  readonly names?: Map<Oid, string> | undefined;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -522,6 +527,9 @@ export const computeClosure = (options: ClosureOptions) =>
               if (kind === "tree" && treeEntryKind(other.mode) === "tree") subBases.push(other.oid);
             }
             if (held || visitedObjects.has(entry.oid)) continue;
+            if (options.names !== undefined && !options.names.has(entry.oid)) {
+              options.names.set(entry.oid, entry.name);
+            }
             if (kind === "tree") {
               next.push({ tree: entry.oid, bases: subBases });
             } else {

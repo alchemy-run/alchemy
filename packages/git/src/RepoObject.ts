@@ -26,6 +26,7 @@
  * ```
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import type * as cf from "@cloudflare/workers-types";
 import type { HttpEffect } from "alchemy/Http";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -40,6 +41,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -64,16 +66,22 @@ import {
 } from "./Api.ts";
 import type { BlobMultipart, UploadedPart } from "./BlobStore.ts";
 import { BlobStore, type BlobStoreShape } from "./BlobStore.ts";
-import { type HasherShape, type HashPartResult } from "./Hasher/Hasher.ts";
+import {
+  HASHER_BINDING,
+  InternalSecret,
+  type HasherShape,
+  type HashPartResult,
+} from "./Hasher/Hasher.ts";
 import {
   bundleCovers,
   bundleUncovered,
-  hasBundleMember,
   hashRefs,
+  hasBundleMember,
   runBundleJob,
   type BundleInfo,
 } from "./Jobs/Bundle.ts";
 import { runCompactJob, runGeometricMergeJob, shouldCompact } from "./Jobs/Compact.ts";
+import { BUNDLE_ROUTE, type BundlePlan, type BundlePlanEntry } from "./Jobs/DeltaBundle.ts";
 import {
   backfillForkPackKeys,
   runForkJob,
@@ -158,7 +166,14 @@ import {
   LocWire,
   OidMap,
 } from "./Store/IngestIndex.ts";
-import { headKey, incomingScratchKey, packIdOfKey, packKeyOf } from "./Store/Keys.ts";
+import {
+  bundleKey,
+  headKey,
+  incomingScratchKey,
+  packIdOfKey,
+  packKeyOf,
+  packKeyOfRow,
+} from "./Store/Keys.ts";
 import {
   makeObjectStore,
   MAX_OBJECT_SIZE,
@@ -913,6 +928,14 @@ export interface GitRepoShape {
   readonly readGcStatus: () => Effect.Effect<GcStatusData, RepoAuthError, RuntimeContext>;
   readonly startPurge: () => Effect.Effect<void, RepoAuthError, RuntimeContext>;
   readonly getRepoMeta: () => Effect.Effect<RepoMetaData, RepoAuthError, RuntimeContext>;
+  /**
+   * Stored zdata of row-resident objects, for the Worker-side bundle
+   * builder (DESIGN §22.19): per requested oid, `u32 length` then the bytes,
+   * or `0xffffffff` when the object is not a row.
+   */
+  readonly readRowZData: (
+    oids: ReadonlyArray<string>,
+  ) => Effect.Effect<Uint8Array, StoreError, RuntimeContext>;
   /**
    * Repo metadata for the Worker's own bookkeeping and the wire path: the
    * config row only, `objects` reads as zeros. `getRepoMeta` adds the
@@ -3811,6 +3834,16 @@ export const GitRepoLive = GitRepo.make(
     // production, in-process in tests without the binding.
     const registry = yield* RegistryStore;
     const selfNamespace = yield* Cloudflare.DurableObjectScope;
+    // The self binding and internal secret: the bundle cut posts its plan to
+    // the Worker's bundle route so deltification never runs on this DO
+    // (DESIGN §22.19). Absent in hosts without GIT_WORKER_OPTIONS.
+    const workerEnv = yield* Effect.serviceOption(WorkerEnvironment);
+    const selfFetcher = Option.isSome(workerEnv)
+      ? ((workerEnv.value as Record<string, unknown>)[HASHER_BINDING] as
+          | { readonly fetch: (input: string, init?: RequestInit) => Promise<Response> }
+          | undefined)
+      : undefined;
+    const internalSecret = yield* InternalSecret;
 
     return Effect.gen(function* () {
       // ── Inner init: per-instance construction (runtime only) ────────────
@@ -4609,7 +4642,9 @@ export const GitRepoLive = GitRepo.make(
           // all covered by the current bundle is served as bytes straight
           // from R2 — no closure walk, no per-object reads. `bundleCovers`
           // refuses anything with haves/depth/shallow state.
-          const bundle = yield* readBundle;
+          // A bundle may hold OFS_DELTA entries (DESIGN §22.19): only a client
+          // that asked for ofs-delta gets one (every git client does).
+          const bundle = req.capabilities.has("ofs-delta") ? yield* readBundle : undefined;
           if (
             req.done &&
             bundle !== undefined &&
@@ -5328,6 +5363,96 @@ export const GitRepoLive = GitRepo.make(
        * Cuts a clone bundle for the current refs (DESIGN.md §12.2) so future
        * clones are served as bytes from R2 instead of a fresh closure walk.
        */
+      /**
+       * Plans a delta-compressed bundle (DESIGN §22.19) and has the Worker
+       * build it: the plan is the closure plus where each object's stored
+       * bytes are and the name it was reached under. This DO only answers
+       * the builder's batched row reads while it works.
+       */
+      const cutDeltaBundle = (
+        repoId: string,
+        refs: ReadonlyArray<{ readonly name: string; readonly oid: string }>,
+        entries: ReadonlyArray<ManifestEntry>,
+        names: ReadonlyMap<string, string>,
+      ) =>
+        Effect.gen(function* () {
+          const coords = new Map<
+            string,
+            {
+              location: string;
+              r2_key: string | null;
+              pack_id: string | null;
+              pack_offset: number | null;
+            }
+          >();
+          const oids = entries.map((entry) => entry.oid);
+          for (let at = 0; at < oids.length; at += 2_000) {
+            const rows = yield* sql.inChunks<{
+              oid: string;
+              location: string;
+              r2_key: string | null;
+              pack_id: string | null;
+              pack_offset: number | null;
+            }>(
+              (ph) =>
+                `SELECT oid, location, r2_key, pack_id, pack_offset FROM objects WHERE oid IN (${ph}) AND ${LIVE_OBJECTS}`,
+              oids.slice(at, at + 2_000),
+            );
+            for (const row of rows) coords.set(row.oid, row);
+            yield* yieldToLoop;
+          }
+          const planned: Array<BundlePlanEntry> = [];
+          for (const entry of entries) {
+            const row = coords.get(entry.oid);
+            if (row === undefined) {
+              return yield* StoreError.make({ reason: `bundle: ${entry.oid} vanished` });
+            }
+            planned.push({
+              oid: entry.oid,
+              type: entry.type,
+              size: entry.size,
+              zsize: entry.zsize,
+              location: row.location,
+              key:
+                row.location === "pack" && row.pack_id !== null
+                  ? packKeyOfRow(repoId, { pack_id: row.pack_id, r2_key: row.r2_key })
+                  : row.location === "r2"
+                    ? (row.r2_key ?? undefined)
+                    : undefined,
+              offset: row.pack_offset ?? undefined,
+              name: names.get(entry.oid),
+            });
+          }
+          const refsHash = hashRefs(refs);
+          const plan: BundlePlan = {
+            repoId,
+            key: bundleKey(repoId, refsHash),
+            refsHash,
+            refs,
+            entries: planned,
+          };
+          const token = Redacted.value(yield* internalSecret);
+          const response = yield* Effect.tryPromise({
+            try: () =>
+              selfFetcher!.fetch(`https://self${BUNDLE_ROUTE}`, {
+                method: "POST",
+                headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+                body: JSON.stringify(plan),
+              }),
+            catch: (error) => StoreError.make({ reason: `bundle route: ${String(error)}` }),
+          });
+          const text = yield* Effect.tryPromise({
+            try: () => response.text(),
+            catch: (error) => StoreError.make({ reason: `bundle route: ${String(error)}` }),
+          });
+          if (response.status !== 200) {
+            return yield* StoreError.make({
+              reason: `bundle route ${response.status}: ${text.slice(0, 300)}`,
+            });
+          }
+          return JSON.parse(text) as BundleInfo;
+        });
+
       const runBundleAlarm = Effect.gen(function* () {
         const meta = yield* requireMeta;
         const objects = storeFor(meta.repoId);
@@ -5338,7 +5463,8 @@ export const GitRepoLive = GitRepo.make(
         const shallowRoots = JSON.parse(
           (yield* getConfig("shallow_roots")) ?? "[]",
         ) as ReadonlyArray<string>;
-        const closure = yield* computeClosure({ sql, objects })({
+        const names = new Map<string, string>();
+        const closure = yield* computeClosure({ sql, objects, names })({
           wants: refRows.map((ref) => ref.oid),
           haves: [],
           clientShallow: [],
@@ -5349,13 +5475,28 @@ export const GitRepoLive = GitRepo.make(
           ),
         );
         const refs = refRows.map((ref) => ({ name: ref.name, oid: ref.oid }));
-        const info = yield* runBundleJob({
-          repoId: meta.repoId,
-          refs,
-          entries: closure.entries,
-          packStream: (entries) => packStream(entries, objects),
-          blobs,
-        });
+        const delta =
+          selfFetcher === undefined || shallowRoots.length > 0 || closure.entries.length === 0
+            ? undefined
+            : yield* cutDeltaBundle(meta.repoId, refs, closure.entries, names).pipe(
+                Effect.catch((error) =>
+                  Effect.as(
+                    Effect.logWarning(
+                      `delta bundle failed, cutting a plain one: ${describeError(error)}`,
+                    ),
+                    undefined,
+                  ),
+                ),
+              );
+        const info =
+          delta ??
+          (yield* runBundleJob({
+            repoId: meta.repoId,
+            refs,
+            entries: closure.entries,
+            packStream: (entries) => packStream(entries, objects),
+            blobs,
+          }));
         if (info !== undefined) {
           const previous = yield* readBundle;
           if (previous !== undefined && previous.key !== info.key) {
@@ -5631,6 +5772,32 @@ export const GitRepoLive = GitRepo.make(
         getRepoMeta: Effect.fn(function* () {
           const meta = yield* requireMetaStats;
           return meta;
+        }),
+
+        readRowZData: Effect.fn(function* (oids: ReadonlyArray<string>) {
+          const rows = yield* sql.inChunks<{ oid: string; zdata: ArrayBuffer | null }>(
+            (ph) =>
+              `SELECT oid, zdata FROM objects WHERE oid IN (${ph}) AND location = 'row' AND ${LIVE_OBJECTS}`,
+            oids,
+          );
+          const byOid = new Map(rows.map((row) => [row.oid, row.zdata]));
+          let total = 0;
+          for (const oid of oids) total += 4 + (byOid.get(oid)?.byteLength ?? 0);
+          const out = new Uint8Array(total);
+          const view = new DataView(out.buffer);
+          let at = 0;
+          for (const oid of oids) {
+            const zdata = byOid.get(oid);
+            if (zdata === undefined || zdata === null) {
+              view.setUint32(at, 0xffffffff);
+              at += 4;
+              continue;
+            }
+            view.setUint32(at, zdata.byteLength);
+            out.set(new Uint8Array(zdata), at + 4);
+            at += 4 + zdata.byteLength;
+          }
+          return out;
         }),
 
         readMeta: Effect.fn(function* () {

@@ -1140,7 +1140,7 @@ test(
     // shape a fresh clone sends. No capabilities, so the response is
     // `NAK` followed by the raw pack.
     const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
-    const body = `${pkt(`want ${head}\n`)}0000${pkt("done\n")}`;
+    const body = `${pkt(`want ${head} ofs-delta\n`)}0000${pkt("done\n")}`;
     const client = yield* HttpClient.HttpClient;
     // The first bundle is cut a few seconds after the first push; ask until it covers HEAD.
     const response = yield* client
@@ -1219,7 +1219,7 @@ test(
         );
 
     // The bundle job runs after the push; wait for it to cover HEAD.
-    const sideband = yield* fetchPack(" side-band-64k").pipe(
+    const sideband = yield* fetchPack(" side-band-64k ofs-delta").pipe(
       Effect.repeat({
         schedule: Schedule.spaced("500 millis"),
         until: (r) => r.via !== undefined,
@@ -1234,7 +1234,7 @@ test(
     expect(framed.error).toBeUndefined();
     expect(framed.objects).toBeGreaterThan(20);
 
-    const raw = yield* fetchPack("");
+    const raw = yield* fetchPack(" ofs-delta");
     expect(raw.via).toBe("head-snapshot:bundle");
     const plain = verifyPackResponse(raw.bytes, false);
     expect(plain.error).toBeUndefined();
@@ -1344,7 +1344,7 @@ test(
               authorization: `Bearer ${repo.token}`,
               "content-type": "application/x-git-upload-pack-request",
             }),
-            HttpClientRequest.bodyText(`${pkt(`want ${oid}\n`)}0000${pkt("done\n")}`),
+            HttpClientRequest.bodyText(`${pkt(`want ${oid} ofs-delta\n`)}0000${pkt("done\n")}`),
           ),
         )
         .pipe(
