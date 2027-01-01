@@ -23,8 +23,19 @@ test.provider.skipIf(!!process.env.FAST)(
             const api = yield* AWS.ApiGateway.RestApi("AgStageApi", {
               endpointConfiguration: { types: ["REGIONAL"] },
             });
+            const parent = yield* AWS.ApiGateway.Resource("AgStagePath", {
+              restApi: api,
+              parentId: api.rootResourceId,
+              pathPart: "api",
+            });
+            const child = yield* AWS.ApiGateway.Resource("AgStageStatus", {
+              restApi: api,
+              parentId: parent.resourceId,
+              pathPart: "status",
+            });
             yield* AWS.ApiGateway.Method("AgStageMock", {
               restApi: api,
+              resourceId: child.resourceId,
               httpMethod: "GET",
               authorizationType: "NONE",
               integration: { type: "MOCK" },
@@ -37,6 +48,7 @@ test.provider.skipIf(!!process.env.FAST)(
               variables,
               methodSettings: {
                 "*/*": { throttlingBurstLimit: burst, throttlingRateLimit: burst * 10 },
+                "/api/status/GET": { throttlingBurstLimit: 5, throttlingRateLimit: burst * 2 },
               },
             });
             return { api, stage };
@@ -45,6 +57,7 @@ test.provider.skipIf(!!process.env.FAST)(
 
       const { api, stage } = yield* deployStage({ K: "1" }, 10);
       expect(stage.stageName).toEqual("dev");
+      expect(stage.methodSettings?.["~1api~1status/GET"]?.throttlingRateLimit).toEqual(20);
 
       yield* deployStage({ K: "2" }, 20);
 
@@ -52,6 +65,8 @@ test.provider.skipIf(!!process.env.FAST)(
       expect(remote.variables?.K).toEqual("2");
       expect(remote.methodSettings?.["*/*"]?.throttlingBurstLimit).toEqual(20);
       expect(remote.methodSettings?.["*/*"]?.throttlingRateLimit).toEqual(200);
+      expect(remote.methodSettings?.["~1api~1status/GET"]?.throttlingRateLimit).toEqual(40);
+      expect(remote.methodSettings?.["~1api~1status/GET"]?.throttlingBurstLimit).toEqual(5);
 
       const provider = yield* Provider.findProvider(AWS.ApiGateway.StageResource);
       const all = yield* provider.list();
