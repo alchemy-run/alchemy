@@ -18,9 +18,12 @@ export type CallbackScheduleOptions<Payload> = {
   /** JSON-serializable data delivered to the callback. */
   readonly payload: Payload;
   /**
-   * Committed source version or sequence, as a nonnegative safe integer. A
-   * schedule whose progress is behind the pending job's can't replace it, so
-   * a replayed external schedule never overwrites newer work.
+   * A monotonic version, sequence or cycle number, as a nonnegative safe
+   * integer. A schedule whose progress is behind the pending job's can't
+   * replace it, so a replayed external schedule never overwrites newer work.
+   * On Cloudflare Durable Objects, progress past the pending job's resets the
+   * alarm scheduler's retry budget, so a callback that reschedules itself for
+   * new work runs at the requested time instead of waiting out a backoff.
    */
   readonly progress?: number;
 } & (
@@ -178,7 +181,7 @@ const parseCron = (
 export interface CallbackStatus {
   /** Requested delivery time in milliseconds since the Unix epoch. */
   readonly scheduledAt: number;
-  /** Latest committed source cursor supplied when scheduling, if any. */
+  /** Latest progress supplied when scheduling, if any. */
   readonly progress: number | undefined;
 }
 
@@ -273,7 +276,10 @@ export const makeWake = <R>(
  * The handler's error type is `never`. Retry or handle typed failures inside
  * it with `Effect.retry`, `Effect.catchTag` or a new schedule. Defects and
  * crashes (a timeout, an evicted instance, a deploy) are redelivered by the
- * implementation, so external writes must be idempotent.
+ * implementation, so external writes must be idempotent. On Cloudflare
+ * Durable Objects, a handler that reschedules itself carries its retry budget
+ * unless the schedule reports progress past the pending job's (read it with
+ * `getStatus`).
  *
  * ### Registering and Scheduling a Callback
  * **Example:** Expire an order an hour after it is placed
