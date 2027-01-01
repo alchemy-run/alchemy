@@ -113,6 +113,16 @@ export const keptBranch = (run: Run, policy: Pick<Policy, "keepLatest">): string
     ? run.headBranch
     : null;
 
+export const mayPublish = (policy: Pick<Policy, "packages">, repo: string, name: string) => {
+  const allowed = policy.packages?.[repo];
+  return (
+    allowed === undefined ||
+    allowed.some((pattern) =>
+      pattern.endsWith("/*") ? name.startsWith(pattern.slice(0, -1)) : name === pattern,
+    )
+  );
+};
+
 /** The tag install commands are written against. */
 export const installTag = (run: Run) =>
   run.pr !== null ? `pr:${run.pr}:${run.headSha.slice(0, SHORT)}` : run.headSha.slice(0, SHORT);
@@ -243,6 +253,12 @@ const publish = Effect.fn("publish")(function* (run: Run, manifestText: string) 
     });
   }
   const packages = manifest.packages;
+  const foreign = packages.find((pkg) => !mayPublish(policy, run.repo, pkg.name));
+  if (foreign !== undefined) {
+    return yield* Forbidden.make({
+      message: `${run.repo} may not publish ${foreign.name}`,
+    });
+  }
   const maxSize = policy.maxPackageSize;
   const tooLarge =
     maxSize === undefined ? undefined : packages.find((pkg) => BigInt(pkg.size) > maxSize);

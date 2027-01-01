@@ -95,6 +95,7 @@ const registry = yield* PkgRegistry("Pkg", {
 | `github.apiUrl`         | `https://api.github.com` | GitHub API origin                                                                        |
 | `policy.repos`          | required                 | Repositories allowed to publish, as `owner/name`                                         |
 | `policy.ttl`            | one week                 | How long a publication lives                                                             |
+| `policy.packages`       | any package              | Package names each repository may publish, such as `{ "acme/sdk": ["@acme/*"] }`         |
 | `policy.keepLatest`     | `[]`                     | Branches whose latest push publication never expires, such as `["main"]`                 |
 | `policy.maxPackageSize` | unlimited                | Upper bound on a single tarball                                                          |
 | `aliases`               | `{}`                     | Hostname to package scope, so `pkg.distilled.cloud/core/<sha>` serves `@distilled.cloud/core` |
@@ -122,7 +123,7 @@ The contract lives in `@alchemy.run/pkg/Protocol` as an Effect `HttpApi`. The Wo
 
 ## Policy
 
-`repos` lists the repositories allowed to publish. A publication may contain any package; same-repository runs get commit, short commit, `branch:<name>`, `pr:<number>`, and `pr:<number>:<short-sha>` tags as applicable, while fork runs get only `pr:<number>:<short-sha>`. Nothing in the manifest can name a different commit. A package built from a submodule is therefore tagged with the publishing repository's commit; dependency links between tarballs use content URLs and do not involve commits at all.
+`repos` lists the repositories allowed to publish. `packages` maps a repository to the package names it may publish, as exact names or `@scope/*`; a publication that names any other package is refused with `Forbidden`. Tags are keyed by package and tag alone, so without `packages` a fork pull request on one repository can publish another repository's package under a `pr:<number>:<short-sha>` tag that repository already uses. Same-repository runs get commit, short commit, `branch:<name>`, `pr:<number>`, and `pr:<number>:<short-sha>` tags as applicable, while fork runs get only `pr:<number>:<short-sha>`. Nothing in the manifest can name a different commit. A package built from a submodule is therefore tagged with the publishing repository's commit; dependency links between tarballs use content URLs and do not involve commits at all.
 
 ## Cleanup
 

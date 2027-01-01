@@ -37,6 +37,14 @@ export interface RegistryOptions {
   readonly policy: {
     /** Repositories allowed to publish, as `owner/name`. */
     readonly repos: ReadonlyArray<string>;
+    /**
+     * Package names each repository may publish, as exact names or
+     * `@scope/*`, such as `{ "acme/sdk": ["@acme/*"] }`. Tags are shared by
+     * every repository, so list every repository that should not be able to
+     * repoint another's packages.
+     * @default every repository may publish any package
+     */
+    readonly packages?: Readonly<Record<string, ReadonlyArray<string>>>;
     /** @default Duration.weeks(1) */
     readonly ttl?: Duration.Duration;
     /**
@@ -175,6 +183,9 @@ export const PkgRegistry = <const Id extends string>(id: Id, options: RegistryOp
             policy: {
               repos: options.policy.repos,
               ttl: options.policy.ttl ?? DEFAULT_TTL,
+              ...(options.policy.packages !== undefined
+                ? { packages: options.policy.packages }
+                : {}),
               ...(options.policy.keepLatest !== undefined
                 ? { keepLatest: options.policy.keepLatest }
                 : {}),
