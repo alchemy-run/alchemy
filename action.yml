@@ -47,7 +47,7 @@ runs:
           exit 0
         fi
 
-        if [ "$REF_NAME" = "$MAIN_BRANCH" ]; then
+        if [ "$REF_NAME" = "$MAIN_BRANCH" ] && { [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; }; then
           echo "stage=prod" >> "$GITHUB_OUTPUT"
           echo "pull-request=" >> "$GITHUB_OUTPUT"
           echo "action=deploy" >> "$GITHUB_OUTPUT"
