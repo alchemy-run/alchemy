@@ -630,7 +630,7 @@ export const ConsumerProviderLive = () =>
         })
         .pipe(
           Effect.flatMap(() => Effect.fail("still-attached" as const)),
-          Effect.catchTag("ConsumerNotFound", () => Effect.void),
+          Effect.catchTag(["ConsumerNotFound", "QueueNotFound"], () => Effect.void),
           Effect.retry({
             while: (e) => e === "still-attached",
             schedule: Schedule.max([Schedule.spaced("1 second"), Schedule.recurs(30)]),

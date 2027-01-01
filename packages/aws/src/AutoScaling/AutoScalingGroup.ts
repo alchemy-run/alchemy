@@ -101,6 +101,11 @@ export interface AutoScalingGroupProps {
    */
   terminationPolicies?: string[];
   /**
+   * Whether newly launched instances are protected from scale-in by default.
+   * Required by ECS capacity providers with `managedTerminationProtection: "ENABLED"`.
+   */
+  newInstancesProtectedFromScaleIn?: boolean;
+  /**
    * Instance attributes (vCPUs, memory, burstable, generations, …) to launch
    * by instead of the launch template's instance type. Auto Scaling picks
    * every instance type that matches.
@@ -183,6 +188,10 @@ export interface AutoScalingGroup extends Resource<
      * Termination policies applied on scale-in.
      */
     terminationPolicies?: string[];
+    /**
+     * Whether newly launched instances are protected from scale-in by default.
+     */
+    newInstancesProtectedFromScaleIn?: boolean;
     /**
      * Instance requirements of the group's mixed instances policy, when it
      * launches by attributes rather than a fixed instance type.
@@ -481,6 +490,7 @@ export const AutoScalingGroupProvider = () =>
           healthCheckGracePeriod: group.HealthCheckGracePeriod,
           defaultCooldown: group.DefaultCooldown,
           terminationPolicies: group.TerminationPolicies ?? [],
+          newInstancesProtectedFromScaleIn: group.NewInstancesProtectedFromScaleIn,
           instanceRequirements: mixed?.Overrides?.find((o) => o.InstanceRequirements)
             ?.InstanceRequirements,
           availabilityZoneDistribution: group.AvailabilityZoneDistribution,
@@ -581,6 +591,7 @@ export const AutoScalingGroupProvider = () =>
                 HealthCheckGracePeriod: toSeconds(news.healthCheckGracePeriod),
                 DefaultCooldown: toSeconds(news.defaultCooldown),
                 TerminationPolicies: news.terminationPolicies,
+                NewInstancesProtectedFromScaleIn: news.newInstancesProtectedFromScaleIn,
                 Tags: toTags(autoScalingGroupName, desiredTags),
               } as any)
               .pipe(
@@ -628,6 +639,7 @@ export const AutoScalingGroupProvider = () =>
               HealthCheckGracePeriod: toSeconds(news.healthCheckGracePeriod),
               DefaultCooldown: toSeconds(news.defaultCooldown),
               TerminationPolicies: news.terminationPolicies,
+              NewInstancesProtectedFromScaleIn: news.newInstancesProtectedFromScaleIn,
             } as any)
             .pipe(retryInstanceProfilePropagation);
 

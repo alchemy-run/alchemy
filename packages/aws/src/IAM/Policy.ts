@@ -571,6 +571,32 @@ export const PolicyProvider = () =>
                 .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
             }
           }
+          // IAM refuses to delete a policy still attached to a role, user or group
+          // (DeleteConflictException), e.g. one whose role left state without being deleted.
+          const attached = yield* iam
+            .listEntitiesForPolicy({ PolicyArn: output.policyArn })
+            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
+          for (const role of attached?.PolicyRoles ?? []) {
+            if (role.RoleName) {
+              yield* iam
+                .detachRolePolicy({ RoleName: role.RoleName, PolicyArn: output.policyArn })
+                .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
+            }
+          }
+          for (const user of attached?.PolicyUsers ?? []) {
+            if (user.UserName) {
+              yield* iam
+                .detachUserPolicy({ UserName: user.UserName, PolicyArn: output.policyArn })
+                .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
+            }
+          }
+          for (const group of attached?.PolicyGroups ?? []) {
+            if (group.GroupName) {
+              yield* iam
+                .detachGroupPolicy({ GroupName: group.GroupName, PolicyArn: output.policyArn })
+                .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
+            }
+          }
           yield* iam
             .deletePolicy({
               PolicyArn: output.policyArn,
