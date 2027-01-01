@@ -411,8 +411,10 @@ describe(
             labels: { "alchemy::volume-instance": "spoofed" },
           });
           const error = yield* stack.plan(invalid).pipe(Effect.flip);
-          expect(error._tag).toBe("InvalidVolumeOptions");
-          expect(error.path).toContain("labels");
+          expect(error).toMatchObject({
+            _tag: "InvalidVolumeOptions",
+            path: expect.stringContaining("labels"),
+          });
           const stillThere = yield* docker.volume.inspect(original.name);
           expect(stillThere.Labels?.["alchemy::volume-instance"]).toBe(
             original.labels["alchemy::volume-instance"],
@@ -446,8 +448,10 @@ describe(
           });
 
           const planError = yield* stack.plan(invalid).pipe(Effect.flip);
-          expect(planError._tag).toBe("InvalidVolumeOptions");
-          expect(planError.path).toBe("name");
+          expect(planError).toMatchObject({
+            _tag: "InvalidVolumeOptions",
+            path: "name",
+          });
 
           const deployError = yield* stack.deploy(invalid).pipe(Effect.flip);
           expect(deployError._tag).toBe("InvalidVolumeOptions");

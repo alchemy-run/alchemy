@@ -15,7 +15,7 @@ export const expectDeleteRefused = Effect.fn(function* (
   options: { logicalId: string; tag: string },
 ) {
   const error = yield* Effect.flip(stack.destroy());
-  assert(error._tag === "DestroyError");
+  assert(error._tag === "DestroyError" && "failures" in error);
   const failures: DestroyError["failures"] = error.failures;
   expect(failures.map((failure) => failure.logicalId)).toEqual([options.logicalId]);
   expect(Cause.squash(failures[0]!.cause)).toMatchObject({ _tag: options.tag });

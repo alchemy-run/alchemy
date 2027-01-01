@@ -18,6 +18,7 @@ import * as RpcProviderProxy from "alchemy/Local/RpcProviderProxy";
 import * as RpcSpawner from "alchemy/Local/RpcSpawner";
 import { ALCHEMY_DEV } from "alchemy/Phase";
 import * as Plan from "alchemy/Plan";
+import type { ProviderError } from "alchemy/Provider";
 import type { ResourceSelection, SelectionOutput } from "alchemy/ResourceSelection";
 import {
   type CompiledStack,
@@ -746,6 +747,11 @@ export const destroy = <ROut>(
     scope: callOptions?.scope,
   }).pipe(Effect.provide(TelemetryLive));
 
+/** Errors a scratch stack's deploy, plan, or destroy operation can fail with. */
+export type ScratchError =
+  | ProviderError
+  | Effect.Error<ReturnType<typeof AlchemyDeploy.applyAndRender>>;
+
 /**
  * In-test scratch stack handed to `test.provider(name, (stack) => ...)`.
  *
@@ -777,7 +783,7 @@ export interface ScratchStack<ROut = any> {
     ...call: Call
   ): Effect.Effect<
     SelectionOutput<Input.Resolve<A>, Call[0]>,
-    any,
+    E | ScratchError,
     Exclude<R, ROut | StackServices>
   >;
   /**
@@ -791,8 +797,12 @@ export interface ScratchStack<ROut = any> {
   plan<A, E, R, Call extends [options?: Plan.FilteredPlanOptions] = []>(
     effect: Effect.Effect<A, E, R>,
     ...call: Call
-  ): Effect.Effect<Plan.Plan<SelectionOutput<A, Call[0]>>, any, Exclude<R, ROut | StackServices>>;
-  destroy(options?: { include?: never; exclude?: never }): Effect.Effect<void, any, never>;
+  ): Effect.Effect<
+    Plan.Plan<SelectionOutput<A, Call[0]>>,
+    E | ScratchError,
+    Exclude<R, ROut | StackServices>
+  >;
+  destroy(options?: { include?: never; exclude?: never }): Effect.Effect<void, ScratchError, never>;
 }
 
 const sanitizeStackName = (name: string) =>
@@ -912,6 +922,6 @@ export const scratchStack = <ROut>(
               ),
             ),
             provideFreshArtifactStore,
-          ) as Effect.Effect<void, any, never>),
+          ) as Effect.Effect<void, ScratchError, never>),
   };
 };
