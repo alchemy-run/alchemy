@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 
 export const RollbackResults = Cloudflare.R2.Bucket("WorkflowRollbackResults", {
@@ -118,9 +119,13 @@ export default class LocalTestWorkflow extends Cloudflare.Workflow<LocalTestWork
         yield* triggerRollback;
       }
 
+      const runtime = yield* RuntimeContext;
       const greeted = yield* Cloudflare.Workflows.task(
         "greet",
-        Effect.succeed({ text: `Hello, ${input.value}!` }),
+        Effect.gen(function* () {
+          const stepRuntime = yield* RuntimeContext;
+          return { text: `Hello, ${input.value}!`, runtimeType: stepRuntime.Type };
+        }),
       );
 
       const retried = yield* Cloudflare.Workflows.task(
@@ -158,6 +163,8 @@ export default class LocalTestWorkflow extends Cloudflare.Workflow<LocalTestWork
         defaultsOk: defaults.ok,
         workflowName: event.workflowName,
         instanceId: event.instanceId,
+        runtimeType: runtime.Type,
+        stepRuntimeType: greeted.runtimeType,
       };
     });
   }),

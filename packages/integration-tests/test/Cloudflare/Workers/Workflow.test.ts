@@ -40,6 +40,8 @@ interface WorkflowStatus {
     workflowName: string;
     stepAttempt: number;
     instanceId: string;
+    runtimeType: string;
+    stepRuntimeType: string;
   };
   error?: { message?: string } | null;
   rollback?: {
@@ -138,6 +140,10 @@ test(
     // The body yields `WorkerEnvironment` — if the regression from PR #71 ever
     // returns, the body dies on the first yield and `output` is undefined.
     expect(lastStatus.output?.envBindingCount).toBeGreaterThan(0);
+    // The body and the `greet` step both yield `RuntimeContext`: without it a
+    // run dies with "Service not found: RuntimeContext".
+    expect(lastStatus.output?.runtimeType).toBe("Cloudflare.Worker");
+    expect(lastStatus.output?.stepRuntimeType).toBe("Cloudflare.Worker");
   }).pipe(logLevel),
   {
     tags: [

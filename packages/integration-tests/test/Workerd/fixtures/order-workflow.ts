@@ -1,4 +1,5 @@
 import * as Workerd from "@alchemy.run/workerd";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 
 /**
@@ -19,7 +20,11 @@ export default class Order extends Workerd.Workflow<Order>()(
         type: "approved",
         timeout: "5 minutes",
       });
-      return { charged, approvedBy: approval.payload.by };
+      return {
+        charged,
+        approvedBy: approval.payload.by,
+        runtime: (yield* RuntimeContext).Type,
+      };
     });
   }),
 ) {}
