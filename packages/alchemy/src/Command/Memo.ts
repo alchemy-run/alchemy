@@ -13,6 +13,7 @@ import {
   walkIgnoring,
 } from "../Util/Ignore.ts";
 import { isPathWithin } from "../Util/isPathWithin.ts";
+import { lockfileNames } from "../Util/Lockfile.ts";
 import { initialCwd } from "../Util/Node.ts";
 import { sha256, sha256Object } from "../Util/sha256.ts";
 
@@ -48,8 +49,8 @@ export interface MemoOptions {
   exclude?: string[];
   /**
    * Whether to include the nearest package-manager lockfile (`bun.lock`,
-   * `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`) in the hash,
-   * even when it lives above the working directory (e.g. monorepo root).
+   * `nub.lock`, `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`) in the
+   * hash, even when it lives above the working directory (e.g. monorepo root).
    *
    * @default true when both `include` and `exclude` are unset; false otherwise
    */
@@ -79,7 +80,7 @@ const Memo = Effect.gen(function* () {
 
   const findUp = Effect.fn(function* (
     cwd: string,
-    filenames: string[],
+    filenames: ReadonlyArray<string>,
   ): Effect.fn.Return<string | undefined, PlatformError> {
     const [file] = yield* Effect.filter(
       filenames.map((filename) => path.join(cwd, filename)),
@@ -219,13 +220,7 @@ const Memo = Effect.gen(function* () {
             )
           : listGitTrackedCandidates(options, options.gitignore),
         options.lockfile
-          ? findUp(options.cwd, [
-              "bun.lock",
-              "bun.lockb",
-              "package-lock.json",
-              "pnpm-lock.yaml",
-              "yarn.lock",
-            ]).pipe(
+          ? findUp(options.cwd, lockfileNames).pipe(
               Effect.map((lockfile) =>
                 lockfile ? path.relative(options.cwd, lockfile) : undefined,
               ),

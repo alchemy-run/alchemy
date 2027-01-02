@@ -29,6 +29,17 @@ const makeMonorepo = async () => {
 const hash = (rootDir: string, workspaces: Iterable<string>, memo?: MemoOptions) =>
   run(hashInput({ rootDir, outputDirs: ["dist"], memo, workspaces }));
 
+describe("hashInput lockfile", () => {
+  it.each(["nub.lock", "pnpm-lock.yaml"])("a %s above the root changes the hash", async (name) => {
+    const { app } = await makeMonorepo();
+    const lockfile = NodePath.join(app, "..", name);
+    await NodeFsPromises.writeFile(lockfile, "react 19.2.0");
+    const before = await hash(app, []);
+    await NodeFsPromises.writeFile(lockfile, "react 19.2.1");
+    expect((await hash(app, [])).hash).not.toBe(before.hash);
+  });
+});
+
 describe("hashInput workspaces", () => {
   it("an edit in a sibling workspace changes the hash (#744)", async () => {
     const { app, greeting } = await makeMonorepo();
