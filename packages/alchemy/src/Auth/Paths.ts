@@ -10,11 +10,12 @@ import { optionalEnv } from "../Util/Env.ts";
  * and available to users who keep dotfiles elsewhere. Read through `Config`
  * each time it runs, so an override set after module load (e.g. in a test)
  * still takes effect. An empty `ALCHEMY_HOME` counts as unset, never as the
- * current directory.
+ * current directory; a relative one is made absolute against the current
+ * directory.
  */
 export const rootDir: Effect.Effect<string> = Effect.gen(function* () {
   const home = yield* optionalEnv("ALCHEMY_HOME");
-  if (home !== undefined) return home;
+  if (home !== undefined) return path.resolve(home);
   return path.join(yield* Effect.sync(() => os.homedir()), ".alchemy");
 });
 
