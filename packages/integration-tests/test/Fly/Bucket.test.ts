@@ -16,7 +16,6 @@ import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
-import * as Stream from "effect/Stream";
 import { testName } from "../names.ts";
 import { expectPresignedRoundTrip } from "../S3Presign.ts";
 import BucketApi, { BucketIp, BucketSite, Data, OBJECT_BODY } from "./fixtures/bucket-api.ts";
@@ -84,31 +83,47 @@ const writeLegacySsoLink = Effect.fn(function* (
   expect(written.ssoLink === plainSsoLink).toBe(true);
 });
 
-const listTigris = () =>
-  Query.items(
-    FlyGraphQL.addOns({ type: "tigris", first: 50 }).pipe(
+const isDeletedAddOn = (row: { name?: string | null; status?: string | null }): boolean =>
+  row.status?.toLowerCase() === "deleted" ||
+  (row.name != null && /_deleted_[A-Za-z0-9]+$/.test(row.name));
+
+const getTigrisAddOn = (input: { id?: string; name?: string; provider?: string }) =>
+  Query.fn(() =>
+    FlyGraphQL.addOn(input).pipe(
       Query.map((addOn) => ({
         id: addOn.id,
         name: addOn.name,
+        status: addOn.status,
         options: addOn.options,
         metadata: addOn.metadata,
       })),
     ),
-  ).pipe(Stream.runCollect, Effect.provide(GraphQLLive));
+  )().pipe(
+    Effect.map((row) => (row !== null && !isDeletedAddOn(row) ? row : undefined)),
+    Effect.catchTag("FlyNotFound", () => Effect.undefined),
+    Effect.provide(GraphQLLive),
+  );
 
 const findAddOn = (addOnId: string, name: string) =>
-  listTigris().pipe(
-    Effect.map(
-      (addOns) =>
-        addOns.find((addOn) => addOn.id === addOnId) ?? addOns.find((addOn) => addOn.name === name),
-    ),
-  );
+  Effect.gen(function* () {
+    if (addOnId.length > 0) {
+      const byId = yield* getTigrisAddOn({ id: addOnId });
+      if (byId !== undefined) return byId;
+    }
+    if (name.length > 0) {
+      const byName = yield* getTigrisAddOn({ name, provider: "tigris" });
+      if (byName !== undefined && (addOnId.length === 0 || byName.id === addOnId)) {
+        return byName;
+      }
+    }
+    return undefined;
+  });
 
 const waitUntilBucketGone = (addOnId: string, name: string) =>
   findAddOn(addOnId, name).pipe(
     Effect.map((addOn) => (addOn === undefined ? ("gone" as const) : ("found" as const))),
     Effect.repeat({
-      schedule: Schedule.spaced("2 seconds"),
+      schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("2 seconds")]),
       until: (status) => status === "gone",
       times: 10,
     }),
@@ -227,6 +242,7 @@ describe.concurrent("Bucket", () => {
         );
 
         const nextName = sanitizeReplaceName(created.name);
+        expect(nextName).not.toEqual(created.name);
         const replaced = yield* stack.deploy(
           Effect.gen(function* () {
             return yield* Fly.Bucket("Data", {
@@ -541,6 +557,7 @@ describe.concurrent("Bucket", () => {
 
   const sanitizeReplaceName = (name: string): string => {
     const clipped = name.length >= 30 ? name.slice(0, 29) : name;
-    return `${clipped}x`.replace(/[^a-z0-9-]/g, "-").slice(0, 63);
+    const suffix = name.endsWith("x") ? "y" : "x";
+    return `${clipped}${suffix}`.replace(/[^a-z0-9-]/g, "-").slice(0, 63);
   };
 });

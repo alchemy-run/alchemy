@@ -292,9 +292,15 @@ export class RedisRegionUnsupported extends Data.TaggedError("Fly.RedisRegionUns
 class RedisPending extends Data.TaggedError("Fly.RedisPending")<{
   redisId: string;
   status: string;
-}> {}
+  row?: ObservedRedisRef;
+}> {
+  override get message() {
+    return `Upstash Redis ${this.redisId} is still ${this.status}`;
+  }
+}
 
 type ObservedRedis = AddOns.AddOnRow;
+type ObservedRedisRef = AddOns.AddOnRefRow;
 
 type RedisPlan = AddOns.AddOnPlanRow;
 
@@ -361,7 +367,7 @@ const hasAlchemyMetadata = (metadata: unknown): boolean => {
   return stack !== undefined && stack.length > 0;
 };
 
-const isOwnedRedis = (row: ObservedRedis): boolean =>
+const isOwnedRedis = (row: ObservedRedis | ObservedRedisRef): boolean =>
   matchesAlchemyPhysicalName(row.name ?? undefined) || hasAlchemyMetadata(row.metadata);
 
 const resolveName = (id: string, name: string | undefined, existing?: string) =>
@@ -372,10 +378,10 @@ const resolveName = (id: string, name: string | undefined, existing?: string) =>
   });
 
 const urlOf = (
-  row: ObservedRedis,
+  row: ObservedRedis | ObservedRedisRef,
   previous?: Redacted.Redacted<string>,
 ): Redacted.Redacted<string> | undefined => {
-  const raw = reveal(row.publicUrl ?? undefined);
+  const raw = "publicUrl" in row ? reveal(row.publicUrl ?? undefined) : undefined;
   if (raw !== undefined && raw.length > 0) return Redacted.make(raw);
   return previous;
 };
@@ -384,7 +390,7 @@ const nonEmpty = (value: string | null | undefined): string | undefined =>
   value != null && value.length > 0 ? value : undefined;
 
 const toAttrs = (
-  row: ObservedRedis,
+  row: ObservedRedis | ObservedRedisRef,
   fallback: {
     name: string;
     primaryRegion: string;
@@ -408,18 +414,31 @@ const toAttrs = (
 
 export const listRedisAddOns = () => AddOns.listAddOns(REDIS_ADDON_TYPE);
 
+const listRedisAddOnRefs = () => AddOns.listAddOnRefs(REDIS_ADDON_TYPE);
+
 export const listRedisPlans = () => AddOns.listAddOnPlans(REDIS_ADDON_TYPE);
 
-export const findRedisAddOn = (input: { id?: string; name?: string }) =>
-  listRedisAddOns().pipe(
-    Effect.map((rows) =>
-      rows.find((row) => {
-        if (input.id !== undefined && row.id === input.id) return true;
-        if (input.name !== undefined && row.name === input.name) return true;
-        return false;
-      }),
-    ),
-  );
+export const findRedisAddOn = (input: { id?: string; name?: string }) => {
+  const id = input.id !== undefined && input.id.length > 0 ? input.id : undefined;
+  if (id !== undefined) {
+    return AddOns.getAddOn({ id });
+  }
+  if (input.name !== undefined && input.name.length > 0) {
+    return AddOns.getAddOn({ name: input.name, provider: REDIS_PROVIDER });
+  }
+  return Effect.undefined;
+};
+
+const getRedisAddOnRef = (input: { id?: string; name?: string }) => {
+  const id = input.id !== undefined && input.id.length > 0 ? input.id : undefined;
+  if (id !== undefined) {
+    return AddOns.getAddOnRef({ id });
+  }
+  if (input.name !== undefined && input.name.length > 0) {
+    return AddOns.getAddOnRef({ name: input.name, provider: REDIS_PROVIDER });
+  }
+  return Effect.undefined;
+};
 
 const cheapestPlan = (plans: ReadonlyArray<RedisPlan>) => {
   const usable = plans.filter((plan) => !isLegacyPlanName(plan));
@@ -439,48 +458,35 @@ const cheapestPlan = (plans: ReadonlyArray<RedisPlan>) => {
   return payg ?? ranked[0];
 };
 
-const resolvePlan = (plan: string | undefined, existingId: string | undefined) =>
-  Effect.gen(function* () {
-    const plans = yield* listRedisPlans();
-    if (plan !== undefined) {
-      const found = plans.find(
-        (item) => item.id === plan || item.name === plan || item.displayName === plan,
-      );
-      if (found === undefined) {
-        return yield* new RedisPlanNotFound({ plan });
-      }
-      return found;
-    }
-    if (existingId !== undefined) {
-      const existing = plans.find((item) => item.id === existingId);
-      if (existing !== undefined) return existing;
-    }
-    const cheapest = cheapestPlan(plans);
-    if (cheapest === undefined) {
-      return yield* new RedisPlanNotFound({ plan: "default" });
-    }
-    return cheapest;
-  });
-
-const resolveOrganization = (orgSlug: string) => AddOns.getOrganization(orgSlug);
-
-const ensureTos = (orgSlug: string, organizationId: string) =>
-  Effect.gen(function* () {
-    const agreed = yield* AddOns.agreedToProviderTos(orgSlug, REDIS_PROVIDER);
-    if (agreed === true) return;
-    // Tokens without org-admin cannot write the ToS row. Create still
-    // succeeds when the org already agreed via flyctl.
-    yield* Effect.result(
-      AddOns.createExtensionTosAgreement({
-        addOnProviderName: REDIS_PROVIDER,
-        organizationId,
-      }),
+const selectPlan = (
+  plans: ReadonlyArray<RedisPlan>,
+  plan: string | undefined,
+  existingId: string | undefined,
+): Effect.Effect<RedisPlan, RedisPlanNotFound> => {
+  if (plan !== undefined) {
+    const found = plans.find(
+      (item) => item.id === plan || item.name === plan || item.displayName === plan,
     );
-  });
+    return found === undefined
+      ? Effect.fail(new RedisPlanNotFound({ plan }))
+      : Effect.succeed(found);
+  }
+  if (existingId !== undefined) {
+    const existing = plans.find((item) => item.id === existingId);
+    if (existing !== undefined) return Effect.succeed(existing);
+  }
+  const cheapest = cheapestPlan(plans);
+  return cheapest === undefined
+    ? Effect.fail(new RedisPlanNotFound({ plan: "default" }))
+    : Effect.succeed(cheapest);
+};
+
+const resolvePlan = (plan: string | undefined, existingId: string | undefined) =>
+  listRedisPlans().pipe(Effect.flatMap((plans) => selectPlan(plans, plan, existingId)));
 
 const waitUntilReady = (id: string, name: string) =>
-  findRedisAddOn({ id, name }).pipe(
-    Effect.flatMap((row): Effect.Effect<ObservedRedis, RedisPending | RedisNotCreated> => {
+  getRedisAddOnRef({ id, name }).pipe(
+    Effect.flatMap((row): Effect.Effect<ObservedRedisRef, RedisPending | RedisNotCreated> => {
       if (row === undefined) {
         return Effect.fail(new RedisPending({ redisId: id, status: "missing" }));
       }
@@ -497,6 +503,7 @@ const waitUntilReady = (id: string, name: string) =>
           new RedisPending({
             redisId: id,
             status: row.status ?? "provisioning",
+            row,
           }),
         );
       }
@@ -507,14 +514,14 @@ const waitUntilReady = (id: string, name: string) =>
       times: 10,
       schedule: backoff,
     }),
-    Effect.catchTag("Fly.RedisPending", () => findRedisAddOn({ id, name })),
+    Effect.catchTag("Fly.RedisPending", (error) => Effect.succeed(error.row)),
   );
 
 const waitUntilGone = (id: string, name: string) =>
-  findRedisAddOn({ id, name }).pipe(
+  getRedisAddOnRef({ id, name }).pipe(
     Effect.map((row) => row === undefined),
     Effect.repeat({
-      schedule: Schedule.spaced("2 seconds"),
+      schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("2 seconds")]),
       until: (gone) => gone,
       times: 10,
     }),
@@ -568,12 +575,12 @@ export const attachRedisSecrets = Effect.fn(function* (
     const name = item.name;
     const id = item.id;
     if (name.length === 0 && (id === undefined || id.length === 0)) continue;
-    const row = yield* findRedisAddOn({ id, name }).pipe(
+    const detail = yield* findRedisAddOn({ id, name }).pipe(
       Effect.flatMap((found) =>
         found === undefined
           ? Effect.fail(
               new RedisPending({
-                redisId: id ?? "",
+                redisId: id ?? name,
                 status: "missing",
               }),
             )
@@ -584,22 +591,11 @@ export const attachRedisSecrets = Effect.fn(function* (
         times: 8,
         schedule: backoff,
       }),
-      Effect.catchTag("Fly.RedisPending", () => findRedisAddOn({ id, name })),
     );
-    if (row === undefined) {
-      return yield* new RedisPending({
-        redisId: id ?? name,
-        status: "missing",
-      });
-    }
-    let url = reveal(row.publicUrl ?? undefined);
-    if ((url === undefined || url.length === 0) && row.id !== undefined) {
-      const detail = yield* AddOns.getAddOn({ id: row.id });
-      url = reveal(detail?.publicUrl ?? undefined);
-    }
+    const url = reveal(detail.publicUrl ?? undefined);
     if (url === undefined || url.length === 0) {
       return yield* new RedisPending({
-        redisId: row.id ?? id ?? name,
+        redisId: detail.id ?? id ?? name,
         status: "credentials missing",
       });
     }
@@ -698,39 +694,34 @@ export const RedisProvider = () =>
     }),
 
     lookup: Effect.fn(function* ({ name }) {
-      const found = yield* findRedisAddOn({ name });
-      if (found === undefined) return undefined;
-      let url = reveal(found.publicUrl ?? undefined);
-      if ((url === undefined || url.length === 0) && found.id !== undefined) {
-        const detail = yield* AddOns.getAddOn({ id: found.id });
-        url = reveal(detail?.publicUrl ?? undefined);
-      }
-      return toAttrs(found, {
+      const detail = yield* AddOns.getAddOn({ name, provider: REDIS_PROVIDER });
+      if (detail === undefined) return undefined;
+      return toAttrs(detail, {
         name,
         primaryRegion: DEFAULT_REDIS_REGION,
-        url: url === undefined || url.length === 0 ? undefined : Redacted.make(url),
       });
     }),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const name = yield* resolveName(id, olds?.name, output?.name);
-      const found =
+      const detail =
         output?.redisId !== undefined && output.redisId.length > 0
-          ? yield* findRedisAddOn({ id: output.redisId })
-          : yield* findRedisAddOn({ name });
-      if (found === undefined) return undefined;
-      const attrs = toAttrs(found, {
+          ? yield* AddOns.getAddOn({ id: output.redisId })
+          : yield* AddOns.getAddOn({ name, provider: REDIS_PROVIDER });
+      if (detail === undefined) return undefined;
+      const attrs = toAttrs(detail, {
         name,
         primaryRegion: olds?.primaryRegion ?? DEFAULT_REDIS_REGION,
         orgSlug: olds?.orgSlug ?? output?.orgSlug,
+        planId: output?.planId,
         url: output?.url,
       });
       if (output !== undefined) return attrs;
-      return isOwnedRedis(found) ? attrs : Unowned(attrs);
+      return isOwnedRedis(detail) ? attrs : Unowned(attrs);
     }),
 
     list: Effect.fn(function* () {
-      const rows = yield* listRedisAddOns();
+      const rows = yield* listRedisAddOnRefs();
       return rows.flatMap((row) => {
         if (!isOwnedRedis(row)) return [];
         const name = row.name;
@@ -750,26 +741,25 @@ export const RedisProvider = () =>
       const primaryRegion = props.primaryRegion ?? DEFAULT_REDIS_REGION;
       yield* validateReadRegions(primaryRegion, props.readRegions);
       const orgSlug = props.orgSlug ?? (yield* resolveOrgSlug());
-      const org = yield* resolveOrganization(orgSlug);
+      const observe =
+        output?.redisId !== undefined && output.redisId.length > 0
+          ? AddOns.getAddOn({ id: output.redisId })
+          : output === undefined
+            ? AddOns.getAddOn({ name, provider: REDIS_PROVIDER })
+            : Effect.undefined;
+      const [org, observed, plans] = yield* Effect.all(
+        [AddOns.getOrganization(orgSlug), observe, listRedisPlans()],
+        { concurrency: 3 },
+      );
       if (org === undefined) {
         return yield* new RedisOrgMissing({ orgSlug });
       }
 
-      let current: ObservedRedis | undefined =
-        output?.redisId !== undefined && output.redisId.length > 0
-          ? yield* findRedisAddOn({ id: output.redisId })
-          : undefined;
-      if (current === undefined && output === undefined) {
-        current = yield* findRedisAddOn({ name });
-      }
-
-      const plan = yield* resolvePlan(
-        props.plan,
-        current !== undefined ? (current.addOnPlanId ?? undefined) : output?.planId,
-      );
+      let current: ObservedRedis | undefined = observed;
+      const plan = yield* selectPlan(plans, props.plan, current?.addOnPlanId ?? output?.planId);
 
       if (current === undefined) {
-        yield* ensureTos(orgSlug, org.id);
+        yield* AddOns.ensureTos(orgSlug, org.id, REDIS_PROVIDER);
         const created = yield* AddOns.createAddOn({
           type: REDIS_ADDON_TYPE,
           name,
@@ -787,7 +777,7 @@ export const RedisProvider = () =>
 
       if (pendingStatus(current.status)) {
         const ready = yield* waitUntilReady(current.id, name);
-        if (ready !== undefined) current = ready;
+        if (ready !== undefined) current = AddOns.mergeAddOnRef(current, ready);
       }
 
       const observedOptions = recordOf(current.options);
@@ -804,34 +794,37 @@ export const RedisProvider = () =>
       const nextMeta = { ...observedMeta, ...internal };
       const metaChanged = !deepEqual(observedMeta, nextMeta);
 
-      if (planChanged || regionsChanged || optionsChanged || prodPackChanged || metaChanged) {
-        const updated = yield* AddOns.updateAddOn({
-          addOnId: current.id,
-          planId: plan.id,
-          readRegions: nextReadRegions,
-          options: nextOptions,
-          metadata: metaChanged ? nextMeta : undefined,
-          prodPack: prodPackChanged ? props.prodPack : undefined,
-        });
-        if (updated !== undefined) {
-          current = {
-            ...current,
-            ...updated,
-          };
-        }
+      let latest = current;
+      const shouldUpdate =
+        planChanged || regionsChanged || optionsChanged || prodPackChanged || metaChanged;
+      const updated = shouldUpdate
+        ? yield* AddOns.updateAddOn({
+            addOnId: current.id,
+            planId: plan.id,
+            readRegions: nextReadRegions,
+            options: nextOptions,
+            metadata: metaChanged ? nextMeta : undefined,
+            prodPack: prodPackChanged ? props.prodPack : undefined,
+          })
+        : undefined;
+
+      if (updated !== undefined) {
+        latest = AddOns.mergeAddOn(current, updated);
       }
 
-      let latest = (yield* findRedisAddOn({ id: current.id, name })) ?? current;
-      if (reveal(latest.publicUrl ?? undefined) === undefined && latest.id !== undefined) {
+      const latestUrl = urlOf(latest);
+      if ((shouldUpdate && updated === undefined) || latestUrl === undefined) {
         const detail = yield* AddOns.getAddOn({ id: latest.id });
-        latest = { ...latest, ...detail };
+        if (detail !== undefined) {
+          latest = AddOns.mergeAddOn(latest, detail);
+        }
       }
       return toAttrs(latest, {
         name,
         primaryRegion,
         orgSlug,
         planId: plan.id,
-        url: output?.url,
+        url: urlOf(latest) ?? urlOf(current) ?? output?.url,
       });
     }),
 
@@ -847,7 +840,7 @@ export const RedisProvider = () =>
         ),
       );
       if (Result.isFailure(deleted)) {
-        const still = yield* findRedisAddOn({ id: redisId, name });
+        const still = yield* getRedisAddOnRef({ id: redisId, name });
         if (still !== undefined) {
           return yield* deleted.failure;
         }

@@ -18,6 +18,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { resolveOrgSlug } from "./Environment.ts";
@@ -467,11 +468,9 @@ const isOwnedAddOn = (addOn: ObservedAddOn): boolean =>
 
 export const listTigrisAddOns = () => AddOns.listAddOns(TIGRIS);
 
-const findById = (addOnId: string) =>
-  listTigrisAddOns().pipe(Effect.map((addOns) => addOns.find((addOn) => addOn.id === addOnId)));
+const findById = (addOnId: string) => AddOns.getAddOn({ id: addOnId });
 
-const findByName = (name: string) =>
-  listTigrisAddOns().pipe(Effect.map((addOns) => addOns.find((addOn) => addOn.name === name)));
+const findByName = (name: string) => AddOns.getAddOn({ name, provider: TIGRIS });
 
 const failedStatus = (status: string | undefined) => status === "error" || status === "failed";
 
@@ -482,32 +481,25 @@ const pendingStatus = (status: string | undefined) =>
   status === "pending_create";
 
 const waitUntilReady = (name: string, addOnId: string) =>
-  findById(addOnId).pipe(
-    Effect.flatMap((addOn): Effect.Effect<ObservedAddOn, BucketPending | BucketProvisionFailed> => {
-      if (addOn === undefined) {
-        return Effect.fail(new BucketPending({ resourceName: name, status: "missing" }));
-      }
-      const status = addOn.status ?? undefined;
+  AddOns.getAddOnRef({ id: addOnId }).pipe(
+    Effect.flatMap((ref) => {
+      const status = ref?.status ?? undefined;
       if (failedStatus(status)) {
         return Effect.fail(
           new BucketProvisionFailed({
             resourceName: name,
             status,
-            errorMessage: addOn.errorMessage ?? undefined,
+            errorMessage: ref?.errorMessage ?? undefined,
           }),
         );
       }
-      if (pendingStatus(status)) {
-        return Effect.fail(new BucketPending({ resourceName: name, status: status ?? "creating" }));
-      }
-      return Effect.succeed(addOn);
+      return Effect.succeed(ref);
     }),
-    Effect.retry({
-      while: (e) => e._tag === "Fly.BucketPending",
-      times: 8,
+    Effect.repeat({
       schedule: backoff,
+      until: (ref) => ref !== undefined && !pendingStatus(ref.status ?? undefined),
+      times: 8,
     }),
-    Effect.catchTag("Fly.BucketPending", () => findById(addOnId)),
   );
 
 interface TigrisKeys {
@@ -559,7 +551,9 @@ const tigrisHasBucket = (keys: TigrisKeys, bucketName: string) =>
 const requestDelete = (addOnId: string, name: string) =>
   AddOns.deleteAddOn(addOnId.length > 0 ? { addOnId } : { name, provider: TIGRIS }).pipe(
     Effect.as("deleted" as const),
-    Effect.catchTag("TigrisBucketNotFound", () => Effect.succeed("missing" as const)),
+    Effect.catchTag(["TigrisBucketNotFound", "FlyNotFound"], () =>
+      Effect.succeed("missing" as const),
+    ),
   );
 
 interface DeleteTarget {
@@ -580,32 +574,56 @@ const deleteTargetOf = (attrs: Bucket["Attributes"]): DeleteTarget => ({
 
 /**
  * Delete through Fly (which also empties the bucket), then confirm.
- * With the bucket's keys, Tigris decides (its missing-bucket answer to
- * the delete, else HeadBucket): Fly's list lags it and can keep a stale
- * record. Without keys, the add-on must leave Fly's list.
+ * With the bucket's keys, Tigris decides first (its missing-bucket answer
+ * to the delete, else HeadBucket); when HeadBucket stays cached at 200
+ * after a delete succeeds, direct GraphQL
+ * `getAddOnRef` lookup confirms the add-on is gone. Without keys, direct
+ * GraphQL `getAddOnRef` lookup must confirm the add-on is gone.
  * Fails with BucketPending once the confirm runs out; `missing` reports
- * whether Fly's last delete said Tigris has no such bucket while the
- * record stayed listed (only without keys).
+ * whether the latest Fly delete attempt said Tigris has no such bucket while the
+ * record stayed present (only without keys).
  */
 const deleteVerified = (target: DeleteTarget) =>
-  Effect.suspend(() => {
-    const state = { missing: false };
-    return Effect.gen(function* () {
-      // Other delete failures (a bucket still attached to an App, a Fly
-      // 5xx) are transient; the confirm below decides.
-      const requested = yield* Effect.result(requestDelete(target.addOnId, target.name));
-      state.missing = Result.isSuccess(requested) && requested.success === "missing";
+  Effect.gen(function* () {
+    const deleteState = yield* Ref.make({ everDeleted: false, latestMissing: false });
+    const checkAddOnStillPresent = () => {
+      if (target.addOnId.length > 0) {
+        return AddOns.getAddOnRef({ id: target.addOnId });
+      }
+      if (target.name.length > 0) {
+        return AddOns.getAddOnRef({ name: target.name, provider: TIGRIS });
+      }
+      return Effect.undefined;
+    };
+
+    return yield* Effect.gen(function* () {
+      const prior = yield* Ref.get(deleteState);
+      let deleted = prior.everDeleted;
+      let missing = false;
+      if (!prior.everDeleted) {
+        // Other delete failures (a bucket still attached to an App, a Fly
+        // 5xx) are transient; the confirm below decides. Once delete succeeds,
+        // avoid re-issuing deleteAddOn on retries (Fly appends extra `_deleted_`
+        // suffixes on repeat deletes).
+        const requested = yield* Effect.result(requestDelete(target.addOnId, target.name));
+        missing = Result.isSuccess(requested) && requested.success === "missing";
+        const next = yield* Ref.updateAndGet(deleteState, (prev) => ({
+          everDeleted:
+            prev.everDeleted || (Result.isSuccess(requested) && requested.success === "deleted"),
+          latestMissing: missing,
+        }));
+        deleted = next.everDeleted;
+      }
       if (target.keys !== undefined) {
         // Fly forwards Tigris's own "bucket does not exist" for the delete:
         // the bucket is gone. HeadBucket can keep answering 200 to the
         // deleted bucket's keys for minutes after that.
-        if (state.missing) return;
+        if (missing) return;
         if (!(yield* tigrisHasBucket(target.keys, target.bucketName))) return;
+        if (deleted && (yield* checkAddOnStillPresent()) === undefined) return;
         return yield* new BucketPending({ resourceName: target.name, status: "deleting" });
       }
-      const still =
-        (target.addOnId.length > 0 ? yield* findById(target.addOnId) : undefined) ??
-        (target.name.length > 0 ? yield* findByName(target.name) : undefined);
+      const still = yield* checkAddOnStillPresent();
       if (still !== undefined) {
         return yield* new BucketPending({
           resourceName: target.name,
@@ -620,9 +638,13 @@ const deleteVerified = (target: DeleteTarget) =>
       }),
       Effect.as({ missing: false }),
       Effect.catchTag("Fly.BucketPending", (pending) =>
-        state.missing && target.keys === undefined
-          ? Effect.succeed({ missing: true })
-          : Effect.fail(pending),
+        Ref.get(deleteState).pipe(
+          Effect.flatMap(({ latestMissing }) =>
+            target.keys === undefined && latestMissing
+              ? Effect.succeed({ missing: true })
+              : Effect.fail(pending),
+          ),
+        ),
       ),
     );
   });
@@ -640,11 +662,11 @@ const randomBase32 = (length: number) =>
  * name shape, so a leaked one is listed and nuked like any other.
  */
 const helperBucket = Effect.fn(function* (orgSlug: string) {
-  const org = yield* resolveOrganization(orgSlug);
+  const org = yield* AddOns.getOrganization(orgSlug);
   if (org === undefined) {
     return yield* new BucketOrgMissing({ orgSlug });
   }
-  yield* ensureTos(orgSlug, org.id);
+  yield* AddOns.ensureTos(orgSlug, org.id, TIGRIS);
   const name = `alchemy-fix-${yield* randomBase32(16)}`;
   const created = yield* AddOns.createAddOn({
     type: TIGRIS,
@@ -715,21 +737,6 @@ const waitUntilGone = Effect.fn(function* (attrs: Bucket["Attributes"]) {
   yield* repairStaleRecord(target, attrs.orgSlug ?? (yield* resolveOrgSlug()));
 });
 
-const resolveOrganization = (orgSlug: string) => AddOns.getOrganization(orgSlug);
-
-const ensureTos = (orgSlug: string, organizationId: string) =>
-  Effect.gen(function* () {
-    const agreed = yield* AddOns.agreedToProviderTos(orgSlug, TIGRIS);
-    if (agreed === true) return;
-    const tos = yield* Effect.result(
-      AddOns.createExtensionTosAgreement({
-        addOnProviderName: TIGRIS,
-        organizationId,
-      }),
-    );
-    if (Result.isFailure(tos)) return;
-  });
-
 const optionsEqual = (
   observed: Record<string, unknown>,
   desired: Record<string, unknown>,
@@ -784,14 +791,9 @@ export const BucketProvider = () =>
     }),
 
     lookup: Effect.fn(function* ({ name }) {
-      const found = yield* findByName(name);
-      if (found === undefined) return undefined;
-      const detail = yield* AddOns.getAddOn({
-        id: found.id,
-        name: found.name ?? name,
-        provider: TIGRIS,
-      });
-      return toAttrs(detail ?? found, undefined, { name });
+      const detail = yield* findByName(name);
+      if (detail === undefined) return undefined;
+      return toAttrs(detail, undefined, { name });
     }),
 
     read: Effect.fn(function* ({ id, olds, output }) {
@@ -821,24 +823,25 @@ export const BucketProvider = () =>
       let previous = output;
 
       // Observe by cached id, then the desired name when untracked.
-      let current: ObservedAddOn | undefined =
+      const observe =
         output?.addOnId !== undefined && output.addOnId.length > 0
-          ? yield* findById(output.addOnId)
-          : undefined;
-      if (current === undefined && output === undefined) {
-        current = yield* findByName(name);
-      }
-
-      const org = yield* resolveOrganization(orgSlug);
+          ? findById(output.addOnId)
+          : output === undefined
+            ? findByName(name)
+            : Effect.undefined;
+      const [org, observed] = yield* Effect.all([AddOns.getOrganization(orgSlug), observe], {
+        concurrency: 2,
+      });
       if (org === undefined) {
         return yield* new BucketOrgMissing({ orgSlug });
       }
 
+      let current: ObservedAddOn | undefined = observed;
       const wasOwned = current !== undefined && isOwnedAddOn(current);
       let createdThisRun = false;
 
       if (current === undefined) {
-        yield* ensureTos(orgSlug, org.id);
+        yield* AddOns.ensureTos(orgSlug, org.id, TIGRIS);
         const created = yield* AddOns.createAddOn({
           type: TIGRIS,
           name,
@@ -856,7 +859,8 @@ export const BucketProvider = () =>
       }
 
       if (createdThisRun && pendingStatus(current.status ?? undefined)) {
-        current = (yield* waitUntilReady(name, current.id)) ?? current;
+        const ready = yield* waitUntilReady(name, current.id);
+        if (ready !== undefined) current = AddOns.mergeAddOnRef(current, ready);
       }
 
       const status = current.status ?? undefined;
@@ -886,17 +890,19 @@ export const BucketProvider = () =>
           metadata: metaChanged ? nextMeta : undefined,
         });
         if (updated !== undefined) {
-          current = {
-            ...current,
-            ...updated,
-          };
+          current = AddOns.mergeAddOn(current, updated);
+        } else {
+          previous = toAttrs(current, previous, { name, orgSlug });
+          const refreshed = yield* findById(current.id);
+          if (refreshed !== undefined) {
+            current = AddOns.mergeAddOn(current, refreshed);
+          }
         }
       }
 
-      const latest = (yield* findById(current.id)) ?? current;
       // GraphQL list/get omit `environment` after create. Keep credentials
       // from the create payload (or last persisted attrs) via keepSecret.
-      const attrs = toAttrs(latest, toAttrs(current, previous, { name, orgSlug }), {
+      const attrs = toAttrs(current, previous, {
         name,
         orgSlug,
       });
@@ -1002,25 +1008,19 @@ const envValuesOf = (addOn: ObservedAddOn): Record<string, string> => {
 
 const findAttachedBucket = (input: { id?: string; name: string }) =>
   Effect.gen(function* () {
-    const listed =
-      input.id !== undefined && input.id.length > 0
-        ? ((yield* findById(input.id)) ??
-          (input.name.length > 0 ? yield* findByName(input.name) : undefined))
-        : input.name.length > 0
-          ? yield* findByName(input.name)
-          : undefined;
-    if (listed === undefined) {
+    const id = input.id !== undefined && input.id.length > 0 ? input.id : undefined;
+    const name = input.name.length > 0 ? input.name : undefined;
+    const byId = id !== undefined ? yield* findById(id) : undefined;
+    const byName = byId === undefined && name !== undefined ? yield* findByName(name) : undefined;
+    const detail =
+      byId ?? (byName !== undefined && (id === undefined || byName.id === id) ? byName : undefined);
+    if (detail === undefined) {
       return yield* new BucketPending({
         resourceName: input.name || input.id || "",
         status: "missing",
       });
     }
-    const detail = yield* AddOns.getAddOn({
-      id: listed.id,
-      name: listed.name ?? input.name,
-      provider: TIGRIS,
-    });
-    return detail ?? listed;
+    return detail;
   });
 
 const secretsFromBoundEnv = (env: Record<string, string>): Record<string, string> => {
