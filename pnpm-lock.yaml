@@ -10626,6 +10626,9 @@ importers:
       '@distilled.cloud/acme':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/acme
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/core
     devDependencies:
       '@types/bun':
         specifier: 'catalog:'

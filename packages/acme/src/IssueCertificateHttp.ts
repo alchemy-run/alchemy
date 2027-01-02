@@ -55,11 +55,15 @@ export const IssueCertificateHttp = Layer.succeed(
     const client: IssueCertificateClient = {
       issue: Effect.fn("ACME.IssueCertificate.issue")(function* (request) {
         const creds = yield* credentials;
-        return yield* issueCertificate(request).pipe(Effect.provide(accountLayer(creds)));
+        return yield* issueCertificate(request).pipe(
+          Effect.provide(accountLayer(creds).pipe(Layer.orDie)),
+        );
       }),
       revoke: Effect.fn("ACME.IssueCertificate.revoke")(function* (request) {
         const creds = yield* credentials;
-        return yield* revokeCertificate(request).pipe(Effect.provide(accountLayer(creds)));
+        return yield* revokeCertificate(request).pipe(
+          Effect.provide(accountLayer(creds).pipe(Layer.orDie)),
+        );
       }),
     };
     return client;

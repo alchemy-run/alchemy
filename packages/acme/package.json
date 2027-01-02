@@ -55,7 +55,8 @@
     "build:package": "node scripts/build.ts"
   },
   "dependencies": {
-    "@distilled.cloud/acme": "workspace:*"
+    "@distilled.cloud/acme": "workspace:*",
+    "@distilled.cloud/core": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "catalog:",
