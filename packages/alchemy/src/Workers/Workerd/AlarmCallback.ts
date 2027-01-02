@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Tracer from "effect/Tracer";
 import {
+  CALLBACK_RETRY_MS,
   CallbackError,
   nextCallbackRun,
   resolveCallbackSchedule,
@@ -59,7 +60,7 @@ interface RetryPolicy {
  * A job is never dropped.
  */
 const defaultRetryPolicy: RetryPolicy = {
-  delay: 2_000,
+  delay: CALLBACK_RETRY_MS,
   maxAttempts: 12,
   parkedDelay: 3_600_000,
 };

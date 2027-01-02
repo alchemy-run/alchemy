@@ -3,6 +3,7 @@ import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import { describe, expect, it } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { reportDefects } from "alchemy/Workers/ObjectHost";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -256,6 +257,17 @@ class Retained extends Domain.Model("Retained", {
   policies: [AuditBookings],
 }) {}
 
+/** One key per booking: a ledger's outbox has a lane for each. */
+class Slots extends Domain.View("Slots", {
+  from: [Ledger],
+  key: Schema.String,
+  keyOf: { Booked: ({ event }) => String(event.n) },
+  state: Schema.Struct({ n: Schema.Number }),
+  initial: { n: 0 },
+  evolve: { Booked: (_, e) => ({ n: e.n }) },
+}) {}
+class Spreading extends Domain.Model("Spreading", { aggregates: [Ledger], views: [Slots] }) {}
+
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 0, 1);
 
@@ -334,6 +346,224 @@ const cancelledAgain = Effect.fn(function* (name: string) {
 });
 
 describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
+  it.effect("a wake leaves a failing policy's retries to the callback, even after eviction", () => {
+    const sim = simHost({ rowsRead: 0 }, { transactionalAlarm: true });
+    const attempts: Array<number> = [];
+    const handled: Array<number> = [];
+    let failing = true;
+    const policy = AuditBookings.toLayer(
+      Effect.succeed(
+        Effect.fn(function* ({ event }) {
+          attempts.push(yield* Clock.currentTimeMillis);
+          if (failing) return yield* Effect.die(new Error("audit unavailable"));
+          handled.push(event.n);
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      yield* sendOne;
+      const policyId = "Retained.AuditBookingsPolicy/Ledger/main";
+      yield* TestClock.withLive(
+        eventually(() => attempts.length > 1 || sim.disk.objects.get(policyId)?.alarm === 2_000),
+      );
+      expect(attempts).toEqual([0]);
+      const inbox = sim.disk.objects.get(policyId)!;
+      expect(inbox.alarm).toBe(2_000);
+      // Another alarm brings the object back before the retry is due.
+      inbox.alarm = 1_500;
+      yield* sim.evict;
+      yield* TestClock.adjust("1500 millis");
+      expect(attempts).toEqual([0]);
+      expect(inbox.alarm).toBe(2_000);
+      yield* TestClock.adjust("6 seconds");
+      expect(attempts).toEqual([0, 2_000, 4_000]);
+      expect(inbox.alarm).toBe(8_000);
+      // Another booking queues behind the first without retrying it early.
+      yield* sendOne;
+      yield* TestClock.withLive(
+        eventually(() => inbox.data.get("inbox-seq") === 2 && inbox.alarm === 8_000),
+      );
+      expect(attempts).toEqual([0, 2_000, 4_000]);
+      // The alarm alone brings the object back for each retry, up to the hourly cap.
+      for (let n = 3; n <= 13; n++) {
+        const due = inbox.alarm!;
+        yield* sim.evict;
+        yield* TestClock.setTime(due);
+        expect(attempts).toHaveLength(n + 1);
+        expect(inbox.alarm).toBe(due + Math.min(3_600_000, 1_000 * 2 ** n));
+      }
+      failing = false;
+      yield* sim.evict;
+      yield* TestClock.setTime(inbox.alarm!);
+      expect(handled).toEqual([1, 2]);
+      expect(inbox.alarm).toBeUndefined();
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Retained.layer(policy).pipe(
+          Layer.provideMerge(DurableObjects.makePlatform(sim.host)),
+          Layer.provideMerge(SecureRandom.layerWebCrypto),
+        ),
+      ),
+    );
+  });
+
+  it.effect("new outbox rows reach other lanes even if the object is evicted before waking", () => {
+    let failed = 0;
+    let delivered = 0;
+    const sim = simHost(
+      { rowsRead: 0 },
+      {
+        transactionalAlarm: true,
+        intercept: (call, run) => {
+          if (call.method !== "receive") return run;
+          if (call.cls === "Imports.AuditBookingsPolicy") {
+            failed += 1;
+            return reportDefects(Effect.die(new Error("audit unavailable")));
+          }
+          if (call.cls === "Imports.TotalsView")
+            return run.pipe(Effect.tap(() => Effect.sync(() => void (delivered += 1))));
+          return run;
+        },
+      },
+    );
+    return Effect.gen(function* () {
+      yield* sendOne;
+      yield* TestClock.withLive(eventually(() => failed > 0 && delivered > 0));
+      yield* TestClock.adjust("1 second");
+      expect(failed).toBe(1);
+      yield* sendOne;
+      yield* TestClock.withLive(eventually(() => delivered === 2));
+      // Lose the instance after it commits another batch, before the alarm fires.
+      yield* sendOne;
+      expect(delivered).toBe(2);
+      yield* sim.evict;
+      yield* TestClock.withLive(eventually(() => delivered === 3));
+      // Only the failed lane needs the next retry.
+      const attempts = failed;
+      yield* TestClock.adjust("2 seconds");
+      expect(failed).toBe(attempts + 1);
+      expect(delivered).toBe(3);
+    }).pipe(Effect.scoped, Effect.provide(importsOn(DurableObjects.makePlatform(sim.host))));
+  });
+
+  it.effect("one failing lane does not hold back the lanes still waiting for their turn", () => {
+    const delivered = new Set<string>();
+    let failed = 0;
+    const sim = simHost(
+      { rowsRead: 0 },
+      {
+        transactionalAlarm: true,
+        intercept: (call, run) => {
+          if (call.cls !== "Spreading.SlotsView" || call.method !== "receive") return run;
+          const key = call.args[0] as string;
+          if (key === "1") {
+            failed += 1;
+            return reportDefects(Effect.die(new Error("slot unavailable")));
+          }
+          return run.pipe(Effect.tap(() => Effect.sync(() => void delivered.add(key))));
+        },
+      },
+    );
+    return Effect.gen(function* () {
+      const ledgers = yield* Ledger;
+      yield* ledgers.send(new BookMany({ id: "main", count: 60 }));
+      // The clock never moves: every other lane is sent in the run the first one fails in.
+      yield* TestClock.withLive(eventually(() => delivered.size === 59));
+      expect(failed).toBe(1);
+      // With nothing left but the failing lane, its retries back off.
+      const before = failed;
+      yield* TestClock.adjust("1 minute");
+      expect(failed - before).toBeLessThanOrEqual(6);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Spreading.layer(Layer.empty).pipe(
+          Layer.provideMerge(DurableObjects.makePlatform(sim.host)),
+          Layer.provideMerge(SecureRandom.layerWebCrypto),
+        ),
+      ),
+    );
+  });
+
+  it.effect("rows behind whole pages of a failing lane's still reach their own", () => {
+    let failed = 0;
+    let taken = 0;
+    const sim = simHost(
+      { rowsRead: 0 },
+      {
+        transactionalAlarm: true,
+        intercept: (call, run) => {
+          if (call.method !== "receive") return run;
+          if (call.cls === "Imports.AuditBookingsPolicy") {
+            failed += 1;
+            return reportDefects(Effect.die(new Error("audit unavailable")));
+          }
+          if (call.cls !== "Imports.TotalsView") return run;
+          const rows = deliveriesOf(call.args[1] ?? call.args[0]).length;
+          return run.pipe(Effect.tap(() => Effect.sync(() => void (taken += rows))));
+        },
+      },
+    );
+    return Effect.gen(function* () {
+      // A drain lists 4,000 rows at a time. Once the view has its own, the policy's
+      // fill the first page, which fails, and all of the second.
+      yield* (yield* Ledger).send(new BookMany({ id: "main", count: 8_001 }));
+      yield* TestClock.withLive(eventually(() => failed > 0 && taken === 8_001));
+      // That run is over: only the policy's rows are left, and its lease is gone.
+      const outbox = sim.disk.objects.get("Imports.LedgerAggregate/main")!.data;
+      const left = () => [...outbox.keys()].filter((key) => key.startsWith("outbox:")).length;
+      yield* TestClock.withLive(eventually(() => left() === 8_001 && !outbox.has("outbox-lease")));
+      yield* sendOne;
+      yield* TestClock.withLive(eventually(() => taken === 8_002));
+    }).pipe(Effect.scoped, Effect.provide(importsOn(DurableObjects.makePlatform(sim.host))));
+  });
+
+  it.effect("a policy that got past a failing event retries the next failure soon", () => {
+    const sim = simHost({ rowsRead: 0 }, { transactionalAlarm: true });
+    const attempts: Array<readonly [n: number, at: number]> = [];
+    let failing: number | undefined = 1;
+    const policy = AuditBookings.toLayer(
+      Effect.succeed(
+        Effect.fn(function* ({ event }) {
+          attempts.push([event.n, yield* Clock.currentTimeMillis]);
+          if (event.n === failing) return yield* Effect.die(new Error("audit unavailable"));
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      yield* (yield* Ledger).send(new BookMany({ id: "main", count: 2 }));
+      const inbox = () => sim.disk.objects.get("Retained.AuditBookingsPolicy/Ledger/main")!;
+      yield* TestClock.withLive(eventually(() => attempts.length === 1));
+      yield* TestClock.withLive(eventually(() => inbox().alarm === 2_000));
+      for (let n = 1; n <= 8; n++) yield* TestClock.setTime(inbox().alarm!);
+      expect(attempts).toHaveLength(9);
+      // The first event goes through, and the second fails for the first time.
+      failing = 2;
+      const due = inbox().alarm!;
+      yield* TestClock.setTime(due);
+      expect(attempts.slice(9)).toEqual([
+        [1, due],
+        [2, due],
+      ]);
+      expect(inbox().alarm).toBe(due + 2_000);
+      yield* TestClock.setTime(due + 2_000);
+      expect(inbox().alarm).toBe(due + 4_000);
+      failing = undefined;
+      yield* TestClock.setTime(due + 4_000);
+      expect(attempts.at(-1)).toEqual([2, due + 4_000]);
+      expect(inbox().alarm).toBeUndefined();
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Retained.layer(policy).pipe(
+          Layer.provideMerge(DurableObjects.makePlatform(sim.host)),
+          Layer.provideMerge(SecureRandom.layerWebCrypto),
+        ),
+      ),
+    );
+  });
+
   it.live(
     "a receipt stored in its earlier form answers a resend, and refuses another input",
     () => {

@@ -16,7 +16,7 @@ import * as Schedule from "effect/Schedule";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import { caseNames } from "../vault/cases.ts";
-import { ConformanceApi, RECEIPT_RETENTION, SECRET } from "./model.ts";
+import { ConformanceApi, RECEIPT_RETENTION, SECRET, TRIP_ATTEMPTS } from "./model.ts";
 
 type TestFn = (
   name: string,
@@ -447,6 +447,27 @@ export const conformance = ({
       );
       expect(Cause.pretty(exit.cause)).not.toContain(SECRET);
     }).pipe(Effect.scoped, Effect.provide(Socket.layerWebSocketConstructorGlobal)),
+    options,
+  );
+
+  test(
+    "a failing policy is retried with a growing delay, and never twice at once",
+    Effect.gen(function* () {
+      const id = fresh("trip");
+      yield* call(`/trip/${id}`);
+      const { attempts } = yield* eventually<{ attempts: ReadonlyArray<number> }>(
+        `/stumble/${id}`,
+        (stumble) => stumble.attempts.length >= TRIP_ATTEMPTS,
+      );
+      expect(attempts).toHaveLength(TRIP_ATTEMPTS);
+      const waits = attempts.slice(1).map((at, i) => at - attempts[i]!);
+      // Retries start at 2 seconds and double; timers may fire a little early.
+      for (const wait of waits) expect(wait, `waits ${waits}`).toBeGreaterThan(1_800);
+      expect(waits.at(-1)!, `waits ${waits}`).toBeGreaterThan(3_600);
+      // It succeeded: the retries stop.
+      yield* Effect.sleep("5 seconds");
+      expect((yield* call<{ attempts: unknown }>(`/stumble/${id}`)).attempts).toEqual(attempts);
+    }),
     options,
   );
 

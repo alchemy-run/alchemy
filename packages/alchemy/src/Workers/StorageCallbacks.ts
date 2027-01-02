@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Random from "effect/Random";
 import {
+  CALLBACK_RETRY_MS,
   type Callback,
   type CallbackFactory,
   type CallbackRecurrence,
@@ -237,7 +238,7 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
         continue;
       }
       const attempts = job.attempts + 1;
-      const wait = Math.min(HOUR, 2_000 * 2 ** (attempts - 1));
+      const wait = Math.min(HOUR, CALLBACK_RETRY_MS * 2 ** (attempts - 1));
       yield* Effect.logError(`Callback ${jobName(key)} failed; retrying`, exit.cause);
       yield* storage.put(key, { ...job, attempts, due: (yield* Clock.currentTimeMillis) + wait });
     }

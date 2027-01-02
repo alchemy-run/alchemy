@@ -24,6 +24,7 @@
  * - `/order-log/:run` lists `OrderLog`'s entries for an order run, `{ counter, at }` in seq order;
  *   `/ordered/:run` lists what `OrderWriter`, which the next version adds, handled; 404 before it
  * - `/place/:id`, `/release/:id`, `/hold/:id` place, release and read a hold
+ * - `/trip/:id` sends `Trip`; `/stumble/:id` reads when `RetryTrip` ran for it, `{ attempts }`
  * - `/relay/:chain?hops=n` sends the first hop of a relay; `/hop/:id` reads a hop
  * - `/import/:id?n=&id=commandId&expected=&at=ms&step=&on=echo` imports `n` events adding 1
  *   into the counter (or the echo), the i-th committed at `ms + i * step` when `at` is given;
@@ -112,6 +113,7 @@ import {
   Recorded,
   Redact,
   ReleaseHold,
+  Stumble,
   Drained,
   Ordered,
   OrderLog,
@@ -119,6 +121,7 @@ import {
   tallyKey,
   TicketLive,
   TotalWriter,
+  Trip,
   Write,
 } from "./model.ts";
 
@@ -135,6 +138,7 @@ export const app = Effect.gen(function* () {
   const memos = yield* Memo;
   const memoTexts = yield* MemoText;
   const hops = yield* Hop;
+  const stumbles = yield* Stumble;
   const giving = yield* Giving;
   const givingOwn = yield* GivingOwn;
   const hidden = yield* HiddenTotal;
@@ -617,6 +621,11 @@ export const app = Effect.gen(function* () {
           text: Option.getOrNull(text)?.text ?? null,
         });
       }
+      case "trip":
+        yield* stumbles.send(new Trip({ id }));
+        return yield* HttpServerResponse.json(yield* stumbles.get(id));
+      case "stumble":
+        return yield* HttpServerResponse.json(yield* stumbles.get(id));
       case "relay": {
         const left = Number(url.searchParams.get("hops") ?? "1");
         yield* hops.send(new Pass({ id: `${id}-${left}`, chain: id, left }));

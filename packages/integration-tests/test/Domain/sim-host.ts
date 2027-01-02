@@ -160,6 +160,8 @@ export const simHost = (
   options: {
     readonly disk?: Disk;
     readonly intercept?: Intercept;
+    /** Offer the wake that hosts with transactional alarms use to start a drain. */
+    readonly transactionalAlarm?: boolean;
     /** Give each instance Rivet's input gate: construction and each call are calls of their own. */
     readonly inputGate?: boolean;
     /** Fail the puts it answers true for, inside or outside a transaction. */
@@ -243,6 +245,7 @@ export const simHost = (
           if (previous) yield* Fiber.interrupt(previous.fiber);
         });
         const callbacks = storageCallbacks(storage, {
+          transactional: options.transactionalAlarm,
           get: Effect.sync(() => timer?.at ?? null),
           set,
         });
