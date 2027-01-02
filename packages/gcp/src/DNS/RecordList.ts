@@ -2,6 +2,7 @@ import * as dns from "@distilled.cloud/gcp/dns_v1";
 import type { DnsRecord, DnsRecordType } from "alchemy/DNS/Adapter";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -130,8 +131,6 @@ export type RecordList = Resource<
  */
 export const RecordList = Resource<RecordList>("GCP.DNS.RecordList");
 
-const normalizeName = (name: string) => name.replace(/\.$/, "").toLowerCase();
-
 /** `"a" "b"` → `ab`: Cloud DNS returns TXT data as quoted character strings. */
 const fromTxtWire = (value: string) => {
   const strings = [...value.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) =>
@@ -148,7 +147,7 @@ const toTxtWire = (value: string) => {
 };
 
 const normalizeValue = (type: DnsRecordType, value: string) =>
-  type === "TXT" ? fromTxtWire(value) : normalizeName(value);
+  type === "TXT" ? fromTxtWire(value) : normalizeDnsName(value);
 
 const toWire = (type: DnsRecordType, value: string) =>
   type === "TXT" ? toTxtWire(value) : type === "CNAME" ? `${value}.` : value;
@@ -166,7 +165,7 @@ const getZone = (project: string, zone: string) =>
     Effect.map((found): ZoneInfo | undefined =>
       found.name === undefined || found.dnsName === undefined
         ? undefined
-        : { name: found.name, dnsName: normalizeName(found.dnsName) },
+        : { name: found.name, dnsName: normalizeDnsName(found.dnsName) },
     ),
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
@@ -330,7 +329,7 @@ export const RecordListProvider = () =>
       const desiredByKey = new Map<string, RecordListEntry>();
       const ttls = new Map<string, number>();
       for (const record of [...(news.records ?? []), ...aliases]) {
-        const hostname = normalizeName(record.name);
+        const hostname = normalizeDnsName(record.name);
         let zone = zones.get(hostname);
         if (zone === undefined) {
           zone = yield* resolveZone(project, news.zone, hostname);

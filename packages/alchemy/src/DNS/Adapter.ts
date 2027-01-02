@@ -258,8 +258,7 @@ export const resolve = (config: DnsConfig): Effect.Effect<DnsAdapter> =>
     ),
   );
 
-/** Normalize a DNS name: lowercase, no trailing dot. */
-export const normalizeDnsName = (name: string) => name.replace(/\.$/, "").toLowerCase();
+export { normalizeDnsName } from "../Util/Dns.ts";
 
 /** `A` / `AAAA` records for an address target (values may be Outputs). */
 export const addressRecords = (

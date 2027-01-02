@@ -2,6 +2,7 @@ import * as dns from "@distilled.cloud/azure/dns";
 import type { DnsRecord, DnsRecordType } from "alchemy/DNS/Adapter";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import {
@@ -143,10 +144,8 @@ export type RecordList = Resource<
  */
 export const RecordList = Resource<RecordList>("Azure.Dns.RecordList");
 
-const normalizeName = (name: string) => name.replace(/\.$/, "").toLowerCase();
-
 const normalizeValue = (type: DnsRecordType, value: string) =>
-  type === "TXT" ? value : normalizeName(value);
+  type === "TXT" ? value : normalizeDnsName(value);
 
 const keyOf = (entry: RecordListEntry) =>
   `${entry.resourceGroup}|${entry.zone}|${entry.name}|${entry.type}|${entry.value}`.toLowerCase();
@@ -176,7 +175,7 @@ const observedValues = (type: DnsRecordType, properties: dns.RecordSetProperties
     case "CNAME":
       return properties?.CNAMERecord?.cname === undefined
         ? []
-        : [normalizeName(properties.CNAMERecord.cname)];
+        : [normalizeDnsName(properties.CNAMERecord.cname)];
     case "TXT":
       return (properties?.TXTRecords ?? []).map((r) => (r.value ?? []).join(""));
   }
@@ -312,7 +311,7 @@ export const RecordListProvider = () =>
 
       // Every zone in the subscription, listed once, unless the zone is
       // pinned together with its resource group.
-      const pinned = news.zone === undefined ? undefined : normalizeName(news.zone);
+      const pinned = news.zone === undefined ? undefined : normalizeDnsName(news.zone);
       const zones: ZoneInfo[] =
         pinned !== undefined && news.resourceGroup !== undefined
           ? [{ resourceGroup: news.resourceGroup, name: pinned }]
@@ -322,7 +321,7 @@ export const RecordListProvider = () =>
                 const resourceGroup = resourceGroupOf(zone.id);
                 return resourceGroup === undefined || zone.name === undefined
                   ? []
-                  : [{ resourceGroup, name: normalizeName(zone.name) }];
+                  : [{ resourceGroup, name: normalizeDnsName(zone.name) }];
               });
       const candidates = zones.filter(
         (zone) =>
@@ -338,7 +337,7 @@ export const RecordListProvider = () =>
       const desiredByKey = new Map<string, RecordListEntry>();
       const ttls = new Map<string, number>();
       for (const record of records) {
-        const hostname = normalizeName(record.name);
+        const hostname = normalizeDnsName(record.name);
         // The most specific zone containing the hostname.
         const zone = candidates
           .filter((z) => hostname === z.name || hostname.endsWith(`.${z.name}`))

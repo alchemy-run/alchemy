@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { diffBindings, havePropsChanged, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
@@ -142,8 +143,6 @@ export type Records = Resource<
  */
 export const Records = Resource<Records>("Cloudflare.DNS.Records");
 
-const normalizeName = (name: string) => name.replace(/\.$/, "").toLowerCase();
-
 /**
  * Union of declared and bound record names, normalized (lowercase, no
  * trailing dot), deduped and sorted for stable comparisons. Tolerates both
@@ -159,21 +158,21 @@ const resolveDesiredNames = (
       ? ((binding as ResourceBinding<RecordsBinding>).data.names ?? [])
       : ((binding as RecordsBinding).names ?? []),
   );
-  return [...new Set([...(declared ?? []), ...bound].map(normalizeName))].sort((a, b) =>
+  return [...new Set([...(declared ?? []), ...bound].map(normalizeDnsName))].sort((a, b) =>
     a.localeCompare(b),
   );
 };
 
 const listAtName = (zoneId: string, name: string, type: RecordsType) =>
   dns.listRecords.items({ zoneId, name: { exact: name }, type }).pipe(
-    Stream.filter((record) => normalizeName(record.name) === name && record.type === type),
+    Stream.filter((record) => normalizeDnsName(record.name) === name && record.type === type),
     Stream.runCollect,
     Effect.map((chunk) => Array.from(chunk)),
   );
 
 /** Cloudflare may echo a CNAME target with different casing. */
 const sameContent = (a: string | null | undefined, b: string) =>
-  normalizeName(a ?? "") === normalizeName(b);
+  normalizeDnsName(a ?? "") === normalizeDnsName(b);
 
 /**
  * Converge `(name, type)` to exactly one record with `body`'s value: create
@@ -192,7 +191,7 @@ const upsertRecordAt = (
   },
 ) =>
   Effect.gen(function* () {
-    const name = normalizeName(body.name);
+    const name = normalizeDnsName(body.name);
     const sync = Effect.gen(function* () {
       const [current, ...extra] = yield* listAtName(zoneId, name, body.type);
       if (current === undefined) {
@@ -222,7 +221,7 @@ const deleteAtNames = (zoneId: string, type: RecordsType, names: string[]) =>
   Effect.forEach(
     names,
     (name) =>
-      listAtName(zoneId, normalizeName(name), type).pipe(
+      listAtName(zoneId, normalizeDnsName(name), type).pipe(
         Effect.flatMap((found) =>
           Effect.forEach(found, (record) => dns.deleteRecord({ zoneId, dnsRecordId: record.id }), {
             discard: true,
@@ -350,7 +349,7 @@ export const RecordsProvider = () =>
       const movedZone = output?.zoneId !== undefined && output.zoneId !== zoneId;
       const desiredSet = new Set(desired);
       const stale = (output?.names ?? []).filter(
-        (name) => movedZone || !desiredSet.has(normalizeName(name)),
+        (name) => movedZone || !desiredSet.has(normalizeDnsName(name)),
       );
 
       // Sync — observe each desired name and write only the delta.

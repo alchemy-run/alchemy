@@ -4,6 +4,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -58,7 +59,6 @@ export const CustomDomain = Resource<CustomDomain>("Neon.CustomDomain");
 export class FunctionDomainConflict extends Data.TaggedError("FunctionDomainConflict")<{
   hostname: string;
 }> {}
-const normalize = (value: string) => value.toLowerCase().replace(/\.$/, "");
 const scopeOf = (fn: { projectId: string; branchId: string }) => ({
   project_id: fn.projectId,
   branch_id: fn.branchId,
@@ -119,7 +119,7 @@ export const CustomDomainProvider = () =>
     diff: Effect.fn(function* ({ news, output }) {
       if (!isResolved(news) || !output) return;
       if (
-        normalize(news.hostname) !== output.hostname ||
+        normalizeDnsName(news.hostname) !== output.hostname ||
         news.function.projectId !== output.projectId ||
         news.function.branchId !== output.branchId ||
         news.function.slug !== output.slug
@@ -129,14 +129,17 @@ export const CustomDomainProvider = () =>
     read: Effect.fn(function* ({ olds, output, previous }) {
       if (!output && (!olds?.function || !olds.hostname)) return undefined;
       const fn = output ? { ...output, url: output.nativeUrl } : olds!.function;
-      const domain = yield* observe(scopeOf(fn), output?.hostname ?? normalize(olds!.hostname));
+      const domain = yield* observe(
+        scopeOf(fn),
+        output?.hostname ?? normalizeDnsName(olds!.hostname),
+      );
       if (!domain) return undefined;
       const result = attrs(fn, domain);
       return output ? result : unownedUnlessPrevious(result, previous, "hostname");
     }),
     reconcile: Effect.fn(function* ({ news }) {
       const scope = scopeOf(news.function);
-      const hostname = normalize(news.hostname);
+      const hostname = normalizeDnsName(news.hostname);
       let domain = yield* observe(scope, hostname);
       if (!domain) {
         yield* NeonUnstable.registerProjectBranchCustomDomain({

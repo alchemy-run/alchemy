@@ -12,6 +12,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import { recordsEqual as labelsEqual } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -260,8 +261,6 @@ type CloudRrset = GetZoneRrsetResponseRrset | ListZoneRrsetsResponseRrsetsItem;
 
 const NAME_MAX_LENGTH = 63;
 
-const normalizeName = (name: string): string => name.toLowerCase().replace(/\.$/, "");
-
 const normalizeType = (type: string): RecordSetType => type.toUpperCase() as RecordSetType;
 
 const compactRecord = (record: { value: string; comment?: string | null }): RecordSetRecord => {
@@ -303,7 +302,7 @@ const resolveName = (
 ) =>
   Effect.gen(function* () {
     if (news.name !== undefined) {
-      return normalizeName(news.name);
+      return normalizeDnsName(news.name);
     }
     if (output?.name !== undefined) {
       return output.name;
@@ -386,7 +385,7 @@ export const RecordSetProvider = () =>
       if (zoneId !== undefined && zoneId !== output.zoneId) {
         return { action: "replace" } as const;
       }
-      if (news.name !== undefined && normalizeName(news.name) !== output.name) {
+      if (news.name !== undefined && normalizeDnsName(news.name) !== output.name) {
         return { action: "replace" } as const;
       }
       if (normalizeType(news.type) !== output.type) {
@@ -397,7 +396,7 @@ export const RecordSetProvider = () =>
     lookup: Effect.fn(function* ({ zone, name, type }) {
       const found = yield* ZoneRrsets.getZoneRrset({
         id_or_name: zone,
-        rr_name: normalizeName(name),
+        rr_name: normalizeDnsName(name),
         rr_type: normalizeType(type),
       }).pipe(
         Effect.map(({ rrset }) => rrset),
@@ -409,7 +408,7 @@ export const RecordSetProvider = () =>
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const zoneId = output?.zoneId ?? zoneIdOf(olds?.zone);
       const name =
-        output?.name ?? (olds?.name !== undefined ? normalizeName(olds.name) : undefined);
+        output?.name ?? (olds?.name !== undefined ? normalizeDnsName(olds.name) : undefined);
       const type =
         output?.type ?? (olds?.type !== undefined ? normalizeType(olds.type) : undefined);
 
@@ -428,7 +427,7 @@ export const RecordSetProvider = () =>
           foundId: current.id,
           claimedName:
             olds?.name !== undefined && olds?.type !== undefined
-              ? `${normalizeName(olds.name)}/${normalizeType(olds.type)}`
+              ? `${normalizeDnsName(olds.name)}/${normalizeType(olds.type)}`
               : undefined,
           foundName: `${current.name}/${current.type}`,
         })

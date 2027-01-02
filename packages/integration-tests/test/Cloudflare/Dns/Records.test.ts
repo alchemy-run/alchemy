@@ -26,6 +26,7 @@ const NAME_BOUND = `${testName("alchemy-dnsrecords-bound")}.${zoneName}`;
 const NAME_FOREIGN = `${testName("alchemy-dnsrecords-foreign")}.${zoneName}`;
 const NAME_TYPED = `${testName("alchemy-dnsrecords-typed")}.${zoneName}`;
 const NAME_LOOKUP = `${testName("alchemy-dnsrecords-lookup")}.${zoneName}`;
+const NAME_CASE = `${testName("alchemy-dnsrecords-case")}.${zoneName}`;
 
 const TARGET_1 = `${testName("target-1")}.${zoneName}`;
 const TARGET_2 = `${testName("target-2")}.${zoneName}`;
@@ -150,6 +151,33 @@ test.provider(
       expect(yield* listCnames(zoneId, NAME_BOUND)).toHaveLength(0);
 
       yield* stack.destroy();
+    }),
+  { tags },
+);
+
+// Cloudflare's zone name filter ignores case and a trailing dot, and answers
+// with the zone's lowercase name (#2852).
+test.provider(
+  "resolves a zone named in mixed case with a trailing dot",
+  (stack) =>
+    Effect.gen(function* () {
+      const zoneId = yield* resolveZoneId;
+      yield* stack.destroy();
+
+      const records = yield* stack.deploy(
+        Cloudflare.DNS.Records("CaseSet", {
+          zone: `${zoneName.toUpperCase()}.`,
+          type: "CNAME",
+          content: TARGET_1,
+          names: [NAME_CASE],
+        }),
+      );
+      expect(records.zoneId).toEqual(zoneId);
+      const [live] = yield* listCnames(zoneId, NAME_CASE);
+      expect(live?.content).toEqual(TARGET_1);
+
+      yield* stack.destroy();
+      expect(yield* listCnames(zoneId, NAME_CASE)).toHaveLength(0);
     }),
   { tags },
 );
