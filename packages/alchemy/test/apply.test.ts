@@ -3139,6 +3139,41 @@ describe("from replaced state", { tags: ["unit", "local"] }, () => {
     }),
   );
 
+  test.provider("reconcile an interrupted edit or its rollback before cleanup", (stack) =>
+    Effect.gen(function* () {
+      const deploy = (replaceString: string, string = "initial") =>
+        Effect.gen(function* () {
+          const a = yield* TestResource("A", { replaceString, string });
+          return a.string;
+        }).pipe(stack.deploy);
+
+      for (const desired of ["changed", "initial"]) {
+        yield* deploy("original");
+        yield* deploy("new").pipe(hook(failOn("A", "delete")));
+        expect((yield* getState("A")).status).toEqual("replaced");
+
+        // Reconcile may have failed before or after writing the new value.
+        yield* deploy("new", "changed").pipe(hook(failOn("A", "update")));
+        const calls: string[] = [];
+        const output = yield* deploy("new", desired).pipe(
+          hook({
+            update: (_, props) =>
+              Effect.sync(() => {
+                calls.push(`update ${props.string}`);
+              }),
+            delete: () =>
+              Effect.sync(() => {
+                calls.push("delete");
+              }),
+          }),
+        );
+        expect(calls).toEqual([`update ${desired}`, "delete"]);
+        expect(output).toEqual(desired);
+        expect((yield* getState("A")).status).toEqual("created");
+      }
+    }),
+  );
+
   test.provider("continue cleanup when props trigger another replacement", (stack) =>
     Effect.gen(function* () {
       // 1. Create initial resource
