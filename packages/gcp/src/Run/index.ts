@@ -1,5 +1,6 @@
 export * from "./BindContainer.ts";
 export * from "./Container.ts";
+export * from "./DomainMapping.ts";
 export { ServeHttpApi, ServeRpc } from "./EffectApis.ts";
 export * from "./GetService.ts";
 export * from "./GetServiceHttp.ts";
