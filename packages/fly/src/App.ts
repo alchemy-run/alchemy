@@ -10,6 +10,7 @@ import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -240,7 +241,11 @@ export class AppNotCreated extends Data.TaggedError("Fly.AppNotCreated")<{
   }
 }
 
-const toAttrs = (app: FlyApp, fallbackName?: string): App["Attributes"] => {
+const toAttrs = (
+  app: FlyApp,
+  fallbackName?: string,
+  fallbackOrgSlug?: string,
+): App["Attributes"] => {
   const appName = app.name ?? fallbackName ?? "";
   return {
     appId: app.id ?? appName,
@@ -248,7 +253,7 @@ const toAttrs = (app: FlyApp, fallbackName?: string): App["Attributes"] => {
     internalNumericId: app.internal_numeric_id,
     network: app.network,
     status: app.status,
-    orgSlug: app.organization?.slug,
+    orgSlug: app.organization?.slug ?? fallbackOrgSlug,
     machineCount: app.machine_count,
     volumeCount: app.volume_count,
     url: `https://${appName}.fly.dev`,
@@ -262,28 +267,86 @@ const resolveAppName = (id: string, name: string | undefined, existing?: string)
     return yield* createFlyAppName(id);
   });
 
-/**
- * The App named `appName`, or `undefined` when there is none. Fly's Machines
- * API can keep serving a deleted App as `pending` with no Machines for hours,
- * even after its name was taken and released again, while its GraphQL API
- * reports it gone. A `pending` App is therefore confirmed over GraphQL.
- */
-export const getAppByName = (appName: string) =>
-  machines.getApp({ app_name: appName }).pipe(
-    Effect.catchTag("NotFound", () => Effect.undefined),
-    Effect.flatMap((app) =>
-      app?.status === "pending"
-        ? Query.fn(() =>
-            FlyGraphQL.app({ name: appName }).pipe(Query.map((found) => found.id)),
-          )().pipe(
-            Effect.map((id) => (id ? app : undefined)),
-            Effect.catchTag("FlyNotFound", () => Effect.undefined),
-          )
-        : Effect.succeed(app),
+type GraphQLApp = {
+  readonly internalId: string;
+  readonly internalNumericId: number;
+  readonly name: string;
+  readonly network: string | null;
+  readonly status: string;
+};
+
+const getAppFromGraphQL = (appName: string) =>
+  // Select only App-scoped fields: querying `organization` fails with
+  // FlyUnauthorized under an App-restricted macaroon token.
+  Query.fn(() =>
+    FlyGraphQL.app({ name: appName }).pipe(
+      Query.map((found) => ({
+        internalId: found.internalId,
+        internalNumericId: found.internalNumericId,
+        name: found.name,
+        network: found.network,
+        status: found.status,
+      })),
     ),
+  )().pipe(
+    Effect.map((app) => (app && app.internalId ? app : undefined)),
+    Effect.catchTag("FlyNotFound", () => Effect.undefined),
   );
 
-const getByName = getAppByName;
+const appExistsInGraphQL = (appName: string) =>
+  Query.fn(() => FlyGraphQL.app({ name: appName }).pipe(Query.map((found) => found.id)))().pipe(
+    Effect.map((id) => Boolean(id)),
+    Effect.catchTag("FlyNotFound", () => Effect.succeed(false)),
+  );
+
+const toAppStatus = (status: string): FlyApp["status"] => {
+  switch (status.toLowerCase()) {
+    case "pending":
+      return "pending";
+    case "deployed":
+      return "deployed";
+    case "suspended":
+      return "suspended";
+    default:
+      return undefined;
+  }
+};
+
+const graphQLAppToFlyApp = (gql: GraphQLApp): FlyApp => ({
+  id: gql.internalId,
+  name: gql.name,
+  internal_numeric_id: gql.internalNumericId,
+  network: gql.network || "default",
+  status: toAppStatus(gql.status),
+});
+
+const matchesGraphQLApp = (app: FlyApp, gql: GraphQLApp) =>
+  (app.id !== undefined || app.internal_numeric_id !== undefined) &&
+  (app.id === undefined || app.id === gql.internalId) &&
+  (app.internal_numeric_id === undefined || app.internal_numeric_id === gql.internalNumericId);
+
+const pickAuthoritativeApp = (gql: GraphQLApp, app: FlyApp | undefined): FlyApp =>
+  app !== undefined && matchesGraphQLApp(app, gql) ? app : graphQLAppToFlyApp(gql);
+
+/**
+ * The App named `appName`, or `undefined` when there is none. Checks Fly's
+ * GraphQL API first so missing or deleted Apps resolve quickly instead of
+ * hitting the Machines API's slow 404 or stale `pending` ghost response, then
+ * loads the full App payload from the Machines API when present. If Machines
+ * still serves a stale ghost with a different `id` or `internal_numeric_id`,
+ * falls back to the authoritative GraphQL fields.
+ */
+export const getAppByName = (appName: string) =>
+  getAppFromGraphQL(appName).pipe(
+    Effect.flatMap((gql) =>
+      gql === undefined
+        ? Effect.undefined
+        : machines.getApp({ app_name: appName }).pipe(
+            Effect.catchTag("NotFound", () => Effect.undefined),
+            Effect.map((app) => pickAuthoritativeApp(gql, app)),
+          ),
+    ),
+  );
 
 const hasAlchemyMachines = (appName: string) =>
   machines.listMachines({ app_name: appName }).pipe(
@@ -359,16 +422,29 @@ export const ensureApp = Effect.fn(function* (input: {
   /** Physical name from a previous reconcile, observed first. */
   previousName?: string;
 }) {
-  let current = input.previousName !== undefined ? yield* getByName(input.previousName) : undefined;
-  if (current === undefined && input.previousName !== input.name) {
-    current = yield* getByName(input.name);
+  let current: FlyApp | undefined;
+  if (input.previousName !== undefined) {
+    current = yield* getAppByName(input.previousName);
+    if (current === undefined && input.previousName !== input.name) {
+      current = yield* getAppByName(input.name);
+    }
   }
   if (current === undefined) {
     const orgSlug = input.orgSlug ?? (yield* resolveOrgSlug());
-    // A name race surfaces as Conflict or UnprocessableEntity; the lookup
-    // decides whether the App now exists. Apps created at the same time on
-    // a network that does not exist yet race to create it, and the losers
-    // are rejected with "uniqueness constraint violated", so retry them.
+    const withFallbackOrg = (app: FlyApp) =>
+      app.organization?.slug !== undefined
+        ? Effect.succeed(app)
+        : (orgSlug === "personal"
+            ? resolveOrganizationSlugs(orgSlug).pipe(Effect.map((org) => org?.rawSlug ?? org?.slug))
+            : Effect.succeed(orgSlug)
+          ).pipe(
+            Effect.map((slug) => (slug !== undefined ? { ...app, organization: { slug } } : app)),
+          );
+    // Fly can return Conflict, AppNameTaken, or UnprocessableEntity even after
+    // creating the App (e.g. `enable_subdomains: true` on a long name). Check
+    // `getAppByName` once to adopt an existing own-org App, retry transient
+    // Conflict races, and fail fast on foreign AppNameTaken or permanent
+    // UnprocessableEntity validation errors.
     const create = machines
       .createApp({
         name: input.name,
@@ -377,29 +453,70 @@ export const ensureApp = Effect.fn(function* (input: {
         enable_subdomains: input.enableSubdomains,
       })
       .pipe(
-        Effect.as(undefined),
-        Effect.catchTag(["Conflict", "UnprocessableEntity"], (error) => Effect.succeed(error)),
+        Effect.map((created) => ({ created, error: undefined })),
+        Effect.catchTag(["Conflict", "AppNameTaken", "UnprocessableEntity"], (error) =>
+          Effect.succeed({ created: undefined, error }),
+        ),
       );
-    // A new App can take a moment to become readable.
-    const observe = getByName(input.name).pipe(
-      Effect.repeat({
-        schedule: Schedule.spaced("1 second"),
-        until: (app) => app !== undefined,
-        times: 5,
-      }),
-    );
+    // A just-created App is observed directly on Machines rather than adding a
+    // GraphQL round-trip. On Fly's live API `POST /v1/apps` returns the opaque
+    // `App.id` matching `GET /v1/apps/:name` (even though the OpenAPI spec
+    // description calls it the app name), so `app.id === expectedId` takes the
+    // single-call fast path on fresh creates while catching stale `pending`
+    // ghosts immediately and falling back to GraphQL.
+    const observeCreated = (expectedId: string | undefined) =>
+      machines.getApp({ app_name: input.name }).pipe(
+        Effect.catchTag("NotFound", () => Effect.undefined),
+        Effect.repeat({
+          schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("1 second")]),
+          until: (app) => app !== undefined,
+          times: 6,
+        }),
+        Effect.flatMap((app) => {
+          if (
+            app !== undefined &&
+            expectedId !== undefined &&
+            expectedId.length > 0 &&
+            app.id === expectedId
+          ) {
+            return Effect.succeed(app);
+          }
+          return getAppFromGraphQL(input.name).pipe(
+            Effect.repeat({
+              schedule: Schedule.min([
+                Schedule.exponential("250 millis"),
+                Schedule.spaced("1 second"),
+              ]),
+              until: (gql) => gql !== undefined,
+              times: 4,
+            }),
+            Effect.flatMap((gql) =>
+              gql === undefined
+                ? Effect.undefined
+                : withFallbackOrg(pickAuthoritativeApp(gql, app)),
+            ),
+          );
+        }),
+      );
     let rejection: string | undefined;
     for (let attempt = 0; attempt < 5 && current === undefined; attempt++) {
-      if (attempt > 0) yield* Effect.sleep(`${attempt * 2} seconds`);
-      rejection = (yield* create)?.message;
-      current = yield* observe;
+      if (attempt > 0) yield* Effect.sleep(Duration.millis(500 * 2 ** (attempt - 1)));
+      const { created, error } = yield* create;
+      rejection = error?.message;
+      if (error !== undefined) {
+        const existing = yield* getAppByName(input.name);
+        if (existing !== undefined) {
+          current = yield* withFallbackOrg(existing);
+          break;
+        }
+        if (error._tag === "Conflict") continue;
+        return yield* error;
+      }
+      current = yield* observeCreated(created.id);
     }
     if (current === undefined) {
       return yield* new AppNotCreated({ resourceName: input.name, reason: rejection });
     }
-  }
-  if (current === undefined) {
-    return yield* new AppNotCreated({ resourceName: input.name });
   }
   return current;
 });
@@ -466,9 +583,13 @@ export const deleteApp = Effect.fn(function* (appName: string) {
     ),
   );
   if (!accepted) return;
-  const gone = yield* getByName(appName).pipe(
-    Effect.map((app) => app === undefined),
-    Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (gone) => gone, times: 8 }),
+  const gone = yield* appExistsInGraphQL(appName).pipe(
+    Effect.map((exists) => !exists),
+    Effect.repeat({
+      schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("1 second")]),
+      until: (gone) => gone,
+      times: 10,
+    }),
     Effect.timeout("30 seconds"),
     Effect.mapError(
       (error) =>
@@ -594,16 +715,18 @@ export const AppProvider = () =>
     }),
 
     lookup: Effect.fn(function* ({ name }) {
-      const found = yield* getByName(name);
+      const found = yield* getAppByName(name);
       return found === undefined ? undefined : toAttrs(found, name);
     }),
 
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const name = yield* resolveAppName(id, olds?.name, output?.appName);
       const found =
-        output?.appName !== undefined ? yield* getByName(output.appName) : yield* getByName(name);
+        output?.appName !== undefined
+          ? yield* getAppByName(output.appName)
+          : yield* getAppByName(name);
       if (found === undefined) return undefined;
-      const attrs = toAttrs(found, name);
+      const attrs = toAttrs(found, name, output?.orgSlug);
       if (output !== undefined) return attrs;
       if (
         previous !== undefined &&
@@ -631,7 +754,7 @@ export const AppProvider = () =>
         previousName: output?.appName,
       });
       // No update API. enableSubdomains is create-only.
-      return toAttrs(current, name);
+      return toAttrs(current, name, output?.orgSlug);
     }),
 
     delete: Effect.fn(function* ({ output }) {
