@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as pipelines from "@distilled.cloud/cloudflare/pipelines";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
@@ -32,54 +34,85 @@ const tags = [
   "live",
 ];
 
-const rotated = {
-  accessKeyId: Redacted.make("rotated-access-key-id"),
-  secretAccessKey: Redacted.make("rotated-secret-access-key"),
-};
+/** A second token for a sink to rotate to. */
+const rotatedToken = Effect.gen(function* () {
+  const { accountId } = yield* yield* CloudflareEnvironment;
+  return yield* Cloudflare.ApiToken.AccountApiToken("RotatedToken", {
+    policies: [
+      {
+        effect: "allow",
+        permissionGroups: ["Workers R2 Storage Write", "Workers R2 Data Catalog Write"],
+        resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
+      },
+    ],
+  });
+});
+
+// Cloudflare checks new credentials against the bucket or catalog, and a
+// token created seconds ago is not accepted everywhere yet.
+const retryNewToken = <A, E, R>(deploy: Effect.Effect<A, E, R>) =>
+  deploy.pipe(
+    Effect.retry({
+      while: (e) => String(e).includes("could not authenticate"),
+      schedule: Schedule.spaced("5 seconds"),
+      times: 8,
+    }),
+  );
 
 test.provider(
-  "r2 sink: credential rotation and equivalent defaults never replace",
+  "r2 sink: credentials rotate in place and equivalent defaults are a no-op",
   (stack) =>
     Effect.gen(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const credentials = yield* r2Credentials;
       yield* stack.destroy();
 
-      const sink = (opts: {
-        credentials: typeof credentials;
-        explicitDefaults?: boolean;
-        path?: string;
-      }) =>
+      const sink = (opts: { rotate?: boolean; explicitDefaults?: boolean; path?: string }) =>
         Effect.gen(function* () {
           const bucket = yield* Cloudflare.R2.Bucket("SinkBucket", { forceDestroy: true });
+          const token = yield* rotatedToken;
           return yield* Cloudflare.Basin.Sink("Sink", {
             type: "r2",
             format: opts.explicitDefaults ? { type: "json" } : undefined,
             config: {
               bucket: bucket.bucketName,
-              credentials: opts.credentials,
+              credentials: opts.rotate
+                ? {
+                    accessKeyId: token.tokenId.pipe(Output.map(Redacted.make)),
+                    secretAccessKey: token.value.pipe(
+                      Output.map((value) =>
+                        Redacted.make(
+                          crypto.createHash("sha256").update(Redacted.value(value)).digest("hex"),
+                        ),
+                      ),
+                    ),
+                  }
+                : credentials,
               path: opts.path,
               rollingPolicy: opts.explicitDefaults ? { intervalSeconds: 300 } : undefined,
             },
           });
         });
 
-      const initial = yield* stack.deploy(sink({ credentials }));
-
-      // Rotated credentials are write-only and cannot be updated: no replace.
-      const rotatePlan = yield* stack.plan(sink({ credentials: rotated }));
-      expect(rotatePlan.resources.Sink!.action).toEqual("noop");
+      const initial = yield* stack.deploy(sink({}));
 
       // Spelling out the defaults is equivalent.
-      const defaultsPlan = yield* stack.plan(sink({ credentials, explicitDefaults: true }));
+      const defaultsPlan = yield* stack.plan(sink({ explicitDefaults: true }));
       expect(defaultsPlan.resources.Sink!.action).toEqual("noop");
 
       // A destination change still replaces.
-      const pathPlan = yield* stack.plan(sink({ credentials, path: "moved" }));
+      const pathPlan = yield* stack.plan(sink({ path: "moved" }));
       expect(pathPlan.resources.Sink!.action).toEqual("replace");
 
-      const after = yield* stack.deploy(sink({ credentials: rotated }));
+      const rotatePlan = yield* stack.plan(sink({ rotate: true }));
+      expect(rotatePlan.resources.Sink!.action).toEqual("update");
+      const after = yield* retryNewToken(stack.deploy(sink({ rotate: true })));
       expect(after.sinkId).toEqual(initial.sinkId);
+      const live = yield* getSink(accountId, initial.sinkId);
+      expect(live.version).toEqual(2);
+
+      const settled = yield* stack.plan(sink({ rotate: true }));
+      expect(settled.resources.Sink!.action).toEqual("noop");
 
       yield* stack.destroy();
       yield* expectSinkGone(accountId, initial.sinkId);
@@ -88,7 +121,7 @@ test.provider(
 );
 
 test.provider(
-  "catalog sink: config form ⇄ catalog form and r2_data_catalog ⇄ basin_catalog are no-ops",
+  "catalog sink: equivalent forms are no-ops and the token rotates in place",
   (stack) =>
     Effect.gen(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
@@ -100,7 +133,8 @@ test.provider(
         const catalog = yield* Cloudflare.Basin.Catalog("Catalog", {
           bucket,
         });
-        return { bucket, catalog };
+        const nextToken = yield* rotatedToken;
+        return { bucket, catalog, nextToken };
       });
 
       // The catalog's attributes are all stable, so the old bucket-name
@@ -127,27 +161,28 @@ test.provider(
       const live = yield* getSink(accountId, initial.sinkId);
       expect(live.config?.bucket).toEqual(initial.bucket);
 
-      const catalogForm = (sinkToken: Redacted.Redacted<string>) =>
+      const catalogForm = (opts: { rotate?: boolean } = {}) =>
         Effect.gen(function* () {
-          const { catalog } = yield* lakehouse;
+          const { catalog, nextToken } = yield* lakehouse;
           return yield* Cloudflare.Basin.Sink("Table", {
             type: "basin_catalog",
             catalog,
             table: { namespace: "web", name: "page_views" },
-            token: sinkToken,
+            token: opts.rotate ? nextToken.value : token,
           });
         });
 
-      const plan = yield* stack.plan(catalogForm(token));
+      const plan = yield* stack.plan(catalogForm());
       expect(plan.resources.Table!.action).toEqual("noop");
 
-      // A rotated token never replaces (the table already exists, so a
-      // catalog sink could not be recreated on it anyway).
-      const rotatePlan = yield* stack.plan(catalogForm(Redacted.make("rotated-token")));
-      expect(rotatePlan.resources.Table!.action).toEqual("noop");
-
-      const switched = yield* stack.deploy(catalogForm(token));
+      const switched = yield* stack.deploy(catalogForm());
       expect(switched.sinkId).toEqual(initial.sinkId);
+
+      const rotatePlan = yield* stack.plan(catalogForm({ rotate: true }));
+      expect(rotatePlan.resources.Table!.action).toEqual("update");
+      const after = yield* retryNewToken(stack.deploy(catalogForm({ rotate: true })));
+      expect(after.sinkId).toEqual(initial.sinkId);
+      expect((yield* getSink(accountId, initial.sinkId)).version).toEqual(2);
 
       yield* stack.destroy();
       yield* expectSinkGone(accountId, initial.sinkId);

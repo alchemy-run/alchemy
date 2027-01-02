@@ -1,10 +1,12 @@
 import * as pipelines from "@distilled.cloud/cloudflare/pipelines";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { revealDeep } from "alchemy/Util/Redaction";
 import { stableJson } from "alchemy/Util/stable";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
@@ -49,9 +51,8 @@ export interface SinkR2Config {
   bucket: string | Bucket;
   /**
    * R2 S3-compatible credentials the sink uses to write objects.
-   * Write-only — Cloudflare never echoes them back, and sinks cannot be
-   * updated, so changing them does NOT replace the sink (see the
-   * resource docs on rotating credentials).
+   * Write-only — Cloudflare never echoes them back. Changing them updates
+   * the sink in place.
    */
   credentials: {
     /** R2 access key id (the API token id). */
@@ -87,7 +88,7 @@ export interface SinkR2Config {
     strategy?: "serial" | "uuid" | "uuid_v7" | "ulid";
   };
   /**
-   * When the sink rolls output files.
+   * When the sink rolls output files. Changing it updates the sink in place.
    */
   rollingPolicy?: SinkRollingPolicy;
   /**
@@ -118,12 +119,11 @@ export interface SinkR2DataCatalogConfig {
   namespace?: string;
   /**
    * Cloudflare API token with R2 Data Catalog permissions. Write-only —
-   * Cloudflare never echoes it back, and changing it does NOT replace
-   * the sink.
+   * Cloudflare never echoes it back. Changing it updates the sink in place.
    */
   token: Redacted.Redacted<string>;
   /**
-   * When the sink rolls output files.
+   * When the sink rolls output files. Changing it updates the sink in place.
    */
   rollingPolicy?: SinkRollingPolicy;
 }
@@ -194,8 +194,7 @@ interface SinkBaseProps {
    * underscores only (it is referenced as a SQL table name). If omitted,
    * a unique name is generated from the app, stage, and logical ID.
    *
-   * Sinks have no update API, so changing this (or any destination
-   * property) triggers a replacement.
+   * Changing this (or any destination property) triggers a replacement.
    * @default ${app}_${id}_${stage}_${suffix}
    */
   name?: string;
@@ -241,17 +240,18 @@ export type SinkProps =
        */
       catalog: SinkCatalogReference;
       /**
-       * The Iceberg table to write. Cloudflare creates it with the
-       * sink — sinks cannot be created for existing Iceberg tables.
+       * The Iceberg table to write. The sink's first write creates it —
+       * sinks cannot be created for existing Iceberg tables.
        */
       table: SinkCatalogTable;
       /**
        * Cloudflare API token with R2 Data Catalog permissions. Write-only;
-       * changing it does NOT replace the sink.
+       * changing it updates the sink in place.
        */
       token: Redacted.Redacted<string>;
       /**
-       * When the sink rolls output files.
+       * When the sink rolls output files. Changing it updates the sink in
+       * place.
        */
       rollingPolicy?: SinkRollingPolicy;
     });
@@ -300,27 +300,49 @@ export type SinkLookup =
 export type Sink = Resource<TypeId, SinkProps, SinkAttributes, never, Providers, SinkLookup>;
 
 /**
+ * A Basin Catalog sink cannot be recreated against an existing Iceberg table.
+ * Fail during plan instead of deleting the working sink and then discovering
+ * that Cloudflare refuses to recreate it. Migrate to a new table instead.
+ */
+export class CatalogSinkRecreationUnsupported extends Data.TaggedError(
+  "Cloudflare.Pipelines.CatalogSinkRecreationUnsupported",
+)<{
+  readonly bucket: string;
+  readonly namespace: string;
+  readonly tableName: string;
+}> {
+  override get message() {
+    return (
+      `Cannot replace a Basin Catalog sink targeting existing table ` +
+      `'${this.namespace}.${this.tableName}' in bucket '${this.bucket}': ` +
+      "Cloudflare refuses to create sinks for existing Iceberg tables. " +
+      "Choose a new table or keep the existing sink unchanged."
+    );
+  }
+}
+
+/**
  * A Cloudflare Pipelines sink — the destination of the Pipelines product
  * (also exported as `Cloudflare.Basin.Sink`). A SQL {@link Pipeline}
  * reads events from a {@link Stream} and writes them to a sink, which
  * stores them in R2 either as raw files (`r2`) or as an Iceberg table via
  * the Basin Catalog (`basin_catalog`, a.k.a. `r2_data_catalog`).
  *
- * Sinks have no update API: changing the destination (bucket, path,
- * table, format, partitioning, rolling policy) triggers a replacement.
+ * Changing `rollingPolicy`, `credentials` or `token` updates the sink in
+ * place. Its pipelines restart from their last checkpoint to pick the change
+ * up. Changing the destination (bucket, path, table, format, partitioning)
+ * triggers a replacement.
  * Equivalent spellings never replace — `basin_catalog` ⇄
  * `r2_data_catalog`, the `config` form ⇄ the `catalog` / `table` form,
  * omitted ⇄ explicit defaults. With engine-generated names a replacement
- * is seamless (the new sink gets a fresh name before the old one is
- * deleted); with an explicit `name` it collides, so prefer generated
- * names.
- *
- * Credentials (`credentials`, `token`) are write-only and are not part of
- * the replacement diff, so rotating them never recreates the sink — a
- * catalog sink could not be recreated anyway, because Cloudflare refuses
- * to create sinks for existing Iceberg tables. The sink keeps the
- * credentials it was created with; to move it onto new ones, rename it
- * (which replaces it).
+ * is create-before-delete (the new sink gets a fresh name before the old one is
+ * deleted); an unchanged explicit `name` requires Alchemy to delete the
+ * old sink first, which Cloudflare refuses while a pipeline writes to it.
+ * Prefer generated names, or change the name too.
+ * A Basin Catalog sink cannot be recreated against the same Iceberg table,
+ * even after its sink is deleted. Attempts to replace it while retaining
+ * the table fail at plan time with {@link CatalogSinkRecreationUnsupported}
+ * rather than deleting the active sink.
  *
  * Pipelines is ingest-only — to react to files the sink writes, subscribe
  * to its bucket with `Cloudflare.R2.BucketEventNotification`.
@@ -354,6 +376,16 @@ export type Sink = Resource<TypeId, SinkProps, SinkAttributes, never, Providers,
  *   config: { bucket, credentials },
  *   format: { type: "parquet", compression: "zstd" },
  * });
+ * ```
+ *
+ * **Example:** R2 sink with a fixed physical name
+ * ```typescript
+ * const sink = yield* Cloudflare.Basin.Sink("Archive", {
+ *   name: "events_archive",
+ *   type: "r2",
+ *   config: { bucket, credentials, path: "archive" },
+ * });
+ * // Later changes to path or format delete this sink first.
  * ```
  *
  * ### Basin Catalog
@@ -425,18 +457,43 @@ export const SinkProvider = () =>
       }
       const o = olds as SinkProps | undefined;
       if (o === undefined) return undefined;
-      // Sinks have no update API — any destination change replaces. Compare
-      // the CANONICAL destination (credentials excluded) so equivalent
-      // spellings and credential rotation never replace.
+      // Only the rolling policy and credentials can be updated; any other
+      // change replaces. Compare the CANONICAL destination so equivalent
+      // spellings never replace.
       const newName = yield* sinkName(id, news.name);
       const oldName = output?.name ?? (yield* sinkName(id, o.name));
+      const configChanged = !stableEquals(canonicalSink(news), canonicalSink(o));
+      if (output !== undefined && (newName !== oldName || configChanged) && news.type !== "r2") {
+        const desired = catalogTarget(news);
+        // The first write creates the Iceberg table, and Cloudflare rejects
+        // new sinks pointed at an existing table. Reject the replacement
+        // before the engine mutates anything.
+        if (
+          output.bucket === desired.bucket &&
+          output.tableName === desired.tableName &&
+          (output.namespace ?? "default") === (desired.namespace ?? "default")
+        ) {
+          return yield* new CatalogSinkRecreationUnsupported({
+            bucket: desired.bucket,
+            namespace: desired.namespace ?? "default",
+            tableName: desired.tableName,
+          });
+        }
+      }
       if (newName !== oldName) {
         return { action: "replace" } as const;
       }
-      if (!stableEquals(canonicalSink(news), canonicalSink(o))) {
-        return { action: "replace" } as const;
+      if (configChanged) {
+        // Reconcile's by-name recovery must not adopt the generation that
+        // replacement GC will delete. Unique explicit names require
+        // delete-before-create; generated replacement names do not.
+        return news.name !== undefined && news.name === oldName
+          ? ({ action: "replace", deleteFirst: true } as const)
+          : ({ action: "replace" } as const);
       }
-      return { action: "noop" } as const;
+      return stableEquals(mutableConfig(news), mutableConfig(o))
+        ? ({ action: "noop" } as const)
+        : ({ action: "update" } as const);
     }),
 
     lookup: Effect.fn(function* (props) {
@@ -447,25 +504,31 @@ export const SinkProvider = () =>
           : yield* findSinkByName(accountId, props.name);
       return observed ? toAttributes(observed, accountId) : undefined;
     }),
-    read: Effect.fn(function* ({ id, output, olds }) {
+    read: Effect.fn(function* ({ id, output, olds, previous }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
       if (output?.sinkId) {
         const observed = yield* getSink(acct, output.sinkId);
         if (observed) return toAttributes(observed, acct);
       }
-      // Cold read — sink names are unique per account; a generated-name
-      // match is proof of ownership, an explicit name is not.
+      // A generated name is proof of ownership; an explicit name requires
+      // adoption unless it identifies this replacement's old generation.
       const name = yield* sinkName(id, olds?.name);
       const match = yield* findSinkByName(acct, name);
       if (match) {
         const attrs = toAttributes(match, acct);
-        return olds?.name !== undefined ? Unowned(attrs) : attrs;
+        return olds?.name !== undefined
+          ? unownedUnlessPrevious(
+              attrs,
+              previous?.accountId === acct ? previous : undefined,
+              "sinkId",
+            )
+          : attrs;
       }
       return undefined;
     }),
 
-    reconcile: Effect.fn(function* ({ id, news, output }) {
+    reconcile: Effect.fn(function* ({ id, news, olds, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const name = yield* sinkName(id, news.name);
 
@@ -478,7 +541,7 @@ export const SinkProvider = () =>
         observed = yield* findSinkByName(accountId, name);
       }
 
-      // Converge drift — there is no update API, so when observable
+      // Converge drift — the destination can't be updated, so when the
       // echoed config (bucket/path/table) differs from the desired state
       // (e.g. the bucket reference was unresolved at diff time), delete
       // the stale sink and fall through to recreate it under the same
@@ -497,13 +560,10 @@ export const SinkProvider = () =>
         observed = undefined;
       }
 
-      // 2. Ensure — create when missing. There is no sync step: sinks
-      //    have no update API, so destination changes arrive as
-      //    replacements (diff) rather than in-place updates. An
-      //    AlreadyExists on create is a race or recovery — resolve it via
-      //    the name lookup.
+      // 2. Ensure — create when missing. An AlreadyExists on create is a
+      //    race or recovery — resolve it via the name lookup.
       if (!observed) {
-        observed = yield* pipelines
+        const created: ObservedSink = yield* pipelines
           .createSink({
             accountId,
             name,
@@ -518,7 +578,19 @@ export const SinkProvider = () =>
               ),
             ),
           );
+        return toAttributes(created, accountId);
       }
+
+      // 3. Sync — the rolling policy against what Cloudflare echoes, and the
+      //    write-only credentials against the last deployed props.
+      const config = sinkUpdate(observed, news, olds as SinkProps | undefined);
+      if (config) {
+        observed = yield* pipelines.updateSink({ accountId, sinkId: observed.id, config });
+      }
+      // An update adds a version of the sink, and a pipeline keeps the one it
+      // started with. Checking every pipeline also finishes a deploy that
+      // stopped between the update and this step.
+      yield* movePipelinesToLatest(accountId, observed.id);
 
       return toAttributes(observed, accountId);
     }),
@@ -555,8 +627,14 @@ interface ObservedSink {
     | {
         bucket: string;
         path?: string | null;
+        rollingPolicy?: pipelines.SinkRollingPolicy | null;
       }
-    | { bucket: string; tableName: string; namespace?: string | null }
+    | {
+        bucket: string;
+        tableName: string;
+        namespace?: string | null;
+        rollingPolicy?: pipelines.SinkRollingPolicy | null;
+      }
     | null;
   createdAt: string;
   modifiedAt: string;
@@ -636,6 +714,60 @@ const deleteSink = (accountId: string, sinkId: string) =>
   );
 
 /**
+ * The `updateSink` body that brings an existing sink to the desired rolling
+ * policy and credentials, or `undefined` when nothing changed. Credentials are
+ * never echoed back, so they are sent whenever the last deployed ones are
+ * unknown (adoption). Cloudflare keeps a rolling policy field that is left
+ * out, so one removed from the props is cleared with `null`.
+ */
+const sinkUpdate = (
+  observed: ObservedSink,
+  news: SinkProps,
+  olds: SinkProps | undefined,
+): pipelines.UpdateSinkRequestConfig | undefined => {
+  const desired = canonicalRollingPolicy(rollingPolicyOf(news));
+  const rollingPolicy = stableEquals(
+    canonicalRollingPolicy(observed.config?.rollingPolicy),
+    desired,
+  )
+    ? undefined
+    : {
+        fileSizeBytes: desired.fileSizeBytes ?? null,
+        inactivitySeconds: desired.inactivitySeconds ?? null,
+        intervalSeconds: desired.intervalSeconds,
+      };
+  const secretsChanged = olds === undefined || !stableEquals(sinkSecrets(olds), sinkSecrets(news));
+  if (!rollingPolicy && !secretsChanged) return undefined;
+  if (news.type === "r2") {
+    return { rollingPolicy, credentials: secretsChanged ? news.config.credentials : undefined };
+  }
+  return { rollingPolicy, token: secretsChanged ? catalogTarget(news).token : undefined };
+};
+
+/**
+ * Move every pipeline that writes to the sink onto the sink's latest version.
+ * A moved pipeline restarts from its last checkpoint, so one that is already
+ * current is left alone.
+ */
+const movePipelinesToLatest = Effect.fn(function* (accountId: string, sinkId: string) {
+  const { usedBy } = yield* pipelines.getSink({ accountId, sinkId });
+  yield* Effect.forEach(
+    usedBy ?? [],
+    Effect.fn(
+      function* ({ id: pipelineId }) {
+        const { tables } = yield* pipelines.getPipeline({ accountId, pipelineId });
+        if (tables.some((table) => table.id === sinkId && table.version < table.latest)) {
+          yield* pipelines.updatePipelineTables({ accountId, pipelineId });
+        }
+      },
+      // Deleted since it was listed.
+      Effect.catchTag("PipelineNotExists", () => Effect.void),
+    ),
+    { discard: true },
+  );
+});
+
+/**
  * Detect drift between the echoed cloud config and the desired props.
  * Only fields Cloudflare echoes back are comparable (credentials and the
  * catalog token are write-only); only user-declared optional fields are
@@ -699,9 +831,22 @@ const toRequestConfig = (accountId: string, news: SinkProps) => {
   };
 };
 
-const canonicalRollingPolicy = (rp: SinkRollingPolicy | undefined) => ({
-  fileSizeBytes: rp?.fileSizeBytes,
-  inactivitySeconds: rp?.inactivitySeconds,
+const rollingPolicyOf = (props: SinkProps) =>
+  props.type === "r2" ? props.config.rollingPolicy : catalogTarget(props).rollingPolicy;
+
+/** The write-only credentials of a sink, revealed for comparison only. */
+const sinkSecrets = (props: SinkProps) =>
+  revealDeep(props.type === "r2" ? props.config.credentials : catalogTarget(props).token);
+
+/** Everything `updateSink` can change, for change detection. */
+const mutableConfig = (props: SinkProps) => ({
+  rollingPolicy: canonicalRollingPolicy(rollingPolicyOf(props)),
+  secrets: sinkSecrets(props),
+});
+
+const canonicalRollingPolicy = (rp: pipelines.SinkRollingPolicy | null | undefined) => ({
+  fileSizeBytes: rp?.fileSizeBytes ?? undefined,
+  inactivitySeconds: rp?.inactivitySeconds ?? undefined,
   intervalSeconds: rp?.intervalSeconds ?? 300,
 });
 
@@ -723,8 +868,7 @@ const canonicalFormat = (type: SinkProps["type"], format: SinkFormat | undefined
 /**
  * The canonical destination of a sink, for change detection: catalog
  * type spellings and declaration forms collapse, defaults are filled in,
- * and write-only credentials are excluded (they cannot be updated, and
- * rotating them must never recreate the sink).
+ * and what `updateSink` can change ({@link mutableConfig}) is left out.
  */
 const canonicalSink = (props: SinkProps): unknown => {
   const format = canonicalFormat(props.type, props.format);
@@ -739,7 +883,6 @@ const canonicalSink = (props: SinkProps): unknown => {
       fileNaming: c.fileNaming
         ? { ...c.fileNaming, strategy: c.fileNaming.strategy ?? "uuid_v7" }
         : undefined,
-      rollingPolicy: canonicalRollingPolicy(c.rollingPolicy),
       jurisdiction: c.jurisdiction,
     };
   }
@@ -750,7 +893,6 @@ const canonicalSink = (props: SinkProps): unknown => {
     bucket: t.bucket,
     namespace: t.namespace ?? "default",
     tableName: t.tableName,
-    rollingPolicy: canonicalRollingPolicy(t.rollingPolicy),
   };
 };
 
