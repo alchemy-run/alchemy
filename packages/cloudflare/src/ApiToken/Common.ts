@@ -1,5 +1,10 @@
 import type { IamResources, PermissionGroupInputMeta } from "@distilled.cloud/cloudflare/accounts";
-import { PERMISSION_GROUPS_BY_NAME, type PermissionGroupName } from "./PermissionGroups.ts";
+import {
+  PERMISSION_GROUPS,
+  PERMISSION_GROUPS_BY_NAME,
+  type PermissionGroup,
+  type PermissionGroupName,
+} from "./PermissionGroups.ts";
 
 /**
  * Resource keys recognized by Cloudflare API token policies.
@@ -25,7 +30,9 @@ export type ResourceKey =
 /**
  * A permission group reference: either a typed Cloudflare permission-group
  * name (resolved against the static catalog) or an explicit `{ id }` for
- * names that aren't in the catalog or have multiple scopes.
+ * names outside the catalog. When several groups share a name, the policy's
+ * resource keys select the scope. Pass an explicit `{ id }` if the resource
+ * keys don't identify a single group.
  */
 export type PermissionGroupRef = PermissionGroupName | { id: string; meta?: PermissionGroupMeta };
 
@@ -153,12 +160,55 @@ const withoutUndefined = <V>(map: { [key: string]: V | undefined }): { [key: str
   return out;
 };
 
-export const resolvePolicies = (policies: Policy[]): ResolvedPolicy[] =>
-  policies.map((policy) => ({
-    effect: policy.effect,
-    permissionGroups: policy.permissionGroups.map(resolvePermissionGroup),
-    resources: resolveResources(policy.resources),
-  }));
+// A nested resource is the target. Its enclosing account owns the token.
+const targetKeys = (resources: IamResources) =>
+  Object.entries(resources).flatMap(([key, value]) =>
+    value === undefined
+      ? []
+      : typeof value === "string"
+        ? [key]
+        : Object.keys(withoutUndefined(value)),
+  );
+
+const resolvePolicyGroup = (
+  ref: PermissionGroupRef,
+  resources: IamResources,
+  fromState: boolean,
+) => {
+  if (typeof ref !== "string") return resolvePermissionGroup(ref);
+  const candidates: PermissionGroup[] = PERMISSION_GROUPS.filter((group) => group.name === ref);
+  if (candidates.length < 2) return resolvePermissionGroup(ref);
+
+  // A zone key also starts with the account scope. Only its longest match counts.
+  const scopes = candidates.flatMap((group) => group.scopes).sort((a, b) => b.length - a.length);
+  const matches = new Set(
+    targetKeys(resources).map((key) =>
+      scopes.find((scope) => key === scope || key.startsWith(`${scope}.`)),
+    ),
+  );
+  const groups = candidates.filter((group) => group.scopes.some((scope) => matches.has(scope)));
+  if (groups.length === 1 && !matches.has(undefined)) return { id: groups[0]!.id };
+
+  // An ambiguous policy saved by an older version must still be diffable so
+  // it can be replaced with an explicit id.
+  if (fromState) return resolvePermissionGroup(ref);
+  throw new Error(
+    `Cloudflare permission group "${ref}" exists in more than one scope. ` +
+      "The policy's resources do not identify one group. Pass an explicit { id } instead.",
+  );
+};
+
+export const resolvePolicies = (policies: Policy[], { fromState = false } = {}): ResolvedPolicy[] =>
+  policies.map((policy) => {
+    const resources = resolveResources(policy.resources);
+    return {
+      effect: policy.effect,
+      permissionGroups: policy.permissionGroups.map((ref) =>
+        resolvePolicyGroup(ref, resources, fromState),
+      ),
+      resources,
+    };
+  });
 
 /**
  * Find a `com.cloudflare.edge.worker.script.*` key placed at the top level of
