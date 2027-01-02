@@ -73,6 +73,24 @@ export const WaiterLive = Waiter.toLayer({
   reply with only the word done.
 `;
 
+/** The same LLM, allowed too few tokens to finish what it is asked for. */
+export class Brief extends AI.Model<Brief>()("brief") {}
+
+export const BriefLlama = AICloudflare.Model(Brief, {
+  gateway: Gateway,
+  model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  parameters: { temperature: 0, maxTokens: 16 },
+});
+
+/** A session whose answers are cut short. */
+export class Counter extends AI.Process<Counter>()("Counter", {}) {}
+
+export const CounterLive = Counter.toLayer({
+  description: "Count.",
+})`
+  Count from 1 to 200, one number a line. You run on ${Brief}.
+`;
+
 /** Prose with a word the model cannot guess, so saying it proves the prose was read. */
 export class Releasing extends (AI.Process<Releasing>()("Releasing", {
   description: "How to cut a release, and the release codeword.",
@@ -143,6 +161,7 @@ export const ProcessesLive = OperatorLive.pipe(
   Layer.provideMerge(TellerLive),
   Layer.provideMerge(WaiterLive),
   Layer.provideMerge(WriterLive),
+  Layer.provideMerge(CounterLive),
   Layer.provide(Layer.mergeAll(AddLive, PauseLive, AI.DefaultModel(Fast))),
-  Layer.provide(Layer.mergeAll(FastLlama, MeteredLlama)),
+  Layer.provide(Layer.mergeAll(FastLlama, MeteredLlama, BriefLlama)),
 );

@@ -161,6 +161,45 @@ export class NotStarted extends Data.TaggedError("NotStarted")<{
   readonly key: string;
 }> {}
 
+/**
+ * The turn a `prompt` waited for failed, in the model or its harness, and has
+ * no answer. The session keeps its transcript, and can be sent another
+ * message.
+ */
+export class TurnFailed extends Data.TaggedError("TurnFailed")<{
+  readonly process: string;
+  readonly key: string;
+  /** What the harness says went wrong. */
+  readonly message: string;
+}> {}
+
+/**
+ * The turn a `prompt` waited for was interrupted before it had an answer. The
+ * session keeps its transcript, and can be sent another message.
+ */
+export class TurnCancelled extends Data.TaggedError("TurnCancelled")<{
+  readonly process: string;
+  readonly key: string;
+  /** What the harness says about it. */
+  readonly message: string;
+}> {}
+
+/**
+ * The turn a `prompt` waited for ran out of the tool rounds it may take
+ * before it had an answer. The session keeps its transcript: another message
+ * has it go on.
+ */
+export class MaxTurnRequests extends Data.TaggedError("MaxTurnRequests")<{
+  readonly process: string;
+  readonly key: string;
+  /** What the harness says about it. */
+  readonly message: string;
+}> {}
+
+/** How a turn ends without an answer, by tag. */
+const TURN_ERRORS = { TurnFailed, TurnCancelled, MaxTurnRequests };
+type TurnError = TurnFailed | TurnCancelled | MaxTurnRequests;
+
 /** One running instance of a process. */
 export interface Session {
   /**
@@ -234,11 +273,21 @@ export interface Session {
   readonly history: (
     options?: HistoryOptions,
   ) => Effect.Effect<SessionPage, HarnessError, RuntimeContext>;
-  /** `send`, then wait for the answer, through every tool call it takes. */
+  /**
+   * `send`, then wait for the answer, through every tool call it takes.
+   * A turn that ends without one fails: with `TurnFailed` when the model
+   * failed, `TurnCancelled` when it was interrupted, and `MaxTurnRequests`
+   * when it ran out of tool rounds. An answer that was cut short, or that the
+   * model refused to give, is still a reply: its `stopReason` says so.
+   */
   readonly prompt: (
     text: string,
     options?: SendOptions,
-  ) => Effect.Effect<Reply, NotStarted | HarnessError, RuntimeContext>;
+  ) => Effect.Effect<
+    Reply,
+    NotStarted | TurnFailed | TurnCancelled | MaxTurnRequests | HarnessError,
+    RuntimeContext
+  >;
   /**
    * The session's value of a declared state (`AI.ThreadState`): what its tools
    * read and write as `Phase.get` and `Phase.set`. A session nobody started
@@ -1243,7 +1292,17 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
         }),
         history: (options) => Effect.flatMap(sessionOf(key), (session) => session.history(options)),
         prompt: (text, options) =>
-          Effect.flatMap(started(key), (session) => session.prompt(text, options)),
+          started(key).pipe(
+            Effect.flatMap((session) => session.prompt(text, options)),
+            Effect.catchTags({
+              EngineTurnFailed: ({ message }) =>
+                Effect.fail(new TurnFailed({ process: definition.name, key, message })),
+              EngineTurnCancelled: ({ message }) =>
+                Effect.fail(new TurnCancelled({ process: definition.name, key, message })),
+              EngineMaxTurnRequests: ({ message }) =>
+                Effect.fail(new MaxTurnRequests({ process: definition.name, key, message })),
+            }),
+          ),
         state: (declared) => stateIn(declared, storeOf(key)),
         serve: notServed,
       }),
@@ -1291,7 +1350,13 @@ type Answer =
   | {
       readonly error:
         | { readonly _tag: "HarnessError"; readonly message: string }
-        | { readonly _tag: "NotStarted"; readonly process: string; readonly key: string };
+        | { readonly _tag: "NotStarted"; readonly process: string; readonly key: string }
+        | {
+            readonly _tag: TurnError["_tag"];
+            readonly process: string;
+            readonly key: string;
+            readonly message: string;
+          };
     };
 
 /** Options as they cross to a session's object: a model by its name. */
@@ -1308,7 +1373,7 @@ const wireOptions = (options: SendOptions | undefined): WireOptions => ({
 /** How a host runs the process named `name`. */
 const hostedAs = (name: string): Hosted => {
   const answer = <A>(
-    effect: Effect.Effect<A, NotStarted | HarnessError, RuntimeContext>,
+    effect: Effect.Effect<A, NotStarted | TurnError | HarnessError, RuntimeContext>,
   ): Effect.Effect<Answer, never, RuntimeContext> =>
     effect.pipe(
       Effect.map((ok): Answer => ({ ok: ok ?? null })),
@@ -1317,7 +1382,14 @@ const hostedAs = (name: string): Hosted => {
           error:
             error._tag === "NotStarted"
               ? { _tag: "NotStarted", process: error.process, key: error.key }
-              : { _tag: "HarnessError", message: error.message },
+              : error._tag === "HarnessError"
+                ? { _tag: "HarnessError", message: error.message }
+                : {
+                    _tag: error._tag,
+                    process: error.process,
+                    key: error.key,
+                    message: error.message,
+                  },
         }),
       ),
     );
@@ -1396,20 +1468,33 @@ const hostedAs = (name: string): Hosted => {
       };
     },
     client: (remote, local): ProcessService<any> => {
-      const call = <A>(
+      const ask = <A>(
         key: string,
         method: string,
         ...args: ReadonlyArray<Wire>
-      ): Effect.Effect<A, NotStarted | HarnessError, RuntimeContext> =>
+      ): Effect.Effect<A, NotStarted | TurnError | HarnessError, RuntimeContext> =>
         Effect.flatMap(remote.call(key, method, ...args), (given) => {
           const answered = given as Answer;
           if ("ok" in answered) return Effect.succeed(answered.ok as A);
           return Effect.fail(
             answered.error._tag === "NotStarted"
               ? new NotStarted({ process: answered.error.process, key: answered.error.key })
-              : new HarnessError({ message: answered.error.message }),
+              : answered.error._tag === "HarnessError"
+                ? new HarnessError({ message: answered.error.message })
+                : new TURN_ERRORS[answered.error._tag]({
+                    process: answered.error.process,
+                    key: answered.error.key,
+                    message: answered.error.message,
+                  }),
           );
         });
+      /** A call that waits for no turn, so none can fail it. */
+      const call = <A>(key: string, method: string, ...args: ReadonlyArray<Wire>) =>
+        Effect.catchTag(
+          ask<A>(key, method, ...args),
+          ["TurnFailed", "TurnCancelled", "MaxTurnRequests"],
+          (error) => Effect.fail(new HarnessError({ message: error.message })),
+        );
       /** A call that can't fail with `NotStarted`. */
       const sure = <A>(effect: Effect.Effect<A, NotStarted | HarnessError, RuntimeContext>) =>
         Effect.catchTag(effect, "NotStarted", (error) =>
@@ -1441,7 +1526,7 @@ const hostedAs = (name: string): Hosted => {
         get: (key: string): Session => ({
           send: (text, options) => call(key, "send", text, wireOptions(options)),
           steer: (text, options) => call(key, "steer", text, wireOptions(options)),
-          prompt: (text, options) => call(key, "prompt", text, wireOptions(options)),
+          prompt: (text, options) => ask(key, "prompt", text, wireOptions(options)),
           withdraw: (id) => sure(call(key, "withdraw", id)),
           interrupt: sure(call(key, "interrupt")),
           status: sure(call(key, "status")),

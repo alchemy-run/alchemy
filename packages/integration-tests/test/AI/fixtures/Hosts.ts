@@ -13,6 +13,8 @@ import { ChatHandlers } from "./chat/Handlers.ts";
 import { ChatRpcs } from "./chat/Rpcs.ts";
 import {
   Adder,
+  Brief,
+  Counter,
   Customer,
   Metered,
   Operator,
@@ -37,6 +39,7 @@ export interface Ask {
 const sessions = Effect.gen(function* () {
   const processes: Record<string, AI.ProcessClient<any>> = {
     Adder: yield* Adder,
+    Counter: yield* Counter,
     Operator: yield* Operator,
     Teller: yield* Teller,
     Waiter: yield* Waiter,
@@ -91,6 +94,14 @@ const sessions = Effect.gen(function* () {
         Match.when("rounds", () => Effect.succeed({ messages: JSON.stringify(rounds) })),
         Match.when("send", () => Effect.as(session.send(ask.text ?? "", sent), { ok: true })),
         Match.when("prompt", () => session.prompt(ask.text ?? "", sent)),
+        // A prompt on the model with too few tokens.
+        Match.when("brief", () => session.prompt(ask.text ?? "", { ...sent, model: Brief })),
+        // A prompt whose turn has no answer: how it failed.
+        Match.when("fail", () =>
+          Effect.map(Effect.flip(session.prompt(ask.text ?? "", sent)), (error) => ({
+            messages: JSON.stringify({ ...error, message: error.message }),
+          })),
+        ),
         Match.when("steer", () => Effect.as(session.steer(ask.text ?? "", sent), { ok: true })),
         // Idle with nothing queued: every message it was given has been answered.
         Match.when("wait", () =>

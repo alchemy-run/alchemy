@@ -20,6 +20,10 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as CodingToolTags from "../CodingTools.ts";
 import {
+  EngineMaxTurnRequests,
+  EngineTurnCancelled,
+  type EngineTurnError,
+  EngineTurnFailed,
   grantsOf,
   HarnessError,
   makeHarness,
@@ -28,6 +32,7 @@ import {
   type EngineSession,
   type EngineValues,
   type Harness,
+  type Reply,
   type SessionEvent,
 } from "../Harness.ts";
 import { messageOf, resolveHostTools } from "../internal/HostTools.ts";
@@ -42,6 +47,9 @@ import { HarnessStorage } from "./Storage.ts";
 
 /** The name this harness's own tools are provided under. */
 const ENGINE = "agentcore";
+
+/** How many rounds of the host's tools one turn may take. */
+const MAX_STEPS = 64;
 
 /** Where a command starts when it names no directory: where the service starts it. */
 const HOME = ".";
@@ -86,6 +94,31 @@ interface Said {
   readonly stop: string | undefined;
 }
 
+/** The answer of a turn whose last message stopped for `stop`, or how the turn failed. */
+const ended = (text: string, stop: string | undefined): Effect.Effect<Reply, EngineTurnError> => {
+  const why = (message: string) => ({ message: `AgentCore harness: ${message}` });
+  switch (stop) {
+    case undefined:
+      return Effect.fail(new EngineTurnFailed(why("the turn ended without an answer")));
+    case "malformed_model_output":
+    case "malformed_tool_use":
+    case "timeout_exceeded":
+      return Effect.fail(new EngineTurnFailed(why(`the turn ended with ${stop}`)));
+    case "max_iterations_exceeded":
+      return Effect.fail(new EngineMaxTurnRequests(why("the turn ran out of iterations")));
+    case "interrupted":
+      return Effect.fail(new EngineTurnCancelled(why("the turn was interrupted")));
+    case "max_tokens":
+    case "max_output_tokens_exceeded":
+    case "model_context_window_exceeded":
+      return Effect.succeed({ text, stopReason: "max_tokens" });
+    case "content_filtered":
+      return Effect.succeed({ text, stopReason: "refusal" });
+    default:
+      return Effect.succeed({ text, stopReason: "end_turn" });
+  }
+};
+
 const parsed = (json: string): unknown => {
   if (json.trim() === "") return {};
   try {
@@ -128,7 +161,7 @@ interface Pending {
   readonly id: string;
   readonly text: string;
   readonly model: AnyModel | undefined;
-  readonly done: Deferred.Deferred<string, HarnessError>;
+  readonly done: Deferred.Deferred<Reply, EngineTurnError | HarnessError>;
 }
 
 const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions) =>
@@ -209,7 +242,7 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
       working: boolean;
       worker: Fiber.Fiber<void> | undefined;
       current: Fiber.Fiber<unknown, unknown> | undefined;
-      readonly requests: Map<string, Deferred.Deferred<string, HarnessError>>;
+      readonly requests: Map<string, Pending["done"]>;
     }
     const states = new Map<string, State>();
     // Names the messages that came without a request id.
@@ -314,7 +347,7 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
                 event.validationException ??
                 event.internalServerException;
               if (refused !== undefined) {
-                return yield* new HarnessError({
+                return yield* new EngineTurnFailed({
                   message: `AgentCore harness: ${plain(refused.message)}`,
                 });
               }
@@ -383,7 +416,7 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
         ];
         let answer = "";
         // A turn stops for the host as often as the model calls its tools.
-        for (let step = 0; step < 64; step++) {
+        for (let step = 0; step < MAX_STEPS; step++) {
           // The harness calls the model itself: the model's middleware
           // runs around each request the host makes of it.
           const said = yield* ask(id, messages, modelId).pipe(
@@ -399,7 +432,7 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
             said.at(-1)?.stop === "tool_use"
               ? (last?.blocks ?? []).filter((block) => block.kind === "call" && own.has(block.name))
               : [];
-          if (calls.length === 0) return answer;
+          if (calls.length === 0) return yield* ended(answer, said.at(-1)?.stop);
           const results = yield* Effect.forEach(
             calls,
             (call) =>
@@ -435,7 +468,9 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
             },
           ];
         }
-        return answer;
+        return yield* new EngineMaxTurnRequests({
+          message: `AgentCore harness: the turn called the host's tools ${MAX_STEPS} times without an answer`,
+        });
       });
 
       /** Work through what is queued, one message at a time. */
@@ -450,7 +485,11 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
           yield* Deferred.completeWith(
             next.done,
             exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)
-              ? Effect.fail(new HarnessError({ message: "The turn was interrupted." }))
+              ? Effect.fail(
+                  new EngineTurnCancelled({
+                    message: "The turn was interrupted.",
+                  }),
+                )
               : exit,
           );
         }
@@ -465,13 +504,13 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
         const known =
           sent?.requestId === undefined ? undefined : state.requests.get(sent.requestId);
         if (known !== undefined) return known;
-        const done = yield* Deferred.make<string, HarnessError>();
+        const done = yield* Deferred.make<Reply, EngineTurnError | HarnessError>();
         if (sent?.requestId !== undefined) {
           state.requests.set(sent.requestId, done);
           // Another host, or this one before it restarted, already ran it.
           const first = yield* storage.create(`agentcore/${name}/request/${sent.requestId}`, "1");
           if (!first) {
-            yield* Deferred.succeed(done, "");
+            yield* Deferred.succeed(done, { text: "", stopReason: "end_turn" } as const);
             return done;
           }
         }
@@ -510,13 +549,7 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
             const at = state.queue.findIndex((each) => each.id === id);
             if (at >= 0) state.queue.splice(at, 1);
           }),
-        prompt: (text, sent) =>
-          submit(text, sent).pipe(
-            Effect.flatMap(Deferred.await),
-            Effect.map((answer) => ({
-              text: answer,
-            })),
-          ),
+        prompt: (text, sent) => Effect.flatMap(submit(text, sent), Deferred.await),
         // Closing the request's stream is how a request of the harness is stopped.
         interrupt: Effect.suspend(() =>
           state.current === undefined ? Effect.void : Fiber.interrupt(state.current),

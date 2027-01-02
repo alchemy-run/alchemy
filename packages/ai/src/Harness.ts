@@ -9,7 +9,13 @@ import * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import type { AnyModel } from "./Model.ts";
 import type { SandboxGrantEnv } from "./Sandbox.ts";
-import type { HistoryOptions, SessionEvent, SessionPage, SessionState } from "./Session.ts";
+import type {
+  HistoryOptions,
+  SessionEvent,
+  SessionPage,
+  SessionState,
+  StopReason,
+} from "./Session.ts";
 import type { ThreadStateStore } from "./ThreadState.ts";
 
 export {
@@ -36,10 +42,46 @@ export class HarnessError extends Data.TaggedError("HarnessError")<{
   readonly cause?: unknown;
 }> {}
 
+/**
+ * The model or the harness failed a turn, so it has no answer. The caller of
+ * a session's `prompt` sees `AI.TurnFailed`.
+ */
+export class EngineTurnFailed extends Data.TaggedError("EngineTurnFailed")<{
+  /** What the harness says went wrong. */
+  readonly message: string;
+}> {}
+
+/**
+ * A turn was interrupted before it had an answer. The caller of a session's
+ * `prompt` sees `AI.TurnCancelled`.
+ */
+export class EngineTurnCancelled extends Data.TaggedError("EngineTurnCancelled")<{
+  /** What the harness says about it. */
+  readonly message: string;
+}> {}
+
+/**
+ * A turn ran out of the tool rounds it may take before it had an answer. The
+ * caller of a session's `prompt` sees `AI.MaxTurnRequests`.
+ */
+export class EngineMaxTurnRequests extends Data.TaggedError("EngineMaxTurnRequests")<{
+  /** What the harness says about it. */
+  readonly message: string;
+}> {}
+
+/** How a turn ends without an answer: what an `EngineSession`'s `prompt` fails with. */
+export type EngineTurnError = EngineTurnFailed | EngineTurnCancelled | EngineMaxTurnRequests;
+
 /** The answer to one message. */
 export interface Reply {
   /** The text of the answer. */
   readonly text: string;
+  /**
+   * How the answer ended: `end_turn` is a whole one, `max_tokens` one cut
+   * short, and `refusal` a model that would not go on. A turn that ended any
+   * other way has no answer: `prompt` fails.
+   */
+  readonly stopReason: Extract<StopReason, "end_turn" | "max_tokens" | "refusal">;
 }
 
 /** What a message is sent with. */
@@ -90,11 +132,11 @@ export interface EngineSession {
   ) => Effect.Effect<void, HarnessError, RuntimeContext>;
   /** Take back a queued message, by its `QueuedMessage` id. Does nothing once it was read. */
   readonly withdraw: (id: string) => Effect.Effect<void, HarnessError, RuntimeContext>;
-  /** Send a message and wait for the answer. */
+  /** Send a message and wait for the answer. Fails with an `EngineTurnError` when its turn has none. */
   readonly prompt: (
     text: string,
     options?: SendOptions,
-  ) => Effect.Effect<Reply, HarnessError, RuntimeContext>;
+  ) => Effect.Effect<Reply, EngineTurnError | HarnessError, RuntimeContext>;
   /** Stop the turn that is running. Queued messages stay queued. */
   readonly interrupt: Effect.Effect<void, HarnessError, RuntimeContext>;
   /**

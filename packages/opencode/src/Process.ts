@@ -1,10 +1,14 @@
 import {
+  EngineTurnCancelled,
+  type EngineTurnError,
+  EngineTurnFailed,
   HarnessError,
   makeHarness,
   memoryValues,
   type Engine,
   type EngineSession,
   type Harness as AiHarness,
+  type Reply as AiReply,
   type SendOptions,
   type SessionEvent,
 } from "@alchemy.run/ai/Harness";
@@ -14,7 +18,8 @@ import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { NotOnHarness, OpenCodeError } from "./Errors.ts";
-import { Harness } from "./Harness.ts";
+import { Harness, type AssistantMessage, type Reply } from "./Harness.ts";
+import { stopOfFinish } from "./Live.ts";
 import { Storage } from "./Storage.ts";
 import type { Enabled, Listed, ToolRef } from "./Tool.ts";
 
@@ -26,6 +31,30 @@ const failed = (error: OpenCodeError | NotOnHarness) =>
         : error.message,
     cause: error,
   });
+
+/** A prompt OpenCode did not answer in full: the part of an answer it has, or how it failed. */
+const unanswered = (
+  error: OpenCodeError | NotOnHarness,
+): Effect.Effect<AiReply, EngineTurnError | HarnessError> => {
+  if (error._tag === "NotOnHarness" || error.outcome === undefined) {
+    return error.pipe(failed, Effect.fail);
+  }
+  // A cut-off answer is still an answer.
+  if (error.outcome === "truncated") {
+    return Effect.succeed({ text: error.text ?? "", stopReason: "max_tokens" });
+  }
+  return Effect.fail(
+    error.outcome === "interrupted"
+      ? new EngineTurnCancelled({ message: error.message })
+      : new EngineTurnFailed({ message: error.message }),
+  );
+};
+
+/** How the last step of an answer ended. */
+const stopOf = (reply: Reply) => {
+  const last = reply.messages.findLast((message) => message.type === "assistant");
+  return stopOfFinish((last as AssistantMessage | undefined)?.finish);
+};
 
 /**
  * Runs processes on OpenCode: provides `AI.Harness`. OpenCode runs in the
@@ -111,8 +140,8 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                 prompt: (text, sent) =>
                   Effect.flatMap(optionsOf(sent), (options) =>
                     opencode.prompt(text, options).pipe(
-                      Effect.map((reply) => ({ text: reply.text })),
-                      Effect.mapError(failed),
+                      Effect.map((reply) => ({ text: reply.text, stopReason: stopOf(reply) })),
+                      Effect.catch(unanswered),
                     ),
                   ),
                 interrupt: whenStarted(opencode.abort, undefined),

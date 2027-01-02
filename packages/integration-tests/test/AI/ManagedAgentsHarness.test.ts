@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import { actingCases, restartFunction } from "./acting.ts";
 import ClaudeHarnessFunctionLive, { ClaudeHarnessFunction } from "./fixtures/claude/handler";
 import { pushingCases } from "./pushing.ts";
+import { stoppingCases } from "./stopping.ts";
 
 // GitHub: the gateway pushes to a repository with the provider's token.
 const testOptions = { providers: Layer.mergeAll(AWS.providers(), GitHub.providers()) };
@@ -88,6 +89,8 @@ describe.skipIf(!!process.env.FAST).sequential(
       run: "acting",
     });
 
+    stoppingCases({ test, call: (path, query) => call(path, query), process: "Worker" });
+
     pushingCases({
       test,
       call: (path, query) => call(path, query),
@@ -105,7 +108,7 @@ describe.skipIf(!!process.env.FAST).sequential(
         const summaries = yield* control.listAgentRuntimes.items({}).pipe(Stream.runCollect);
         const mine = yield* Effect.forEach(
           Array.from(summaries).filter((summary) =>
-            summary.agentRuntimeName.startsWith("ClaudeHarness_ToolRunner"),
+            summary.agentRuntimeName.startsWith("ManagedAgentsHarness_"),
           ),
           (summary) =>
             Effect.all({
