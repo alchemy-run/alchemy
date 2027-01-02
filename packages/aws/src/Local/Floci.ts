@@ -251,9 +251,8 @@ export interface FlociConfig {
    */
   readonly containerName?: string | undefined;
   /**
-   * Host directory persisted into the container's data dir. Omit for
-   * floci's default in-memory storage (state lives as long as the
-   * container).
+   * Host directory persisted into the container's data dir. Defaults to
+   * `ALCHEMY_FLOCI_STORAGE_DIR` (an absolute path) or in-memory storage.
    */
   readonly storageDir?: string | undefined;
   /**
@@ -276,7 +275,8 @@ export interface FlociConfig {
    * already taken on the host, or that Docker refuses to publish (e.g. a
    * privileged port under rootless Docker), are skipped — with a warning
    * only when this field is set; the default 80/443 publish is
-   * opportunistic.
+   * opportunistic. Defaults to the comma-separated ports in
+   * `ALCHEMY_FLOCI_ELB_LISTENER_PORTS` when set.
    * @default [80, 443]
    */
   readonly elbListenerPorts?: readonly number[] | undefined;
@@ -496,33 +496,72 @@ const resolvePublishablePorts = Effect.fn(function* (
 const ensureMutex = Semaphore.makeUnsafe(1);
 
 export const ensureFloci = (config?: FlociConfig): Effect.Effect<FlociInstance, FlociError> =>
-  ensureMutex.withPermits(1)(
+  resolveConfig(config).pipe(
     // The mutex serializes ensures within THIS process; across processes
     // (a test runner and a dev CLI booting together) the recreate path can
     // still race — one process's `rm -f` can delete the container the
     // other just created, and the loser's `docker run` fails (sometimes
     // with an empty stderr). Re-running the whole ensure converges: the
     // retry re-observes whatever the winner left serving and reuses it.
-    ensureFlociUnsynchronized(config).pipe(
-      Effect.retry({
-        schedule: Schedule.spaced("2 seconds"),
-        times: 3,
-      }),
+    Effect.flatMap((resolved) =>
+      ensureFlociUnsynchronized(resolved).pipe(
+        Effect.retry({
+          schedule: Schedule.spaced("2 seconds"),
+          times: 3,
+        }),
+      ),
     ),
+    ensureMutex.withPermits(1),
   );
 
-const ensureFlociUnsynchronized = (
-  config?: FlociConfig,
-): Effect.Effect<FlociInstance, FlociError> =>
+const setting = (key: string) =>
+  Config.option(Config.String(key)).pipe(
+    Effect.map((value) => Option.getOrUndefined(value)?.trim() || undefined),
+    Effect.mapError((cause) => new FlociError({ message: `invalid ${key}`, cause })),
+  );
+
+// Local providers call ensureFloci with just a gateway port. Resolve the
+// same host settings in each process, including a standalone destroy.
+const resolveConfig = Effect.fn(function* (options?: FlociConfig) {
+  const external = options?.external ?? (yield* setting("ALCHEMY_FLOCI_EXTERNAL")) === "1";
+  if (external) return { ...options, external };
+
+  let storageDir = options?.storageDir;
+  if (storageDir === undefined) {
+    storageDir = yield* setting("ALCHEMY_FLOCI_STORAGE_DIR");
+    if (
+      storageDir &&
+      (!path.isAbsolute(storageDir) ||
+        /[:\r\n]/.test(storageDir.slice(path.parse(storageDir).root.length)))
+    ) {
+      return yield* new FlociError({
+        message: "ALCHEMY_FLOCI_STORAGE_DIR must be an absolute host directory",
+      });
+    }
+  }
+  let elbListenerPorts = options?.elbListenerPorts;
+  if (elbListenerPorts === undefined) {
+    const ports = yield* setting("ALCHEMY_FLOCI_ELB_LISTENER_PORTS");
+    if (ports) {
+      const values = ports.split(",").map((part) => part.trim());
+      if (
+        values.some((value) => !/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 65535)
+      ) {
+        return yield* new FlociError({
+          message: "ALCHEMY_FLOCI_ELB_LISTENER_PORTS must be comma-separated ports from 1 to 65535",
+        });
+      }
+      elbListenerPorts = [...new Set(values.map(Number))];
+    }
+  }
+  return { ...options, storageDir, elbListenerPorts };
+});
+
+const ensureFlociUnsynchronized = (config: FlociConfig): Effect.Effect<FlociInstance, FlociError> =>
   Effect.gen(function* () {
-    const port = config?.port ?? DEFAULT_FLOCI_PORT;
+    const port = config.port ?? DEFAULT_FLOCI_PORT;
     const endpoint = `http://localhost:${port}`;
-    const externalEnv = yield* Config.option(Config.String("ALCHEMY_FLOCI_EXTERNAL")).pipe(
-      Effect.mapError(
-        (cause) => new FlociError({ message: "invalid ALCHEMY_FLOCI_EXTERNAL", cause }),
-      ),
-    );
-    if (config?.external ?? Option.getOrUndefined(externalEnv) === "1") {
+    if (config.external) {
       yield* checkHealth(endpoint).pipe(
         Effect.timeout("5 seconds"),
         Effect.mapError(
@@ -536,7 +575,7 @@ const ensureFlociUnsynchronized = (
       yield* syncCaBundle(endpoint);
       return { endpoint, managed: false };
     }
-    const containerName = config?.containerName ?? DEFAULT_CONTAINER_NAME;
+    const containerName = config.containerName ?? DEFAULT_CONTAINER_NAME;
     const published = yield* publishedPorts(containerName);
     const elbPorts = yield* resolvePublishablePorts(
       config?.elbListenerPorts ?? DEFAULT_ELB_LISTENER_PORTS,
@@ -592,12 +631,14 @@ const ensureFlociUnsynchronized = (
         ? yield* docker([
             "inspect",
             "--format",
-            `{{.Config.Image}}|{{index .Config.Labels "${PORTS_LABEL}"}}|{{index .Config.Labels "${ENV_LABEL}"}}`,
+            `{{.Config.Image}}|{{index .Config.Labels "${PORTS_LABEL}"}}|{{index .Config.Labels "${ENV_LABEL}"}}{{println}}{{range .HostConfig.Binds}}{{println .}}{{end}}`,
             containerName,
           ]).pipe(
             Effect.map(({ stdout }) => {
-              const [runningImage, label, envLabel] = stdout.trim().split("|");
+              const [metadata, ...binds] = stdout.trim().split(/\r?\n/);
+              const [runningImage, label, envLabel] = metadata.split("|");
               return {
+                binds,
                 image: runningImage || undefined,
                 requestedPorts: label && label !== "<no value>" ? label : undefined,
                 env: envLabel && envLabel !== "<no value>" ? envLabel : undefined,
@@ -618,6 +659,11 @@ const ensureFlociUnsynchronized = (
             ...(config?.cloudfrontEdgePorts ?? []).filter((p) => edgePorts.includes(p)),
           ].some((p) => !published.has(p))) ||
         (runningImage !== undefined && runningImage !== image) ||
+        // Only an explicit storage request can replace an existing mount.
+        // An observer without the setting must not revert it to memory.
+        (config.storageDir !== undefined &&
+          running !== undefined &&
+          !running.binds.includes(`${config.storageDir}:/app/data`)) ||
         // Started without the emulator settings this process asks for (e.g.
         // `FLOCI_SERVICES_EC2_MOCK=true` was just set). A process asking
         // for none never recreates: the CLI and its sidecars can see

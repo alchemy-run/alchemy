@@ -254,6 +254,21 @@ ALCHEMY_FLOCI_IMAGE=floci:dev alchemy dev   # use your own emulator build
 The default image is our patched release
 (`ghcr.io/alchemy-run/floci`).
 
+To persist emulator data across restarts and publish custom load
+balancer listener ports, set either or both variables in the
+environment shared by your local commands (including destroy).
+
+```sh
+export ALCHEMY_FLOCI_STORAGE_DIR="$HOME/.floci/data"
+export ALCHEMY_FLOCI_ELB_LISTENER_PORTS=8080,8443
+```
+
+Use an absolute path for storage. The port list replaces the default
+80 and 443. Match the ports configured on your listeners. Docker
+publishes them on loopback and skips unavailable ports.
+Changing the directory or port list recreates the shared container,
+so any existing in-memory state is lost.
+
 Every `FLOCI_*` variable in your environment or `.env` is passed to
 the emulator, and the container is recreated when they change. Mock
 mode, for one, keeps EC2 instances and RDS databases as API state
