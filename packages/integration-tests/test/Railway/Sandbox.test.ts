@@ -10,9 +10,11 @@ import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { railwayApi } from "./limit.ts";
-import { suitePartition } from "./suiteProject.ts";
+import { filePartition } from "./suiteProject.ts";
 
-const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = filePartition(railwayProviders, "RailwaySandboxPartition");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -89,7 +91,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           return { project, environment };
         }),
       );
@@ -132,7 +134,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const box = yield* Railway.Sandbox("Box", { environment, idleTimeoutMinutes: 5 });
           return { project, environment, box };
         }),
@@ -200,7 +202,7 @@ test.provider(
       const deploy = (configured: boolean) =>
         stack.deploy(
           Effect.gen(function* () {
-            const { environment } = yield* suitePartition;
+            const { environment } = yield* sharedPartition;
             const box = yield* Railway.Sandbox("Preview", {
               environment,
               idleTimeoutMinutes: 5,
@@ -274,7 +276,7 @@ test.provider(
       yield* stack.destroy();
       const program = (fork: boolean) =>
         Effect.gen(function* () {
-          const { environment } = yield* suitePartition;
+          const { environment } = yield* sharedPartition;
           const source = yield* Railway.Sandbox("Source", {
             environment,
             idleTimeoutMinutes: 5,

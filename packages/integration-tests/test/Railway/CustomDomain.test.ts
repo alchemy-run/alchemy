@@ -8,9 +8,11 @@ import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { railwayApi } from "./limit.ts";
-import { suitePartition } from "./suiteProject.ts";
+import { fileProject } from "./suiteProject.ts";
 
-const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = fileProject(railwayProviders, "RailwayCustomDomainProject");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -97,15 +99,15 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const { project, environment } = yield* stack.deploy(suitePartition);
+      const { environment } = yield* sharedPartition;
 
-      const service = yield* createTargetService(project.projectId, environment.environmentId);
+      const service = yield* createTargetService(environment.projectId, environment.environmentId);
 
       const rejected = yield* Effect.result(
         createCustomDomain({
           domain: "not a hostname",
           environmentId: environment.environmentId,
-          projectId: project.projectId,
+          projectId: environment.projectId,
           serviceId: service.id,
         }),
       );
@@ -120,7 +122,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project: site, environment } = yield* suitePartition;
+          const { project: site, environment } = yield* sharedPartition;
           const domain = yield* Railway.CustomDomain("Www", {
             service: { serviceId: service.id },
             environment,
@@ -135,25 +137,28 @@ test.provider(
       expect(created.domain.customDomainId.length).toBeGreaterThan(0);
       expect(created.domain.domain).toEqual(hostname);
       expect(created.domain.serviceId).toEqual(service.id);
-      expect(created.domain.projectId).toEqual(project.projectId);
+      expect(created.domain.projectId).toEqual(environment.projectId);
       expect(created.domain.environmentId).toEqual(environment.environmentId);
       expect(created.domain.targetPort).toEqual(5678);
       expect(created.domain.url).toEqual(`https://${hostname}`);
 
-      const listed = yield* listLive(environment.environmentId, project.projectId, service.id);
+      const listed = yield* listLive(environment.environmentId, environment.projectId, service.id);
       const fetched = listed.find((item) => item.id === created.domain.customDomainId);
       expect(fetched).toBeDefined();
       expect(fetched?.domain).toEqual(hostname);
       expect(fetched?.targetPort).toEqual(5678);
 
-      const outOfBand = yield* readCustomDomain(created.domain.customDomainId, project.projectId);
+      const outOfBand = yield* readCustomDomain(
+        created.domain.customDomainId,
+        environment.projectId,
+      );
       expect(outOfBand.id).toEqual(created.domain.customDomainId);
       expect(outOfBand.domain).toEqual(hostname);
       expect(outOfBand.targetPort).toEqual(5678);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project: site, environment } = yield* suitePartition;
+          const { project: site, environment } = yield* sharedPartition;
           const domain = yield* Railway.CustomDomain("Www", {
             service: { serviceId: service.id },
             environment,
@@ -167,11 +172,11 @@ test.provider(
       expect(updated.domain.customDomainId).toEqual(created.domain.customDomainId);
       expect(updated.domain.targetPort).toEqual(8080);
       expect(updated.domain.domain).toEqual(hostname);
-      expect(updated.project.projectId).toEqual(project.projectId);
+      expect(updated.project.projectId).toEqual(environment.projectId);
 
       const fetchedUpdate = yield* readCustomDomain(
         updated.domain.customDomainId,
-        project.projectId,
+        environment.projectId,
       );
       expect(fetchedUpdate.targetPort).toEqual(8080);
 
@@ -179,7 +184,7 @@ test.provider(
 
       const domainGone = yield* waitUntilDomainGone(
         created.domain.customDomainId,
-        project.projectId,
+        environment.projectId,
       );
       expect(domainGone).toEqual("gone");
     }).pipe(logLevel),
@@ -203,13 +208,13 @@ test.provider.skipIf(!TEST_DOMAIN)(
 
       const hostname = TEST_DOMAIN!;
 
-      const { project, environment } = yield* stack.deploy(suitePartition);
+      const { environment } = yield* sharedPartition;
 
-      const service = yield* createTargetService(project.projectId, environment.environmentId);
+      const service = yield* createTargetService(environment.projectId, environment.environmentId);
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project: site, environment } = yield* suitePartition;
+          const { project: site, environment } = yield* sharedPartition;
           const domain = yield* Railway.CustomDomain("Www", {
             service: { serviceId: service.id },
             environment,
@@ -224,7 +229,7 @@ test.provider.skipIf(!TEST_DOMAIN)(
 
       const fetched = yield* readCustomDomainVerification(
         created.domain.customDomainId,
-        project.projectId,
+        environment.projectId,
       );
       expect(fetched.domain).toEqual(hostname);
       expect(fetched.status.verified === true || fetched.status.verified === false).toBe(true);
@@ -233,7 +238,7 @@ test.provider.skipIf(!TEST_DOMAIN)(
 
       const domainGone = yield* waitUntilDomainGone(
         created.domain.customDomainId,
-        project.projectId,
+        environment.projectId,
       );
       expect(domainGone).toEqual("gone");
     }).pipe(logLevel),

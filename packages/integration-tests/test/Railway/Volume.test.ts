@@ -12,13 +12,16 @@ import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { withSuitePartition } from "./fixtures/suite-env.ts";
 import VolumeApi, { Data, MARKER, MARKER_FILE, VOLUME_PATH } from "./fixtures/volume-api.ts";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
-import { suitePartition } from "./suiteProject.ts";
+import { fileProject } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
-const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = fileProject(railwayProviders, "RailwayVolumeProject");
 
 const readVolumeInstance = Query.fn((id: string) => {
   const instance = RailwayApi.volumeInstance({ id });
@@ -70,7 +73,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const volume = yield* Railway.Volume("Data", {
             project,
             environment,
@@ -122,7 +125,7 @@ test.provider(
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const volume = yield* Railway.Volume("Data", {
             project,
             environment,
@@ -151,7 +154,7 @@ test.provider(
 
       const renamed = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const volume = yield* Railway.Volume("Data", {
             project,
             environment,
@@ -177,7 +180,7 @@ test.provider(
       // Dropping `name` keeps the current name rather than regenerating one.
       const unnamed = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const volume = yield* Railway.Volume("Data", {
             project,
             environment,
@@ -217,7 +220,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Api", {
             project,
             environment,
@@ -237,7 +240,7 @@ test.provider(
       const result = yield* Effect.result(
         stack.deploy(
           Effect.gen(function* () {
-            const { project, environment } = yield* suitePartition;
+            const { project, environment } = yield* sharedPartition;
             const api = yield* Railway.Service("Api", {
               project,
               environment,
@@ -293,7 +296,7 @@ test.provider(
           const data = yield* Data;
           const api = yield* VolumeApi;
           return { data, api };
-        }),
+        }).pipe(withSuitePartition(sharedPartition)),
       );
 
       expect(created.data.volumeId.length).toBeGreaterThan(0);
@@ -356,7 +359,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const { environment } = yield* stack.deploy(suitePartition);
+      const { environment } = yield* sharedPartition;
       const foreign = yield* waitOutVolumeCreateThrottle(
         createForeignVolume({
           projectId: environment.projectId,
@@ -382,7 +385,7 @@ test.provider(
       expect(listed?.volume.name).toEqual(foreignName);
 
       const program = Effect.gen(function* () {
-        const { project, environment } = yield* suitePartition;
+        const { project, environment } = yield* sharedPartition;
         const volume = yield* Railway.Volume("Adopted", {
           project,
           environment,
@@ -411,7 +414,7 @@ test.provider(
       const moved = yield* Effect.result(
         stack.deploy(
           Effect.gen(function* () {
-            const { project, environment } = yield* suitePartition;
+            const { project, environment } = yield* sharedPartition;
             const volume = yield* Railway.Volume("Adopted", {
               project,
               environment,
@@ -436,7 +439,7 @@ test.provider(
       const swapped = yield* Effect.result(
         stack.plan(
           Effect.gen(function* () {
-            const { project, environment } = yield* suitePartition;
+            const { project, environment } = yield* sharedPartition;
             const volume = yield* Railway.Volume("Adopted", {
               project,
               environment,
@@ -456,7 +459,7 @@ test.provider(
       const missing = yield* Effect.result(
         stack.deploy(
           Effect.gen(function* () {
-            const { project, environment } = yield* suitePartition;
+            const { project, environment } = yield* sharedPartition;
             const volume = yield* Railway.Volume("Adopted", {
               project,
               environment,

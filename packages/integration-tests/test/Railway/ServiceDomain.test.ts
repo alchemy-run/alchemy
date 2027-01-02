@@ -8,16 +8,18 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { testName } from "../names.ts";
 import { railwayApi } from "./limit.ts";
-import { suitePartition } from "./suiteProject.ts";
+import { fileProject } from "./suiteProject.ts";
 
-const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = fileProject(railwayProviders, "RailwayServiceDomainProject");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 /** The Service, and a second generated domain on it when `domain` is given. */
 const program = (domain?: { targetPort: number; subdomain: string }) =>
   Effect.gen(function* () {
-    const { project, environment } = yield* suitePartition;
+    const { project, environment } = yield* sharedPartition;
     const api = yield* Railway.Service("DomainApi", {
       project,
       environment,

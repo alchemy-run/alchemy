@@ -12,12 +12,14 @@ import { State, type UpdatingReourceState } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import { railwayApi } from "./limit.ts";
-import { suitePartition } from "./suiteProject.ts";
+import { filePartition } from "./suiteProject.ts";
 
-const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = filePartition(railwayProviders, "RailwaySandboxCheckpointPartition");
 
 const Base = Effect.gen(function* () {
-  const { environment } = yield* suitePartition;
+  const { environment } = yield* sharedPartition;
   const box = yield* Railway.Sandbox("Source", { environment, idleTimeoutMinutes: 5 });
   return { environment, box };
 });
