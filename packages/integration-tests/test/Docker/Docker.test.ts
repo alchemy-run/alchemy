@@ -384,6 +384,137 @@ describe("Docker.run failure output", (it) => {
   );
 });
 
+// `Docker.run` stdout handling against a script run by the current runtime,
+// so no Docker daemon is needed and host `DOCKER_BIN` is ignored.
+describe("Docker.run stdout trimming", (it) => {
+  const runScript = (
+    stdout: string,
+    options?: { trimStdout?: boolean },
+    exitCode = 0,
+    stderr = "",
+  ) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker;
+      return yield* docker.run(
+        [
+          "-e",
+          `process.stdout.write(${JSON.stringify(stdout)}); process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = ${exitCode};`,
+        ],
+        options,
+      );
+    }).pipe(
+      Effect.provide(dockerLive({ bin: process.execPath })),
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({}))),
+    );
+
+  it.effect(
+    "trims stdout by default",
+    () =>
+      Effect.gen(function* () {
+        expect((yield* runScript("  example  \n")).stdout).toBe("example");
+        expect((yield* runScript("  example  \n", {})).stdout).toBe("example");
+        expect((yield* runScript("  example  \n", { trimStdout: true })).stdout).toBe("example");
+      }),
+    { tags: ["unit", "provider:docker", "local"] },
+  );
+
+  it.effect(
+    "preserves leading and trailing whitespace and LF when trimStdout is false",
+    () =>
+      Effect.gen(function* () {
+        expect((yield* runScript("  example  \n", { trimStdout: false })).stdout).toBe(
+          "  example  \n",
+        );
+      }),
+    { tags: ["unit", "provider:docker", "local"] },
+  );
+
+  it.effect(
+    "preserves CRLF line endings when trimStdout is false",
+    () =>
+      Effect.gen(function* () {
+        expect((yield* runScript("line1\r\nline2\r\n", { trimStdout: false })).stdout).toBe(
+          "line1\r\nline2\r\n",
+        );
+      }),
+    { tags: ["unit", "provider:docker", "local"] },
+  );
+
+  it.effect(
+    "preserves whitespace-only and empty stdout when trimStdout is false",
+    () =>
+      Effect.gen(function* () {
+        expect((yield* runScript("   \n\t", { trimStdout: false })).stdout).toBe("   \n\t");
+        expect((yield* runScript("", { trimStdout: false })).stdout).toBe("");
+        expect((yield* runScript("")).stdout).toBe("");
+      }),
+    { tags: ["unit", "provider:docker", "local"] },
+  );
+
+  it.effect(
+    "keeps stderr trimmed when trimStdout is false",
+    () =>
+      Effect.gen(function* () {
+        const output = yield* runScript("  out  \n", { trimStdout: false }, 0, "  err  \n");
+        expect(output.stdout).toBe("  out  \n");
+        expect(output.stderr).toBe("err");
+      }),
+    { tags: ["unit", "provider:docker", "local"] },
+  );
+
+  it.effect(
+    "reports whitespace-only stdout from a failing command as no output when trimStdout is false",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* runScript("   \n", { trimStdout: false }, 3).pipe(Effect.flip);
+        expect(error.reason._tag).toBe("Unknown");
+        expect(error.reason.description).toContain("exited with code 3");
+        expect(error.reason.description).toContain("wrote no output");
+      }),
+    { tags: ["unit", "provider:docker", "local"] },
+  );
+
+  it.effect(
+    "keeps trimmed stdout and stderr from a failing command when trimStdout is false",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* runScript(
+          "  step-log-on-stdout  \n",
+          { trimStdout: false },
+          1,
+          "  reason-on-stderr  \n",
+        ).pipe(Effect.flip);
+        const description = error.reason.description ?? "";
+        expect(description).toContain("step-log-on-stdout");
+        expect(description).toContain("reason-on-stderr");
+        // The reason (stderr) comes first.
+        expect(description.indexOf("reason-on-stderr")).toBeLessThan(
+          description.indexOf("step-log-on-stdout"),
+        );
+        // Both streams are trimmed before they are reported.
+        expect(description).toBe(
+          "Command exited with code 1: reason-on-stderr\nstep-log-on-stdout",
+        );
+      }),
+    { tags: ["unit", "provider:docker", "local"] },
+  );
+
+  it.effect(
+    "still classifies a daemon NotFound from stderr when trimStdout is false",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* runScript(
+          "  ignored  \n",
+          { trimStdout: false },
+          1,
+          "Error response from daemon: No such image: alchemy-test-no-such-image:missing\n",
+        ).pipe(Effect.flip);
+        expect(error.reason._tag).toBe("NotFound");
+      }),
+    { tags: ["unit", "provider:docker", "local"] },
+  );
+});
+
 describe("Docker.image", (it) => {
   it.effect(
     "builds a minimal image with content Dockerfile",

@@ -85,8 +85,25 @@ const DockerEndpointSpec = Schema.Struct({
 export class Docker extends Context.Service<
   Docker,
   {
-    /** Runs a Docker command and returns the output. Use this to run a command that doesn't have a dedicated method. */
-    readonly run: (args: Array<string>) => Effect.Effect<CommandOutput, PlatformError>;
+    /**
+     * Runs a Docker command and returns the output. Use this to run a command
+     * that doesn't have a dedicated method.
+     *
+     * `stdout` is trimmed by default; pass `{ trimStdout: false }` to return the
+     * decoded stdout text unchanged, including leading/trailing whitespace and
+     * line endings. `stderr` is always trimmed, and command failure classification
+     * is unchanged.
+     */
+    readonly run: (
+      args: Array<string>,
+      options?: {
+        /**
+         * Trim leading and trailing whitespace from `stdout`.
+         * @default true
+         */
+        trimStdout?: boolean;
+      },
+    ) => Effect.Effect<CommandOutput, PlatformError>;
     /** Writes build files and an inline Dockerfile to the given context directory. */
     readonly materialize: (options: {
       context: string;
@@ -764,7 +781,12 @@ export declare namespace Docker {
 
 export interface CommandOutput {
   exitCode: ChildProcessSpawner.ExitCode;
+  /**
+   * Decoded standard output. Trimmed unless `Docker.run` is called with
+   * `{ trimStdout: false }`.
+   */
   stdout: string;
+  /** Decoded standard error, always trimmed. */
   stderr: string;
 }
 
@@ -808,6 +830,7 @@ const makeDocker = (options: DockerOptions) =>
       tap: (
         stream: Stream.Stream<string, PlatformError, never>,
       ) => Stream.Stream<string, PlatformError, never> = Stream.tap(Effect.logDebug),
+      trimStdout = true,
     ) =>
       Effect.gen(function* () {
         const ambient = yield* DockerEnvironment;
@@ -826,12 +849,7 @@ const makeDocker = (options: DockerOptions) =>
           Effect.all(
             {
               exitCode: child.exitCode,
-              stdout: child.stdout.pipe(
-                Stream.decodeText,
-                tap,
-                Stream.mkString,
-                Effect.map((stdout) => stdout.trim()),
-              ),
+              stdout: child.stdout.pipe(Stream.decodeText, tap, Stream.mkString),
               stderr: child.stderr.pipe(
                 Stream.decodeText,
                 tap,
@@ -853,6 +871,7 @@ const makeDocker = (options: DockerOptions) =>
         ),
         Effect.tap((result) => {
           if (result.exitCode === 0) return Effect.void;
+          const stdout = result.stdout.trim();
           const stderr = result.stderr.replace(/^Error response from daemon: /, "");
           // Missing remote resources are not equivalent to a transport
           // failure such as SSH DNS, TLS credentials, or daemon availability.
@@ -872,12 +891,19 @@ const makeDocker = (options: DockerOptions) =>
             args,
             description: `Command exited with code ${result.exitCode}: ${failureOutput(
               stderr,
-              result.stdout,
+              stdout,
             )}`,
           });
         }),
+        Effect.map((result) => ({
+          ...result,
+          stdout: trimStdout ? result.stdout.trim() : result.stdout,
+        })),
         Effect.scoped,
       );
+
+    const runPublic: Docker["Service"]["run"] = (args, options) =>
+      run(args, undefined, undefined, options?.trimStdout ?? true);
 
     const runInspect = <T>(args: Array<string>) =>
       run(args).pipe(
@@ -1083,7 +1109,7 @@ const makeDocker = (options: DockerOptions) =>
     );
 
     return Docker.of({
-      run,
+      run: runPublic,
       materialize: Effect.fn((options) =>
         Effect.forEach(
           [...options.files, { path: "Dockerfile", content: options.dockerfile }],
