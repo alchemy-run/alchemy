@@ -2813,14 +2813,6 @@ describe(
 
 const mountTags = ["provider:docker", "provider:docker:container", "local"];
 
-interface InspectedMount {
-  Type: string;
-  Name?: string;
-  Source: string;
-  Destination: string;
-  RW: boolean;
-}
-
 /**
  * Docker Desktop reports a bind source as the VM's view of the host path
  * (`/host_mnt/private/var/...`); a Linux daemon reports it unchanged.
@@ -2829,9 +2821,91 @@ const daemonPath = (source: string) =>
   expect.stringMatching(new RegExp(`${source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
 
 const inspectMounts = (docker: Docker.Docker["Service"], container: string) =>
-  docker
-    .run(["container", "inspect", "--format", "{{json .Mounts}}", container])
-    .pipe(Effect.map(({ stdout }) => JSON.parse(stdout) as InspectedMount[]));
+  docker.container.inspect(container).pipe(Effect.map((info) => info.Mounts ?? []));
+
+test.provider(
+  "exposes inspected mounts for a named volume, read-only bind and tmpfs",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const fs = yield* FileSystem.FileSystem;
+      const source = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-inspect-mounts-" });
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const program = Effect.gen(function* () {
+        const data = yield* Docker.Volume("inspect-mounts-data");
+        const container = yield* Docker.Container("inspect-mounts", {
+          image: "alpine:3.22",
+          mounts: [
+            { type: "volume", source: data.name, target: "/data" },
+            { type: "bind", source, target: "/config", readOnly: true },
+            { type: "tmpfs", target: "/run", size: "32m", mode: 0o1777 },
+          ],
+        });
+        return { data, container };
+      });
+      const { data, container } = yield* stack.deploy(program);
+      const info = yield* docker.container.inspect(container.name);
+      expect(info.Mounts).toBeDefined();
+      expect(Array.isArray(info.Mounts)).toBe(true);
+      const mounts = info.Mounts ?? [];
+      expect(mounts).toHaveLength(3);
+      const byDestination = (destination: string) =>
+        mounts.find((mount) => mount.Destination === destination);
+
+      const volumeMount = byDestination("/data");
+      expect(volumeMount).toMatchObject({
+        Type: "volume",
+        Name: data.name,
+        Destination: "/data",
+        RW: true,
+        Driver: "local",
+      });
+      expect(typeof volumeMount?.Source).toBe("string");
+      expect(volumeMount?.Source?.length ?? 0).toBeGreaterThan(0);
+
+      const bindMount = byDestination("/config");
+      expect(bindMount).toBeDefined();
+      expect(bindMount).toMatchObject({
+        Type: "bind",
+        Destination: "/config",
+        RW: false,
+      });
+      expect(bindMount?.Source).toEqual(daemonPath(source));
+      expect(bindMount).not.toHaveProperty("Name");
+      expect(bindMount).not.toHaveProperty("Driver");
+
+      const tmpfsMount = byDestination("/run");
+      expect(tmpfsMount).toBeDefined();
+      expect(tmpfsMount).toMatchObject({
+        Type: "tmpfs",
+        Destination: "/run",
+        RW: true,
+      });
+      expect(tmpfsMount?.Source ?? "").toBe("");
+      expect(tmpfsMount).not.toHaveProperty("Name");
+      expect(tmpfsMount).not.toHaveProperty("Driver");
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "reports an empty Mounts list when a container has no mounts",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const container = yield* stack.deploy(
+        Docker.Container("inspect-mounts-empty", { image: "alpine:3.22" }),
+      );
+      const info = yield* docker.container.inspect(container.name);
+      expect(info).toHaveProperty("Mounts");
+      expect(info.Mounts).toEqual([]);
+      expect(Array.isArray(info.Mounts)).toBe(true);
+    }),
+  { tags: mountTags },
+);
 
 test.provider(
   "mounts a managed named volume and preserves its data when only the container changes",
