@@ -17,8 +17,10 @@ import {
 } from "@alchemy.run/cloudflare/Workers/WorkerProvider";
 import { describe, expect, test } from "@alchemy.run/test";
 import { deepEqual } from "alchemy/Diff";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import { local, namespaceTest, planAttachment, remote } from "./fixtures/worker-namespace-plan.ts";
 
 describe(
   "WorkerProvider",
@@ -630,5 +632,117 @@ describe(
         );
       });
     });
+  },
+);
+
+describe(
+  "Worker namespace stability (#3507)",
+  { tags: ["unit", "local", "provider:cloudflare", "provider:cloudflare:worker"] },
+  () => {
+    const namespaces = { Room: "room-id" };
+    const foreign = { ...local, name: "OTHER_ROOM", scriptName: "other" };
+    const cycle = (host: string) => [local, { ...remote, scriptName: Output.literal(host) }];
+
+    const check = (
+      name: string,
+      input: Parameters<typeof planAttachment>[0],
+      action: "noop" | "update",
+    ) =>
+      namespaceTest(
+        name,
+        Effect.gen(function* () {
+          expect(yield* planAttachment(input)).toBe(action);
+        }),
+      );
+
+    check("keeps the attachment with an unchanged cross-script host", {}, "noop");
+    const from = [local, { ...remote, hostNamespace: "chat-id" }];
+    check(
+      "resolves a Worker reference without an env entry",
+      { before: from, fromWorker: "other" },
+      "noop",
+    );
+    check(
+      "detects a moved Worker reference without an env entry",
+      { before: from, fromWorker: "third" },
+      "update",
+    );
+    check("keeps a local class", { before: [local], namespaces }, "noop");
+    check(
+      "treats the Worker's own name as local",
+      {
+        after: [{ ...local, scriptName: "worker" }, remote],
+      },
+      "noop",
+    );
+    check("only expects hosted classes in a Preview", { preview: true, namespaces }, "noop");
+    check("requires a Preview's hosted namespace", { preview: true, namespaces: {} }, "update");
+    check(
+      "uses the resolved env host in a cycle",
+      {
+        after: cycle("other"),
+        env: { CHAT: { scriptName: "other" } },
+      },
+      "noop",
+    );
+    check(
+      "detects a host change through env in a cycle",
+      {
+        after: cycle("third"),
+        env: { CHAT: { scriptName: "third" } },
+      },
+      "update",
+    );
+    check("withholds the map when the host is unknown", { newHost: true }, "update");
+    check(
+      "detects a change of script",
+      { after: [local, { ...remote, scriptName: "third" }] },
+      "update",
+    );
+    check(
+      "detects a changed host namespace",
+      { after: [local, { ...remote, hostNamespace: "new-id" }] },
+      "update",
+    );
+    check(
+      "detects an explicit rebind",
+      { after: [local, { ...remote, namespaceId: "new-id" }] },
+      "update",
+    );
+    check(
+      "detects a change of environment",
+      { after: [local, { ...remote, environment: "staging" }] },
+      "update",
+    );
+    check("drops a remote class", { after: [local] }, "update");
+    check(
+      "does not reuse a foreign id locally",
+      { before: [foreign], after: [local], namespaces },
+      "update",
+    );
+    check(
+      "does not reuse a local id remotely",
+      { before: [local], after: [foreign], namespaces },
+      "update",
+    );
+    check("rejects two hosts for one class", { before: [local, foreign], namespaces }, "update");
+    check(
+      "requires an own namespace id",
+      {
+        before: [local, { ...remote, className: "constructor" }],
+        namespaces,
+      },
+      "update",
+    );
+    check(
+      "checks the host before an interrupted rebind",
+      {
+        before: [{ ...local, scriptName: "other" }],
+        after: [local],
+        namespaces,
+        interrupted: true,
+      },
+      "update",
+    );
   },
 );

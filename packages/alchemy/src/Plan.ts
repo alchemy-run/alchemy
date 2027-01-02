@@ -937,13 +937,16 @@ const makePlan = <A>(
           return nothing;
         }
 
-        const oldProps = oldState.status === "updating" ? oldState.old.props : oldState.props;
+        // An interrupted update still exposes the last successful attributes.
+        // Compare against the props and bindings that produced those attributes.
+        const previous = oldState.status === "updating" ? oldState.old : oldState;
+        const oldProps = previous.props;
 
         // Normalize both sides through `dedupeBindings` so the binding
         // sets handed to `diff` are deduped AND sid-sorted — provider
         // diffs that hash/compare the arrays never churn on
         // registration-order flips (or on legacy unsorted state).
-        const oldBindings = dedupeBindings(oldState.bindings ?? []);
+        const oldBindings = dedupeBindings(previous.bindings ?? []);
         const bindings = stack.bindings[resource.FQN] ?? [];
         // A cycle member's bindings hold its peers' outputs: they stay
         // unresolved, and are left out of the comparison, until those are known.
