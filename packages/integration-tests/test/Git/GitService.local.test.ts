@@ -2500,6 +2500,35 @@ test(
     expect(closed.json.length).toBe(1);
     expect(closed.json[0].number).toBe(1);
 
+    // Newest first: open (3), closed (2), merged (1).
+    const pulls = "/repos/acme/gh-pulls/pulls";
+    const create = {
+      method: "POST",
+      token: TEST_SECRET,
+      body: { title: "Follow-up", head: "topic", base: "main" },
+    };
+    expect((yield* ghFetch(url, pulls, create)).json.number).toBe(2);
+    yield* ghFetch(url, `${pulls}/2`, {
+      method: "PATCH",
+      token: TEST_SECRET,
+      body: { state: "closed" },
+    });
+    expect((yield* ghFetch(url, pulls, create)).json.number).toBe(3);
+
+    const first = yield* ghFetch(url, `${pulls}?state=closed&per_page=1`);
+    expect(first.json).toMatchObject([{ number: 2, merged: false }]);
+    expect(first.headers.link).toContain('state=closed&per_page=1&cursor=2>; rel="next"');
+    const last = yield* ghFetch(url, `${pulls}?state=closed&per_page=1&cursor=2`);
+    expect(last.json).toMatchObject([{ number: 1, merged: true }]);
+    expect(last.headers.link).toBeUndefined();
+
+    const onlyOpen = yield* ghFetch(url, `${pulls}?state=open&per_page=1`);
+    expect(onlyOpen.json).toMatchObject([{ number: 3 }]);
+    expect(onlyOpen.headers.link).toBeUndefined();
+    const all = yield* ghFetch(url, `${pulls}?state=all&per_page=1&cursor=3`);
+    expect(all.json).toMatchObject([{ number: 2 }]);
+    expect(all.headers.link).toContain("cursor=2");
+
     // merged PR files fall back to the merge commit's diff
     const mergedFiles = yield* ghFetch(url, "/repos/acme/gh-pulls/pulls/1/files");
     expect(mergedFiles.json.map((f: any) => f.filename)).toEqual(["topic.txt"]);

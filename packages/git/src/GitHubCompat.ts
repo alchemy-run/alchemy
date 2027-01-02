@@ -43,6 +43,7 @@ import type {
   CommitDiffData,
   CompareData,
   FileData,
+  ListPullsInput,
   MergePullResult,
   PullData,
   PullDetailData,
@@ -95,7 +96,7 @@ export interface CompatRepoStub {
     readonly head: string;
   }) => Effect.Effect<PullData, { readonly _tag: string }, RuntimeContext>;
   readonly listPulls: (input: {
-    readonly state?: "open" | "closed" | "merged" | "all" | undefined;
+    readonly state?: ListPullsInput["state"];
     readonly cursor?: string | undefined;
     readonly limit?: number | undefined;
   }) => Effect.Effect<PullsPage, { readonly _tag: string }, RuntimeContext>;
@@ -500,26 +501,17 @@ export const gitHubCompatRoutes = (options: GitHubCompatOptions) => {
           // GitHub's `closed` includes merged; our store distinguishes.
           const requested = url.searchParams.get("state") ?? "open";
           const state =
-            requested === "open"
-              ? ("open" as const)
-              : requested === "all"
-                ? ("all" as const)
-                : ("all" as const);
+            requested === "open" || requested === "all"
+              ? requested
+              : (["closed", "merged"] as const);
           const page = yield* repo.listPulls({
             state,
             cursor: url.searchParams.get("cursor") ?? undefined,
             limit: perPage(url),
           });
           const meta = yield* repo.getRepoMeta();
-          const items = page.items.filter((pull) =>
-            requested === "all"
-              ? true
-              : requested === "open"
-                ? pull.state === "open"
-                : pull.state !== "open",
-          );
           return yield* ghJson(
-            items.map((pull) => ghPull(pull, meta, origin)),
+            page.items.map((pull) => ghPull(pull, meta, origin)),
             {
               headers: linkHeaders(
                 `${repoUrl}/pulls`,
