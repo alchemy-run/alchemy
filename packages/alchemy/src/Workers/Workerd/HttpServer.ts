@@ -1,17 +1,23 @@
 import type * as cf from "@cloudflare/workers-types";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as EffectHttp from "effect/http/HttpEffect";
 import { ClientAbort } from "effect/http/HttpServerError";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Http from "../../HttpEffect.ts";
 import { EventLifetime } from "../EventLifetime.ts";
 import { Request } from "./Request.ts";
+
+const webStreamSymbol = Symbol.for("effect/http/HttpServerResponse/webStream");
+
+const scopeFinalizerCount = (scope: Scope.Scope): number => {
+  const state = scope.state;
+  if (state._tag !== "Open") return 0;
+  return (state.finalizer === undefined ? 0 : 1) + (state.finalizers?.size ?? 0);
+};
 
 /**
  * Run an Effect HTTP handler against a workerd `Request` and resolve the
@@ -27,11 +33,14 @@ export const makeRequestEffect = <Req = never>(
   const signal = ctx && (webRequest as any as globalThis.Request).signal;
   const safeHandler = Http.safeHttpEffect(handler);
   return Effect.gen(function* () {
-    const request = HttpServerRequest.fromWeb(webRequest as any as globalThis.Request).modify({
-      remoteAddress: Option.fromUndefinedOr(
-        webRequest.headers.get("cf-connecting-ip") ?? undefined,
-      ),
-    });
+    const baseRequest = HttpServerRequest.fromWeb(webRequest as any as globalThis.Request);
+    const ip = webRequest.headers.get("cf-connecting-ip");
+    const request =
+      ip === null
+        ? baseRequest
+        : baseRequest.modify({
+            remoteAddress: Option.some(ip),
+          });
 
     Object.defineProperty(request, "raw", {
       get: () =>
@@ -45,10 +54,8 @@ export const makeRequestEffect = <Req = never>(
     return yield* toHandledWebResponse(
       signal ? Effect.interruptible(safeHandler) : safeHandler,
     ).pipe(
-      Effect.provide([
-        Layer.succeed(HttpServerRequest.HttpServerRequest, request),
-        Layer.succeed(Request, webRequest as any),
-      ]),
+      Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+      Effect.provideService(Request, webRequest as any),
     );
   }).pipe(interruptOnClientAbort(signal, ctx)) as any;
 };
@@ -89,7 +96,6 @@ const toHandledWebResponse = <Req>(
     // `toHandled` exposes the final response through this callback, not its
     // return value. Keep the assignment isolated here so callers get Response.
     const context = yield* Effect.context();
-    const webResponse = yield* Deferred.make<Response>();
     // Under a Worker or Durable Object bridge the event's scope closes once
     // the handler, its streamed body and its `waitUntil` work have all
     // settled. `toHandled` opens a request scope of its own and closes it as
@@ -97,26 +103,36 @@ const toHandledWebResponse = <Req>(
     // scope instead and Effect's request scope stays empty.
     const lifetime = Context.getOption(context, EventLifetime);
     const eventScope = Context.getOption(context, Scope.Scope);
+    const beforeFinalizers = Option.isSome(eventScope) ? scopeFinalizerCount(eventScope.value) : 0;
 
+    let webResponse: Response | undefined;
     yield* EffectHttp.toHandled(
       Option.isSome(lifetime) && Option.isSome(eventScope)
         ? Effect.provideService(handler, Scope.Scope, eventScope.value)
         : handler,
-      (request, response) =>
-        Effect.gen(function* () {
-          const withoutBody = request.method === "HEAD";
-          if (!HttpServerResponse.omitsBody(response, withoutBody)) {
-            response = Option.isSome(lifetime)
-              ? yield* extendWithBody(response, lifetime.value)
-              : EffectHttp.scopeTransferToStream(response);
+      (request, response) => {
+        const withoutBody = request.method === "HEAD";
+        if (!HttpServerResponse.omitsBody(response, withoutBody)) {
+          if (Option.isSome(lifetime)) {
+            const handlerAddedFinalizer =
+              Option.isSome(eventScope) && scopeFinalizerCount(eventScope.value) > beforeFinalizers;
+            if (
+              response.body._tag === "Stream" &&
+              (handlerAddedFinalizer || !(webStreamSymbol in response.body))
+            ) {
+              return Effect.map(extendWithBody(response, lifetime.value), (extended) => {
+                webResponse = HttpServerResponse.toWeb(extended, { withoutBody, context });
+              });
+            }
+          } else {
+            response = EffectHttp.scopeTransferToStream(response);
           }
-          return yield* Deferred.succeed(
-            webResponse,
-            HttpServerResponse.toWeb(response, { withoutBody, context }),
-          );
-        }),
+        }
+        webResponse = HttpServerResponse.toWeb(response, { withoutBody, context });
+        return Effect.void;
+      },
     );
-    return yield* Deferred.await(webResponse);
+    return webResponse!;
   });
 
 /**

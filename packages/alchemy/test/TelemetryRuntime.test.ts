@@ -13,6 +13,7 @@ import { packEnvValue } from "@/RuntimeContext.ts";
 import {
   buildEventTelemetry,
   EXPORTERS_KEY,
+  hasCachedEmptyTelemetry,
   registerSigner,
   SERVICE_NAME_KEY,
 } from "@/TelemetryRuntime.ts";
@@ -78,6 +79,52 @@ describe("event telemetry configuration", { tags: ["unit", "local"] }, () => {
         expect(released).toBe(event);
       }
       expect(requests).toHaveLength(0);
+    }),
+  );
+
+  it.effect("caches empty bound telemetry per isolate context while still building overrides", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      let acquired = 0;
+      let released = 0;
+      const provider = ConfigProvider.make(() =>
+        Effect.sync(() => {
+          reads++;
+          return undefined;
+        }),
+      );
+      const context = Context.make(
+        ConfigProvider.ConfigProvider,
+        runtimeConfigProvider(provider),
+      ).pipe(Context.add(HttpClient.HttpClient, recordingClient([])));
+      const custom = Layer.effectDiscard(
+        Effect.acquireRelease(
+          Effect.sync(() => acquired++),
+          () => Effect.sync(() => released++),
+        ),
+      );
+
+      expect(hasCachedEmptyTelemetry(context)).toBe(false);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const telemetry = yield* buildEventTelemetry(context, yield* Effect.scope);
+          expect(telemetry.mapUnsafe.size).toBe(0);
+        }),
+      ).pipe(Effect.provideContext(context));
+      expect(reads).toBeGreaterThan(0);
+      expect(hasCachedEmptyTelemetry(context)).toBe(true);
+      expect(hasCachedEmptyTelemetry(context, custom)).toBe(false);
+
+      reads = 0;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const telemetry = yield* buildEventTelemetry(context, yield* Effect.scope, custom);
+          expect(telemetry).toBeDefined();
+        }),
+      ).pipe(Effect.provideContext(context));
+      expect(reads).toBe(0);
+      expect(acquired).toBe(1);
+      expect(released).toBe(1);
     }),
   );
 
