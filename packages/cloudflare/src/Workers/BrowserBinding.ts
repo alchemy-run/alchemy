@@ -47,6 +47,14 @@ export const BrowserBinding = makeBindingLayer<Browser, cf.BrowserRun, BrowserCl
       options: unknown,
     ): Stream.Stream<Uint8Array, BrowserError, RuntimeContext> =>
       respond(action, options).pipe(
+        Effect.filterOrFail(
+          (response) => response.body !== null,
+          (response) =>
+            new BrowserError({
+              message: `Browser Rendering '${action}' returned no body (status ${response.status})`,
+              cause: null,
+            }),
+        ),
         Effect.map((response) =>
           Stream.fromReadableStream({
             evaluate: () => response.body as any as ReadableStream<Uint8Array<ArrayBufferLike>>,
