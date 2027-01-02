@@ -26,6 +26,10 @@ export default Alchemy.Stack(
       },
       policy: {
         repos: ["alchemy-run/alchemy", "alchemy-run/distilled"],
+        packages: {
+          "alchemy-run/alchemy": ["alchemy", "@alchemy.run/*", "@distilled.cloud/*"],
+          "alchemy-run/distilled": ["@distilled.cloud/*"],
+        },
         ttl: Duration.weeks(1),
         keepLatest: ["main"],
         maxPackageSize: ByteSize.megabytes(100),
