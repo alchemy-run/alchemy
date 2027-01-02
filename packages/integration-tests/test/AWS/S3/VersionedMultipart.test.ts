@@ -697,7 +697,7 @@ describe(
     );
 
     test.provider(
-      "rejects an old version in an unbound source bucket with typed AccessDeniedException",
+      "rejects an old version in an unbound source bucket with typed AccessDenied",
       () =>
         Effect.gen(function* () {
           const Bucket = bucketFor("UploadPartCopy");
@@ -718,10 +718,10 @@ describe(
                 yield* post(
                   "/copy",
                   { Key, UploadId, PartNumber: 1, CopySource },
-                  Schema.Struct({ tag: Schema.Literal("AccessDeniedException") }),
+                  Schema.Struct({ tag: Schema.Literal("AccessDenied") }),
                   403,
                 ),
-              ).toEqual({ tag: "AccessDeniedException" });
+              ).toEqual({ tag: "AccessDenied" });
               expect((yield* S3.listParts({ Bucket, Key, UploadId })).Parts ?? []).toEqual([]);
               yield* assertVersions(sourceBucket, sourceKey, sourceVersions);
               yield* assertVersions(Bucket, Key, destinationVersions);

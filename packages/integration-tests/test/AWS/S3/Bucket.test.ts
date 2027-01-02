@@ -63,7 +63,7 @@ test.provider(
         yield* deny("s3:ListBucket");
         const listDenied = yield* S3.listObjectsV2({ Bucket: bucket.bucketName }).pipe(
           Effect.as(false),
-          Effect.catchTag("AccessDeniedException", () => Effect.succeed(true)),
+          Effect.catchTag("AccessDenied", () => Effect.succeed(true)),
           Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second"), times: 8 }),
         );
         expect(listDenied).toBe(true);
@@ -83,7 +83,7 @@ test.provider(
           Bucket: bucket.bucketName,
           ExpectedBucketOwner: wrongOwner,
         }).pipe(Effect.flip);
-        expect(mismatch._tag).toBe("AccessDeniedException");
+        expect(mismatch._tag).toBe("AccessDenied");
 
         yield* deny("s3:GetBucketLocation");
         const locationDenied = yield* S3.getBucketLocation({
@@ -91,14 +91,14 @@ test.provider(
           ExpectedBucketOwner: accountId,
         }).pipe(
           Effect.as(false),
-          Effect.catchTag("AccessDeniedException", () => Effect.succeed(true)),
+          Effect.catchTag("AccessDenied", () => Effect.succeed(true)),
           Effect.repeat({ until: Boolean, schedule: Schedule.spaced("2 seconds"), times: 10 }),
         );
         expect(locationDenied).toBe(true);
         // HeadBucket remains allowed; treating this rejection as absence would plan a create.
         yield* S3.listObjectsV2({ Bucket: bucket.bucketName }).pipe(
           Effect.retry({
-            while: (error) => error._tag === "AccessDeniedException",
+            while: (error) => error._tag === "AccessDenied",
             schedule: Schedule.spaced("1 second"),
             times: 8,
           }),
@@ -113,7 +113,7 @@ test.provider(
         );
         expect(Result.isFailure(result)).toBe(true);
         if (Result.isFailure(result)) {
-          expect(result.failure._tag).toBe("AccessDeniedException");
+          expect(result.failure._tag).toBe("AccessDenied");
         }
       }).pipe(Effect.ensuring(restorePolicy.pipe(Effect.orDie)));
 
@@ -122,7 +122,7 @@ test.provider(
         ExpectedBucketOwner: accountId,
       }).pipe(
         Effect.retry({
-          while: (error) => error._tag === "AccessDeniedException",
+          while: (error) => error._tag === "AccessDenied",
           schedule: Schedule.spaced("1 second"),
           times: 8,
         }),
@@ -183,7 +183,7 @@ for (const aspect of ["tagging", "encryption"] as const) {
           });
           const denied = yield* read.pipe(
             Effect.as(false),
-            Effect.catchTag("AccessDeniedException", () => Effect.succeed(true)),
+            Effect.catchTag("AccessDenied", () => Effect.succeed(true)),
             Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second"), times: 8 }),
           );
           expect(denied).toBe(true);
@@ -200,14 +200,14 @@ for (const aspect of ["tagging", "encryption"] as const) {
             });
           }
           const planningFailure = yield* stack.plan(desired).pipe(Effect.flip);
-          expect(planningFailure._tag).toBe("AccessDeniedException");
+          expect(planningFailure._tag).toBe("AccessDenied");
           const failure = yield* stack.deploy(desired).pipe(Effect.flip);
-          expect(failure._tag).toBe("AccessDeniedException");
+          expect(failure._tag).toBe("AccessDenied");
         }).pipe(Effect.ensuring(restorePolicy.pipe(Effect.orDie)));
 
         yield* read.pipe(
           Effect.retry({
-            while: (error) => error._tag === "AccessDeniedException",
+            while: (error) => error._tag === "AccessDenied",
             schedule: Schedule.spaced("1 second"),
             times: 8,
           }),
@@ -300,7 +300,7 @@ test.provider(
         ServerSideEncryptionConfiguration: observed.ServerSideEncryptionConfiguration!,
       }).pipe(
         Effect.as(false),
-        Effect.catchTag("AccessDeniedException", () => Effect.succeed(true)),
+        Effect.catchTag("AccessDenied", () => Effect.succeed(true)),
       );
 
       const deny: AWS.IAM.PolicyStatement[] = [
@@ -340,7 +340,7 @@ test.provider(
         ServerSideEncryptionConfiguration: observed.ServerSideEncryptionConfiguration!,
       }).pipe(
         Effect.retry({
-          while: (error) => error._tag === "AccessDeniedException",
+          while: (error) => error._tag === "AccessDenied",
           schedule: Schedule.spaced("1 second"),
           times: 8,
         }),
@@ -474,7 +474,7 @@ test.provider(
           },
         }).pipe(
           Effect.as(false),
-          Effect.catchTag("AccessDeniedException", () => Effect.succeed(true)),
+          Effect.catchTag("AccessDenied", () => Effect.succeed(true)),
         );
         const desired = program(types, "managed");
         expect((yield* stack.plan(desired)).resources.ManagedEncryptionBlocks?.action).toBe(

@@ -107,7 +107,7 @@ export interface ObjectSummary {
  * Read the disk's files as objects, over its S3-compatible API. A call
  * fails with the errors of the `@distilled.cloud/s3` operation it sends:
  * `NoSuchKey` for a missing file, `NoSuchBucket` for a missing disk,
- * `AccessDeniedException` for keys the disk refuses.
+ * `AccessDenied` for keys the disk refuses.
  */
 export interface ReadDiskClient {
   /** A file's bytes, optionally a byte range (`bytes=0-1023`). */

@@ -72,7 +72,7 @@ test.provider(
         Key: "refused.txt",
         Body: "no",
       }).pipe(inRegion(REGION), asKey(key), Effect.flip, Effect.retry(eventually));
-      expect(refused._tag).toEqual("AccessDeniedException");
+      expect(refused._tag).toEqual("AccessDenied");
 
       yield* stack.destroy();
 
