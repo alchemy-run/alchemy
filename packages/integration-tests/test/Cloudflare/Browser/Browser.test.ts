@@ -55,6 +55,19 @@ test(
 );
 
 test(
+  "effect worker resumes a Playwright page and closes the session",
+  Effect.gen(function* () {
+    const { effectWorkerUrl } = yield* stack;
+    const body = yield* readJson(`${effectWorkerUrl}/session`);
+    expect(body).toMatchObject({ success: true, result: "Session kept" });
+  }),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"],
+    timeout: 180_000,
+  },
+);
+
+test(
   "effect worker exercises content via quickAction wrapper",
   Effect.gen(function* () {
     const { effectWorkerUrl } = yield* stack;

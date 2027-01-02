@@ -26,6 +26,32 @@ export default class BrowserEffectWorker extends Cloudflare.Worker<BrowserEffect
         const path = request.url.split("?")[0];
 
         switch (path) {
+          case "/session": {
+            const result = yield* Effect.acquireUseRelease(
+              browser.script(
+                `async ({ page }) => { await page.setContent("<title>Session kept</title>"); }`,
+                { library: "playwright", keepAlive: 30_000 },
+              ),
+              (first) =>
+                Effect.gen(function* () {
+                  const sessionId = first.headers.get("cf-browser-session-id");
+                  const targetId = first.headers.get("cf-browser-target-id");
+                  if (!first.ok || !sessionId || !targetId) return { launchStatus: first.status };
+                  const resumed = yield* browser.script(`async ({ page }) => page.title()`, {
+                    library: "playwright",
+                    sessionId,
+                    targetId,
+                  });
+                  if (!resumed.ok) return { resumeStatus: resumed.status };
+                  return yield* Effect.promise(() => resumed.json());
+                }),
+              (first) => {
+                const id = first.headers.get("cf-browser-session-id");
+                return id ? browser.closeSession(id).pipe(Effect.orDie) : Effect.void;
+              },
+            ).pipe(Effect.orDie);
+            return yield* HttpServerResponse.json(result);
+          }
           // JSON quick actions resolve to their parsed payload directly.
           case "/content": {
             const content = yield* browser.content({ url: TARGET_URL }).pipe(Effect.orDie);

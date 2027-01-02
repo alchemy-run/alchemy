@@ -34,7 +34,8 @@ import { type BrowserAuth, makeHttpBrowserClient } from "./BrowserHttpClient.ts"
  * );
  * ```
  *
- * `raw`, `fetch`, and the binary actions (`screenshot`/`pdf`) have no
+ * `script` and `closeSession` require the native Worker binding and fail
+ * with `BrowserError` here. `raw`, `fetch`, and the binary actions (`screenshot`/`pdf`) have no
  * Cloudflare REST equivalent and die — see {@link makeHttpBrowserClient}.
  */
 export const BrowserLocal = Layer.effect(

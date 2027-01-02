@@ -17,6 +17,11 @@ export class BrowserError extends Data.TaggedError("BrowserError")<{
 /** The `Response` type returned by the Cloudflare Browser Rendering binding. */
 export type BrowserResponse = Awaited<ReturnType<cf.BrowserRun["fetch"]>>;
 
+/** Launch a session, or attach to a page in an existing session. */
+export type BrowserScriptOptions = cf.BrowserRunScriptOptions;
+export type BrowserScriptSessionOptions = cf.BrowserRunScriptSessionOptions;
+export type BrowserCloseSessionResult = cf.BrowserRunCloseSessionResult;
+
 /** An Effect produced by a {@link BrowserClient} operation. */
 type BrowserEffect<A> = Effect.Effect<A, BrowserError, RuntimeContext>;
 
@@ -49,15 +54,20 @@ export type BrowserErrorResponse = cf.BrowserRunErrorResponse;
  * Mirrors the runtime {@link cf.BrowserRun} binding, translating its shapes into
  * Effect-native ones: JSON quick actions resolve to their parsed success
  * payload, and binary actions (`screenshot`, `pdf`) resolve to a `Stream` of the
- * response bytes. Non-success responses fail with {@link BrowserError}. The
- * {@link raw} accessor and {@link fetch} are the promise-shaped escape hatches
- * for libraries like `@cloudflare/puppeteer`.
+ * response bytes. Non-success quick actions fail with {@link BrowserError}.
+ * `fetch` and `script` preserve HTTP responses, including error statuses.
  */
 export interface BrowserClient {
   /** Effect resolving to the raw Cloudflare Browser Rendering runtime binding. */
   raw: Effect.Effect<cf.BrowserRun, never, RuntimeContext>;
   /** Send a raw HTTP request to the Browser Run API. */
   fetch(...args: Parameters<cf.BrowserRun["fetch"]>): BrowserEffect<BrowserResponse>;
+  /** Run a script in a new session. Read `cf-browser-session-id` to reuse it. */
+  script(code: string, options?: BrowserScriptOptions): BrowserEffect<BrowserResponse>;
+  /** Run a script in an existing session, optionally selecting a page by target id. */
+  script(code: string, options: BrowserScriptSessionOptions): BrowserEffect<BrowserResponse>;
+  /** Close a browser session by id. */
+  closeSession(sessionId: string): BrowserEffect<BrowserCloseSessionResult>;
   /** Run a Browser Run quick action, resolving to the parsed payload. */
   quickAction(action: "screenshot", options: BrowserScreenshotOptions): BrowserByteStream;
   quickAction(action: "pdf", options: BrowserPDFOptions): BrowserByteStream;

@@ -84,6 +84,32 @@ const chunks = yield* browser
 `Stream.runCollect` drains the response into memory; for large PDFs
 you can just as well pipe the stream onward without buffering it.
 
+## Reuse a browser session
+
+Inside a Worker, `script` runs a function with Playwright, Puppeteer or
+raw CDP. Pass the session ID from the first response to keep working in
+the same browser. Set `keepAlive` only when starting the session.
+
+```typescript
+const first = yield* browser.script(
+  `async ({ page }) => { await page.goto("https://example.com"); }`,
+  { library: "playwright", keepAlive: 30_000 },
+);
+const sessionId = first.headers.get("cf-browser-session-id");
+if (sessionId) {
+  return yield* (first.ok
+    ? browser.script(`async ({ page }) => page.title()`, { library: "playwright", sessionId })
+    : Effect.succeed(first)
+  ).pipe(Effect.ensuring(browser.closeSession(sessionId).pipe(Effect.orDie)));
+}
+return first;
+```
+
+Like `fetch`, `script` returns the response, including HTTP error statuses.
+Check `response.ok` before reading the JSON or binary body. Binding exceptions
+and rejections fail with `BrowserError`. Both methods require `BrowserBinding`;
+the REST client (`BrowserLocal`) fails with `BrowserError` for these calls.
+
 ## Declare the binding as env metadata
 
 Workers whose `main` module exports a plain `fetch` handler declare
