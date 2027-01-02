@@ -375,11 +375,31 @@ test.provider.skipIf(!acmZoneName)(
       );
       expect(updated.certificatePackId).toEqual(pack.certificatePackId);
 
+      // Replace by switching certificateAuthority — must order a new pack
+      // rather than adopting the outgoing Google pack and then deleting it.
+      const replaced = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* Cloudflare.Ssl.CertificatePack("Pack", {
+            zoneId,
+            certificateAuthority: "lets_encrypt",
+            hosts,
+            validationMethod: "txt",
+            validityDays: 90,
+          });
+        }),
+      );
+      expect(replaced.certificatePackId).not.toEqual(pack.certificatePackId);
+      expect(replaced.certificateAuthority).toEqual("lets_encrypt");
+
+      const liveReplacement = yield* getPack(zoneId, replaced.certificatePackId);
+      expect(liveReplacement?.id).toEqual(replaced.certificatePackId);
+      expect(liveReplacement?.certificateAuthority).toEqual("lets_encrypt");
+
       yield* stack.destroy();
 
       // Wait until the pack is actually gone (deletion is async — the
       // pack may linger briefly in `pending_deletion`).
-      const gone = yield* getPack(zoneId, pack.certificatePackId).pipe(
+      const gone = yield* getPack(zoneId, replaced.certificatePackId).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("3 seconds"),
           until: (p) => p === undefined || p.status === "deleted",

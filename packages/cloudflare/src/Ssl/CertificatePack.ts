@@ -246,11 +246,15 @@ export const CertificatePackProvider = () =>
       }
 
       // Cold lookup (state persistence failed before we saved the id): an
-      // advanced pack with this exact host set may already exist. Packs
-      // carry no ownership markers, so report it as `Unowned` and let the
-      // engine gate takeover behind the adopt policy.
+      // advanced pack matching this order (hosts, CA, and validity) may
+      // already exist. Packs carry no ownership markers, so report it as
+      // `Unowned` and let the engine gate takeover behind the adopt policy.
       if (olds?.hosts) {
-        const observed = yield* findByHosts(zoneId, olds.hosts);
+        const observed = yield* findByOrder(zoneId, {
+          hosts: olds.hosts,
+          certificateAuthority: olds.certificateAuthority,
+          validityDays: olds.validityDays,
+        });
         if (observed) return Unowned(toAttributes(zoneId, observed));
       }
       return undefined;
@@ -267,10 +271,16 @@ export const CertificatePackProvider = () =>
         ? yield* getPack(zoneId, output.certificatePackId)
         : undefined;
 
-      // 2. Fall back to scanning the zone for an advanced pack with the
-      //    same host set (recovers from a crash after order-before-save).
+      // 2. Fall back to scanning the zone for an advanced pack matching the
+      //    immutable order attributes (hosts, CA, validity) — recovers from
+      //    a crash after order-before-save without adopting the outgoing pack
+      //    during a CA or validity replacement.
       if (!observed) {
-        observed = yield* findByHosts(zoneId, news.hosts);
+        observed = yield* findByOrder(zoneId, {
+          hosts: news.hosts,
+          certificateAuthority: news.certificateAuthority,
+          validityDays: news.validityDays,
+        });
       }
 
       // 3. Ensure — order the pack when missing. Ordering is gated on the
@@ -429,17 +439,51 @@ const getPack = (zoneId: string, certificatePackId: string) =>
   );
 
 /**
- * Find an advanced pack by exact host set within the zone. Cloudflare
- * rejects a second advanced order for an identical host set, so at most
- * one pack can match. Includes non-active (pending) packs.
+ * Whether an observed pack matches an advanced certificate order's immutable
+ * identity: `type: "advanced"`, live (neither `deleted` nor `pending_deletion`),
+ * the same host set (order-insensitively), and the same CA and validity period
+ * when specified.
  */
-const findByHosts = (zoneId: string, hosts: string[]) =>
+export const matchesCertificatePackOrder = (
+  pack: {
+    readonly type: string;
+    readonly status: string;
+    readonly hosts: ReadonlyArray<string>;
+    readonly certificateAuthority?: string | null;
+    readonly validityDays?: number | null;
+  },
+  order: {
+    readonly hosts: ReadonlyArray<string>;
+    readonly certificateAuthority?: CertificatePackCertificateAuthority;
+    readonly validityDays?: CertificatePackValidityDays;
+  },
+): boolean =>
+  pack.type === "advanced" &&
+  !isTombstone(pack) &&
+  pack.status !== "pending_deletion" &&
+  sameHosts(pack.hosts, order.hosts) &&
+  (order.certificateAuthority === undefined ||
+    pack.certificateAuthority === order.certificateAuthority) &&
+  (order.validityDays === undefined || pack.validityDays === order.validityDays);
+
+/**
+ * Find a live advanced pack matching the immutable order identity (host set,
+ * CA, and validity period) within the zone. Matching CA and validity prevents
+ * a create-before-delete replacement from adopting the outgoing pack and then
+ * deleting it during cleanup.
+ */
+const findByOrder = (
+  zoneId: string,
+  order: {
+    readonly hosts: ReadonlyArray<string>;
+    readonly certificateAuthority?: CertificatePackCertificateAuthority;
+    readonly validityDays?: CertificatePackValidityDays;
+  },
+) =>
   ssl.listCertificatePacks.items({ zoneId, status: "all" }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
-      Array.from(chunk).find(
-        (pack) => pack.type === "advanced" && !isTombstone(pack) && sameHosts(pack.hosts, hosts),
-      ),
+      Array.from(chunk).find((pack) => matchesCertificatePackOrder(pack, order)),
     ),
     Effect.catchTag("InvalidRoute", () => Effect.undefined),
   );
