@@ -150,7 +150,7 @@ describe("makeIntegrationPluginOptions", () => {
     // environment name to "ssr".
     expect(options.main).toBe("/somewhere/else.ts");
     expect(options.viteEnvironments).toEqual({ entry: "ssr" });
-    expect(options.skipEnvironments).toEqual(["astro", "prerender", "custom"]);
+    expect(options.skipEnvironments).toEqual(["astro", "astroImageService", "prerender", "custom"]);
   });
 });
 
