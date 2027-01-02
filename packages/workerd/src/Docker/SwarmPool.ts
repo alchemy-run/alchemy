@@ -4,7 +4,6 @@ import * as Output from "alchemy/Output";
 import type { Stack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import type { ClusterBucket, PoolHost } from "../Host.ts";
 import { makePoolLayer, type PoolSettings } from "../internal/PoolHost.ts";
 import type { Providers } from "../Providers.ts";
@@ -141,9 +140,7 @@ export const SwarmPool = (
           environment: Output.all(environment, secrets).pipe(
             Output.map(([env, secret]) => ({
               ...env,
-              ...Object.fromEntries(
-                Object.entries(secret).map(([key, value]) => [key, Redacted.value(value)]),
-              ),
+              ...secret,
               // Each node finds its own address among the service's tasks.
               WORKERD_CLUSTER_DISCOVER: `tasks.${name}`,
             })),
