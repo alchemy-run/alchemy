@@ -1,9 +1,12 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as tunnels from "@distilled.cloud/cloudflare/tunnels";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { testName } from "../../names.ts";
@@ -95,6 +98,46 @@ describe(
         expect(body.hasToken).toBe(true);
         expect(body.deleted).toBe(true);
       }).pipe(logLevel),
+      { timeout: 180_000 },
+    );
+  },
+);
+
+describe(
+  "Tunnel replacement",
+  { tags: ["provider:cloudflare", "provider:cloudflare:tunnel", "live"] },
+  () => {
+    test.provider(
+      "replace keeping an explicit name deletes the old tunnel first",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const secret = (byte: number) => Redacted.make(Buffer.alloc(32, byte).toString("base64"));
+
+          yield* stack.destroy();
+
+          // A generated name keeps concurrent runs collision-free; the replace
+          // below pins it as the explicit name.
+          const initial = yield* stack.deploy(
+            Cloudflare.Tunnel.Tunnel("ReplacedTunnel", { tunnelSecret: secret(1) }),
+          );
+
+          // The secret is fixed at creation, so this is a replace whose
+          // replacement has the same name as the tunnel it replaces.
+          const replaced = yield* stack.deploy(
+            Cloudflare.Tunnel.Tunnel("ReplacedTunnel", {
+              name: initial.tunnelName,
+              tunnelSecret: secret(2),
+            }),
+          );
+
+          expect(replaced.tunnelName).toEqual(initial.tunnelName);
+          expect(replaced.tunnelId).not.toEqual(initial.tunnelId);
+          const live = yield* tunnels.getTunnel({ accountId, tunnelId: replaced.tunnelId });
+          expect(live.deletedAt ?? undefined).toBeUndefined();
+
+          yield* stack.destroy();
+        }).pipe(logLevel),
       { timeout: 180_000 },
     );
   },

@@ -1376,10 +1376,20 @@ export const ProviderLive = () =>
           if (
             (output?.accountId ?? accountId) !== accountId ||
             oldName !== name ||
-            oldJurisdiction !== (news.jurisdiction ?? "default") ||
-            olds.locationHint !== news.locationHint
+            oldJurisdiction !== (news.jurisdiction ?? "default")
           ) {
             return { action: "replace" } as const;
+          }
+          if (olds.locationHint !== news.locationHint) {
+            // R2 names are unique per account and jurisdiction, so a
+            // replacement that keeps an explicit name cannot coexist with its
+            // predecessor: create-first would adopt the existing bucket by
+            // name and garbage collection would then delete it. Delete the old
+            // generation first instead. Generated names change with the new
+            // instance id, so they stay create-first.
+            return news.name !== undefined
+              ? ({ action: "replace", deleteFirst: true } as const)
+              : ({ action: "replace" } as const);
           }
           if (oldStorageClass !== (news.storageClass ?? "Standard")) {
             return {

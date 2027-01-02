@@ -275,3 +275,38 @@ test.provider(
     }).pipe(logLevel),
   { tags: ["provider:cloudflare", "provider:cloudflare:turnstile", "live"] },
 );
+
+test.provider(
+  "a replacement that keeps its name doesn't take the widget it replaces",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const props = {
+        name: testName("alchemy-test-replaced-widget"),
+        domains: [zoneName],
+        mode: "managed" as const,
+      };
+
+      yield* stack.destroy();
+
+      const widget = yield* stack.deploy(Cloudflare.Turnstile.Widget("ReplacedWidget", props));
+
+      // Only `region` forces a replacement, and changing it needs an
+      // entitlement, so ask `read` what the engine asks it before the create.
+      const provider = yield* Provider.findProvider(Cloudflare.Turnstile.Widget);
+      const cold = {
+        id: "ReplacedWidget",
+        fqn: "ReplacedWidget",
+        instanceId: "0".repeat(32),
+        olds: props,
+        output: undefined,
+      };
+      expect((yield* provider.read!(cold))?.sitekey).toEqual(widget.sitekey);
+      expect(yield* provider.read!({ ...cold, previous: widget })).toBeUndefined();
+
+      yield* stack.destroy();
+
+      yield* expectGone(accountId, widget.sitekey);
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:turnstile", "live"] },
+);

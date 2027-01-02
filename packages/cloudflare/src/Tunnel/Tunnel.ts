@@ -251,11 +251,19 @@ export const TunnelProvider = () =>
       }
       const oldSecret = olds.tunnelSecret ? Redacted.value(olds.tunnelSecret) : undefined;
       const newSecret = news.tunnelSecret ? Redacted.value(news.tunnelSecret) : undefined;
-      if (oldSecret !== newSecret) {
-        return { action: "replace" } as const;
-      }
-      if ((olds.configSrc ?? "cloudflare") !== (news.configSrc ?? "cloudflare")) {
-        return { action: "replace" } as const;
+      if (
+        oldSecret !== newSecret ||
+        (olds.configSrc ?? "cloudflare") !== (news.configSrc ?? "cloudflare")
+      ) {
+        // Tunnel names are unique per account, so a replacement that keeps an
+        // explicit name cannot coexist with its predecessor: create-first
+        // would adopt the existing tunnel by name and garbage collection
+        // would then delete it. Delete the old generation first instead.
+        // Generated names change with the new instance id, so they stay
+        // create-first.
+        return news.name !== undefined
+          ? ({ action: "replace", deleteFirst: true } as const)
+          : ({ action: "replace" } as const);
       }
     }),
     reconcile: Effect.fn(function* ({ id, news = {}, output }) {
