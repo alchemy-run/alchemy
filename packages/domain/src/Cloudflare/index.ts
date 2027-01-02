@@ -39,7 +39,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { WorkflowEngine } from "effect/workflow";
+import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
 import * as Backfill from "../Backfill.ts";
 import {
   Attachment,

@@ -2,11 +2,17 @@
  * Receipt keys: what each signature checks for, and how often a kept-key
  * signer calls its key service. The key service here counts its calls,
  * standing in for KMS; `test/AWS/Domain` and `test/GCP/Domain` run the same
- * cases against the real ones.
+ * cases against the real ones. A named secret key makes and binds an
+ * `Alchemy.Random`.
  */
 import * as Domain from "@alchemy.run/domain";
 import { keptReceiptKey, ReceiptKeyError } from "@alchemy.run/domain/ReceiptKey";
 import { describe, expect, it } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import { RandomProvider } from "alchemy/Random";
+import { createHostRuntimeContext } from "alchemy/Runtime/Process";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import { inMemoryState } from "alchemy/State";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -152,6 +158,29 @@ describe("Domain receipt keys", { tags: ["unit", "local"] }, () => {
       const forged = `k1.${"A".repeat(22)}.${"A".repeat(43)}`;
       expect(yield* accepts(one, write(1), forged)).toBe(false);
       expect(service.calls).toEqual({ make: 0, unwrap: 1 });
+    }),
+  );
+});
+
+const randomStack = Test.make({ providers: RandomProvider(), state: inMemoryState() });
+
+describe("Domain receipt keys over Alchemy.Random", { tags: ["unit", "local"] }, () => {
+  randomStack.test.provider("a named secret key makes an Alchemy.Random and binds it", (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const host = createHostRuntimeContext("Test.Host")("ReceiptHost");
+
+      yield* stack.deploy(
+        Layer.build(Domain.SecretReceiptKey("receipt-random")).pipe(
+          Effect.scoped,
+          Effect.provideService(RuntimeContext, host),
+        ),
+      );
+
+      // The layer bound the secret's text to the host: it made an Alchemy.Random.
+      expect(Object.keys(host.env)).toEqual(["receipt_random_text"]);
+
+      yield* stack.destroy();
     }),
   );
 });

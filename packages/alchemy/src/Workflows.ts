@@ -5,7 +5,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import type * as Schema from "effect/Schema";
-import { type DurableDeferred, type Workflow, WorkflowEngine } from "effect/workflow";
+import type * as DurableDeferred from "effect/workflow/DurableDeferred";
+import type * as Workflow from "effect/workflow/Workflow";
+import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
 import type { RuntimeContext } from "./RuntimeContext.ts";
 
 declare const ImplementedTypeId: unique symbol;

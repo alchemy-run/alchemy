@@ -1,4 +1,4 @@
-import { Random, type RandomProps } from "alchemy/Random";
+import type { RandomProps } from "alchemy/Random";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -129,10 +129,14 @@ export function SecretReceiptKey<E = never>(
   return typeof secret === "string" ? randomReceiptKey(secret, props) : secretReceiptKey(secret);
 }
 
-/** A secret key over an `Alchemy.Random` made at deploy and kept in the Stack's state. */
+/**
+ * A secret key over an `Alchemy.Random` made at deploy and kept in the Stack's state.
+ * `alchemy/Random` loads the resource engine, so only this layer imports it.
+ */
 const randomReceiptKey = (name: string, props?: RandomProps) =>
   Layer.unwrap(
     Effect.gen(function* () {
+      const { Random } = yield* Effect.promise(() => import("alchemy/Random"));
       const random = yield* Random(name, props);
       return secretReceiptKey(yield* random.text);
     }),
