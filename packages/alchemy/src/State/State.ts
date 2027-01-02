@@ -7,16 +7,18 @@ import type { ActionState } from "./ActionState.ts";
 import type { ReplacedResourceState, ResourceState } from "./ResourceState.ts";
 
 /**
- * Anything persistable under an FQN. Resources are discriminated by status
- * strings ("creating", "created", …) and Tasks by `kind: "action"`.
+ * Anything persistable under an FQN. An action row always has
+ * `kind: "action"`; a resource row has `kind: "resource"` or no `kind`.
  */
 export type PersistedState = ResourceState | ActionState;
 
-export const isActionState = (s: PersistedState | undefined): s is ActionState =>
-  !!s && (s as any).kind === "action";
+/** Whether a persisted row belongs to an Action. `false` for an absent row. */
+export const isActionState = (state: PersistedState | undefined): state is ActionState =>
+  state?.kind === "action";
 
-export const isResourceState = (s: PersistedState | undefined): s is ResourceState =>
-  !!s && (s as any).kind !== "task";
+/** Whether a persisted row belongs to a Resource. `false` for an absent row. */
+export const isResourceState = (state: PersistedState | undefined): state is ResourceState =>
+  state != null && (state.kind === "resource" || state.kind === undefined);
 
 const storedInOldForm = new WeakSet<object>();
 
