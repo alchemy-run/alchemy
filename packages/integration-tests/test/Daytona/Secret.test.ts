@@ -1,17 +1,26 @@
 import * as Daytona from "@alchemy.run/daytona";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as secrets from "@distilled.cloud/daytona/secret";
+import * as secrets from "@distilled.cloud/daytona/v2/secrets";
+import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: Daytona.providers() });
 
-const find = (secretId: string) =>
-  secrets.getSecret({ secretId }).pipe(Effect.catchTag("SecretNotFound", () => Effect.undefined));
+const find = (name: string) =>
+  secrets.getSecret({ name }).pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+
+/** Secret names the provider lists; search lags a change by a few seconds. */
+const listed = (until: (names: ReadonlyArray<string>) => boolean) =>
+  Effect.gen(function* () {
+    const provider = yield* Provider.findProvider(Daytona.Secret);
+    return (yield* provider.list()).map((s) => s.name);
+  }).pipe(Effect.repeat({ schedule: Schedule.spaced("2 seconds"), until, times: 15 }));
 
 test.provider(
-  "create a secret, update its value, hosts and description in place, delete it",
+  "create a secret, list it, update value/allowedDomains/description in place, delete it",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -20,29 +29,31 @@ test.provider(
         Daytona.Secret("Token", {
           value: Redacted.make("first"),
           description: "test token",
-          hosts: ["api.github.com"],
+          allowedDomains: ["api.github.com"],
         }),
       );
-      expect(created.placeholder).not.toEqual("");
-      const observed = yield* secrets.getSecret({ secretId: created.secretId });
-      expect(observed.hosts).toEqual(["api.github.com"]);
-      expect(observed.description).toEqual("test token");
+      expect(created.allowedDomains).toEqual(["api.github.com"]);
+      const observed = yield* secrets.getSecret({ name: created.name });
+      expect(observed.allowed_domains).toEqual(["api.github.com"]);
+      expect(observed.description).toBe("test token");
+      expect(yield* listed((names) => names.includes(created.name))).toContain(created.name);
 
       const updated = yield* stack.deploy(
         Daytona.Secret("Token", {
           value: Redacted.make("second"),
           description: "rotated",
-          hosts: ["api.github.com", "github.com"],
+          allowedDomains: ["api.github.com", "github.com"],
         }),
       );
-      expect(updated.secretId).toEqual(created.secretId);
-      expect(updated.valueHash).not.toEqual(created.valueHash);
-      const after = yield* secrets.getSecret({ secretId: created.secretId });
-      expect([...after.hosts].sort()).toEqual(["api.github.com", "github.com"]);
-      expect(after.description).toEqual("rotated");
+      expect(updated.name).toBe(created.name);
+      expect(updated.valueHash).not.toBe(created.valueHash);
+      const after = yield* secrets.getSecret({ name: created.name });
+      expect([...after.allowed_domains].sort()).toEqual(["api.github.com", "github.com"]);
+      expect(after.description).toBe("rotated");
 
       yield* stack.destroy();
-      expect(yield* find(created.secretId)).toBeUndefined();
+      expect(yield* find(created.name)).toBeUndefined();
+      expect(yield* listed((names) => !names.includes(created.name))).not.toContain(created.name);
     }),
   { tags: ["provider:daytona", "live"], timeout: 120_000 },
 );

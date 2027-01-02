@@ -1,7 +1,7 @@
 {
   "name": "@alchemy.run/daytona",
   "version": "2.0.0-beta.88",
-  "description": "Daytona sandboxes, snapshots, volumes, secrets and the in-sandbox toolbox for Alchemy.",
+  "description": "Daytona sandboxes, images, snapshots, volumes, secrets, projects and the in-sandbox toolbox for Alchemy.",
   "keywords": [
     "ai-agents",
     "alchemy",

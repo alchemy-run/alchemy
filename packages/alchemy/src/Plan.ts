@@ -43,6 +43,7 @@ import {
   tryFindProviderRegistrationByType,
   missingProviderError,
   Provider,
+  resourceTypeChangedError,
   providerForMode,
   tryFindProviderByType,
   type ProviderService,
@@ -853,7 +854,7 @@ const makePlan = <A>(
      *   starts from scratch — the row is NOT its state, whatever the FQN
      *   says
      */
-    const getPersistedRow = Effect.fn(function* (resource: Pick<ResourceLike, "FQN">) {
+    const getPersistedRow = Effect.fn(function* (resource: Pick<ResourceLike, "FQN" | "Type">) {
       const migration = renameMigrations.get(resource.FQN);
       if (migration !== undefined) {
         return {
@@ -870,6 +871,19 @@ const makePlan = <A>(
       const row = isActionState(persisted) ? undefined : (persisted as ResourceState | undefined);
       if (row !== undefined && migratedRowFqns.has(resource.FQN)) {
         return { row: undefined, renamedFrom: undefined, renameMoved: false };
+      }
+      // A row of another type isn't this resource's state: its provider
+      // would misread it, and creating this resource would drop the old one
+      // from state while it still exists. A type the declared one lists in
+      // its `aliases` is the same resource under its former name.
+      if (row !== undefined && row.resourceType !== resource.Type) {
+        const declared = yield* tryFindProviderRegistrationByType(resource.Type);
+        const aliases = Option.isSome(declared) ? (declared.value.aliases ?? []) : [];
+        if (!aliases.includes(row.resourceType)) {
+          return yield* Effect.die(
+            resourceTypeChangedError(resource.FQN, row.resourceType, resource.Type),
+          );
+        }
       }
       return { row, renamedFrom: undefined, renameMoved: false };
     });

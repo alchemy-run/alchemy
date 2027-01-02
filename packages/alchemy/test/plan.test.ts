@@ -3615,7 +3615,9 @@ describe("cyclic delete-first admission", { tags: ["unit", "local"] }, () => {
       const cycle = opts.cycle ?? true;
       const peer =
         cycle && !opts.outside ? yield* BindingTarget("Name", { string: name }) : undefined;
-      const source = peer ?? (yield* TestResource("Name", { string: name }));
+      // Outside a cycle the name comes from a resource of another type, so it
+      // has its own ID: one ID holds one resource type.
+      const source = peer ?? (yield* TestResource("NameSource", { string: name }));
       const props = { name: opts.resolved ? name : source.string };
       const scoped = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         opts.adopt === undefined ? effect : effect.pipe(adopt(opts.adopt));
@@ -4653,6 +4655,61 @@ describe("zombie rows", { tags: ["unit", "local"] }, () => {
       }
     }),
   );
+
+  // A row of another type at a declared resource's FQN (a package replaced
+  // the resource with a new type id, or the program declared a different
+  // resource under the same ID) is not that resource's state. Handing its
+  // attributes to the declared provider would misread them, and creating the
+  // declared resource would overwrite the row while the old resource still
+  // exists. Planning dies naming the row, whether or not the old type still
+  // has a provider.
+  const typeChangedDefect = (exit: Exit.Exit<unknown, unknown>) => {
+    const reason = Exit.isFailure(exit)
+      ? exit.cause.reasons.find(
+          (r) => Cause.isDieReason(r) && r.defect instanceof Provider.ResourceTypeChangedError,
+        )
+      : undefined;
+    return reason && Cause.isDieReason(reason)
+      ? (reason.defect as Provider.ResourceTypeChangedError)
+      : undefined;
+  };
+
+  for (const [what, persistedType] of [
+    ["no longer has a provider", "Test.Vanished"],
+    ["still has a provider", "Test.TestResource"],
+  ] as const) {
+    test(
+      `a declared resource whose row is of another type that ${what} fails the plan`,
+      Effect.gen(function* () {
+        yield* seed({
+          Survivor: {
+            instanceId,
+            providerVersion: 0,
+            logicalId: "Survivor",
+            fqn: "Survivor",
+            namespace: undefined,
+            resourceType: persistedType,
+            status: "created",
+            props: { name: "survivor" },
+            attr: { name: "survivor" },
+            bindings: [],
+            downstream: [],
+          },
+        });
+        const exit = yield* makePlan(
+          Effect.gen(function* () {
+            yield* Bucket("Survivor", { name: "survivor" });
+          }),
+        ).pipe(Effect.exit);
+
+        const error = typeChangedDefect(exit);
+        expect(error?.fqn).toBe("Survivor");
+        expect(error?.persistedType).toBe(persistedType);
+        expect(error?.declaredType).toBe(Bucket.Type);
+        expect(error?.message).toContain("aliases");
+      }),
+    );
+  }
 });
 
 describe("read is never handed unresolved persisted props", { tags: ["unit", "local"] }, () => {

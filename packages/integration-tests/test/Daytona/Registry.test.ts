@@ -1,50 +1,94 @@
 import * as Daytona from "@alchemy.run/daytona";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as registries from "@distilled.cloud/daytona/docker_registry";
+import * as registries from "@distilled.cloud/daytona/v2/registries";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { expectFound } from "./lookup.ts";
+import * as Stream from "effect/Stream";
+import { expectDeployFails, missingName } from "../lookup.ts";
 
 const { test } = Test.make({ providers: Daytona.providers() });
 
-const find = (id: string) =>
-  registries.getRegistry({ id }).pipe(Effect.catchTag("RegistryNotFound", () => Effect.undefined));
+// Out-of-band check through the list: the live `GET /registries/{host}` 404s
+// even for a registry it just stored (seen 2026-12-02 and 2026-12-07).
+const find = (host: string) =>
+  registries.listRegistries.items({}).pipe(
+    Stream.filter((r) => r.host === host),
+    Stream.runHead,
+    Effect.map((found) => (found._tag === "Some" ? found.value : undefined)),
+  );
 
 test.provider(
-  "register a private registry, update its credentials, delete it",
+  "create a registry credential, update it in place, delete it",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
 
+      // The stage (`test_$USER`) may hold characters a hostname can't.
+      const host = `alchemy-${stack.stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}.example.invalid`;
       const created = yield* stack.deploy(
-        Daytona.Registry("Ghcr", {
-          url: "ghcr.io",
-          username: "alchemy-test",
-          password: Redacted.make("not-a-real-token"),
-          project: "alchemy-run",
+        Daytona.Registry("CustomReg", {
+          host,
+          username: "alchemy-ci",
+          password: Redacted.make("token-v1"),
+          description: "initial",
         }),
       );
-      yield* expectFound(Daytona.Registry.lookup({ name: created.name }), created);
-      const observed = yield* registries.getRegistry({ id: created.registryId });
-      expect(observed.url).toEqual("ghcr.io");
-      expect(observed.username).toEqual("alchemy-test");
+      expect(created.host).toBe(host);
+      expect(created.username).toBe("alchemy-ci");
+
+      const observed = yield* find(host);
+      expect(observed?.username).toBe("alchemy-ci");
 
       const updated = yield* stack.deploy(
-        Daytona.Registry("Ghcr", {
-          url: "ghcr.io",
-          username: "alchemy-test-2",
-          password: Redacted.make("still-not-real"),
-          project: "alchemy-run",
+        Daytona.Registry("CustomReg", {
+          host,
+          username: "alchemy-ci-v2",
+          password: Redacted.make("token-v2"),
+          description: "rotated",
         }),
       );
-      expect(updated.registryId).toEqual(created.registryId);
-      expect((yield* registries.getRegistry({ id: created.registryId })).username).toEqual(
-        "alchemy-test-2",
+      expect(updated.host).toBe(host);
+      expect(updated.username).toBe("alchemy-ci-v2");
+      expect(updated.description).toBe("rotated");
+
+      // A lookup by host resolves the stored credentials' metadata.
+      const looked = yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* Daytona.Registry("CustomReg", {
+            host,
+            username: "alchemy-ci-v2",
+            password: Redacted.make("token-v2"),
+            description: "rotated",
+          });
+          const found = Daytona.Registry.lookup({ host });
+          return { username: found.username, description: found.description };
+        }),
       );
+      expect(looked).toEqual({ username: "alchemy-ci-v2", description: "rotated" });
 
       yield* stack.destroy();
-      expect(yield* find(created.registryId)).toBeUndefined();
+      expect(yield* find(host)).toBeUndefined();
     }),
   { tags: ["provider:daytona", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "a lookup of a missing registry fails the deploy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const host = `${missingName(stack.stage)}.example.invalid`;
+      yield* expectDeployFails(
+        stack.deploy(
+          Effect.gen(function* () {
+            const found = Daytona.Registry.lookup({ host });
+            return { username: found.username };
+          }),
+        ),
+        ["LookupNotFoundError", host],
+      );
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:daytona", "live"], timeout: 60_000 },
 );

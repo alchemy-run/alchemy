@@ -1,22 +1,41 @@
 import * as Daytona from "@alchemy.run/daytona";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as volumes from "@distilled.cloud/daytona/volumes";
+import * as volumes from "@distilled.cloud/daytona/v2/volumes";
+import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { expectFound } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Daytona.providers() });
 
-const state = (volumeId: string) =>
-  volumes.getVolume({ volumeId }).pipe(
-    Effect.map((v) => v.state),
-    Effect.catchTag("VolumeNotFound", () => Effect.succeed("deleted" as const)),
+// Disk volumes are a per-organization feature (`disk_volumes`). Set DAYTONA_TEST_DISK_VOLUMES=1
+// on an entitled organization to run the lifecycle; otherwise the probe below
+// pins the typed rejection.
+const diskVolumes = !!process.env.DAYTONA_TEST_DISK_VOLUMES;
+
+test.provider.skipIf(diskVolumes)(
+  "an organization without disk volumes rejects a volume with FeatureNotEnabled",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const refused = yield* stack
+        .deploy(Daytona.Volume("Data", { sizeGib: 10 }))
+        .pipe(Effect.flip);
+      expect(refused).toBeInstanceOf(volumes.FeatureNotEnabled);
+      expect(refused).toMatchObject({ feature: "disk_volumes" });
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:daytona", "live"], timeout: 120_000 },
+);
+
+const volumeStatus = (id: string) =>
+  volumes.getVolume({ id }).pipe(
+    Effect.map((v) => v.status),
+    Effect.catchTag("NotFound", () => Effect.succeed("deleted" as const)),
   );
 
-// Deletion is asynchronous: the volume sits in pending_delete for a few seconds.
-const deleted = (volumeId: string) =>
-  state(volumeId).pipe(
+const waitDeleted = (id: string) =>
+  volumeStatus(id).pipe(
     Effect.repeat({
       schedule: Schedule.spaced("2 seconds"),
       until: (s) => s === "deleted",
@@ -24,28 +43,68 @@ const deleted = (volumeId: string) =>
     }),
   );
 
-test.provider(
+test.provider.skipIf(!diskVolumes)(
   "create a volume, keep it on redeploy, replace it on rename, delete it",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const created = yield* stack.deploy(Daytona.Volume("Data", {}));
-      yield* expectFound(Daytona.Volume.lookup({ name: created.name }), created);
-      expect(created.state).toEqual("ready");
-      expect(yield* state(created.volumeId)).toEqual("ready");
+      const created = yield* stack.deploy(Daytona.Volume("Data", { sizeGib: 10 }));
+      expect(created.status).toBe("ready");
+      expect(yield* volumeStatus(created.volumeId)).toBe("ready");
 
-      const again = yield* stack.deploy(Daytona.Volume("Data", {}));
-      expect(again.volumeId).toEqual(created.volumeId);
+      const again = yield* stack.deploy(Daytona.Volume("Data", { sizeGib: 10 }));
+      expect(again.volumeId).toBe(created.volumeId);
 
       const renamed = yield* stack.deploy(
-        Daytona.Volume("Data", { name: `${created.name}-renamed` }),
+        Daytona.Volume("Data", { name: `${created.name}-renamed`, sizeGib: 10 }),
       );
-      expect(renamed.volumeId).not.toEqual(created.volumeId);
-      expect(yield* deleted(created.volumeId)).toEqual("deleted");
+      expect(renamed.volumeId).not.toBe(created.volumeId);
+      expect(yield* waitDeleted(created.volumeId)).toBe("deleted");
 
       yield* stack.destroy();
-      expect(yield* deleted(renamed.volumeId)).toEqual("deleted");
+      expect(yield* waitDeleted(renamed.volumeId)).toBe("deleted");
     }),
-  { tags: ["provider:daytona", "live"], timeout: 180_000 },
+  { tags: ["provider:daytona", "live"], timeout: 120_000 },
+);
+
+/** The volume IDs the provider's `list` finds (volume search, which can lag a change briefly). */
+const listed = (until: (ids: ReadonlyArray<string>) => boolean) =>
+  Effect.gen(function* () {
+    const provider = yield* Provider.findProvider(Daytona.Volume);
+    return (yield* provider.list()).map((v) => v.volumeId);
+  }).pipe(Effect.repeat({ schedule: Schedule.spaced("2 seconds"), until, times: 15 }));
+
+// Bucket volumes need no entitlement: a Daytona-managed bucket runs the same
+// lifecycle on any plan.
+test.provider(
+  "create a Daytona-managed bucket volume, keep it on redeploy, list it, replace it on rename, delete it",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(Daytona.Volume("Bucket", { type: "bucket" }));
+      expect(created.type).toBe("bucket");
+      expect(created.status).toBe("ready");
+      expect(created.sizeGib).toBeUndefined();
+      expect(yield* volumeStatus(created.volumeId)).toBe("ready");
+
+      const again = yield* stack.deploy(Daytona.Volume("Bucket", { type: "bucket" }));
+      expect(again.volumeId).toBe(created.volumeId);
+      expect(yield* listed((ids) => ids.includes(created.volumeId))).toContain(created.volumeId);
+
+      const renamed = yield* stack.deploy(
+        Daytona.Volume("Bucket", { name: `${created.name}-renamed`, type: "bucket" }),
+      );
+      expect(renamed.volumeId).not.toBe(created.volumeId);
+      expect(renamed.name).toBe(`${created.name}-renamed`);
+      expect(yield* waitDeleted(created.volumeId)).toBe("deleted");
+
+      yield* stack.destroy();
+      expect(yield* waitDeleted(renamed.volumeId)).toBe("deleted");
+      expect(yield* listed((ids) => !ids.includes(renamed.volumeId))).not.toContain(
+        renamed.volumeId,
+      );
+    }),
+  { tags: ["provider:daytona", "live"], timeout: 120_000 },
 );

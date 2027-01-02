@@ -1,16 +1,11 @@
 // src/Images.ts
 import * as Daytona from "@alchemy.run/daytona";
 
-/** The image: Node 24 with git, and the size every sandbox gets. */
-export const Base = Daytona.Snapshot("Base", {
-  image: "node:24-bookworm",
-  cpu: 1,
-  memory: 1,
-  disk: 3,
-});
+/** Node 24 with git. */
+export const Base = Daytona.Image("Base", { image: "node:24-bookworm" });
 
-/** The warm snapshot every sandbox starts from: Base with the repository cloned, captured at deploy. */
-export const Warm = Daytona.Snapshot("Warm", {
+/** The image every sandbox boots from: Base with the repository cloned, captured at deploy. */
+export const Warm = Daytona.Image("Warm", {
   from: Base,
   run: ["git clone --depth 1 https://github.com/sindresorhus/is /home/daytona/repo"],
 });

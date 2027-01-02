@@ -28,7 +28,7 @@ const run = (url: string, command: string) =>
   );
 
 test(
-  "starts each sandbox from the Warm snapshot",
+  "starts each sandbox from the Warm image",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const repo = yield* run(url, "node -p \"require('./package.json').name\"");
@@ -43,9 +43,9 @@ test(
 test(
   "keeps a user's changes in their own sandbox",
   Effect.gen(function* () {
-    const { url, snapshot } = yield* stack;
-    // Derived from the stage-scoped snapshot name, so stages never share a user.
-    const user = snapshot
+    const { url, image } = yield* stack;
+    // Derived from the stage-scoped image name, so stages never share a user.
+    const user = image
       .slice(-8)
       .toLowerCase()
       .replace(/[^a-z0-9-]/g, "-");

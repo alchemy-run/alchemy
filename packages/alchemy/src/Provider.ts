@@ -832,6 +832,39 @@ export const missingProviderError = (resourceType: string, fqn: string): Missing
     fqn,
   });
 
+/**
+ * The state row at a declared resource's FQN belongs to another resource
+ * type, one the declared type doesn't list in its `aliases`: the resource
+ * was redefined (a package replaced it with a new type, or the program
+ * declared a different resource under the same ID). Planning it would hand
+ * the old row's attributes to a provider that doesn't own them, and writing
+ * the new resource would drop the old one from state while it still exists.
+ */
+export class ResourceTypeChangedError extends Data.TaggedError("ResourceTypeChangedError")<{
+  message: string;
+  fqn: string;
+  persistedType: string;
+  declaredType: string;
+}> {}
+
+/** Build the fatal plan-time error for a row whose type isn't the declared one's. */
+export const resourceTypeChangedError = (
+  fqn: string,
+  persistedType: string,
+  declaredType: string,
+): ResourceTypeChangedError =>
+  new ResourceTypeChangedError({
+    message:
+      `The state row '${fqn}' is a '${persistedType}', but the program declares ` +
+      `'${declaredType}' there. Destroy the old resource with the version that ` +
+      "created it, or remove its state row if it is already gone, before deploying " +
+      `the new one. If '${declaredType}' is the same resource renamed, add ` +
+      `'${persistedType}' to its \`aliases\`.`,
+    fqn,
+    persistedType,
+    declaredType,
+  });
+
 /** A started delete the cloud cannot finish yet: a replacement's old generation is retried next apply, any other delete fails. */
 export class DeleteInProgress extends Data.TaggedError("DeleteInProgress")<{
   message: string;
