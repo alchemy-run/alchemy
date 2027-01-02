@@ -1,4 +1,4 @@
-import type * as S3 from "@distilled.cloud/aws/s3";
+import type * as S3 from "@distilled.cloud/s3";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";

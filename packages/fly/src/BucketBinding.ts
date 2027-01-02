@@ -1,6 +1,5 @@
-import { Credentials, fromCredentials } from "@distilled.cloud/aws/Credentials";
-import * as AwsEndpoint from "@distilled.cloud/aws/Endpoint";
-import type { RegionName } from "@distilled.cloud/aws/Region";
+import { Credentials } from "@distilled.cloud/s3/Credentials";
+import { Endpoint } from "@distilled.cloud/s3/Endpoint";
 import * as Binding from "alchemy/Binding";
 import type { Resource } from "alchemy/Resource";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -21,7 +20,7 @@ import type { ServiceBinding } from "./MountVolume.ts";
  * - registers the bucket on the host so Service reconcile can wait for
  *   it and attach Tigris App secrets
  * - `yield*`s credential Outputs so RuntimeContext.set runs
- * - calls `@distilled.cloud/aws/s3` with those credentials and endpoint
+ * - calls `@distilled.cloud/s3` with those credentials and endpoint
  *
  * NOT exported from `index.ts`.
  */
@@ -30,8 +29,28 @@ export interface TigrisS3Scope {
   accessKeyId: string;
   secretAccessKey: string;
   endpoint: string;
-  region: RegionName;
+  region: string;
 }
+
+export const signedWith = (scope: {
+  accessKeyId: Redacted.Redacted<string>;
+  secretAccessKey: Redacted.Redacted<string>;
+  endpoint: string;
+  region: string;
+}) =>
+  Layer.mergeAll(
+    Layer.succeed(
+      Credentials,
+      Effect.succeed({
+        accessKeyId: scope.accessKeyId,
+        secretAccessKey: scope.secretAccessKey,
+        sessionToken: undefined,
+        region: scope.region,
+      }),
+    ),
+    Layer.succeed(Endpoint, Effect.succeed(scope.endpoint)),
+    FetchHttpClient.layer,
+  );
 
 const isFlyHost = (value: unknown): value is Resource<string, any, any, ServiceBinding> =>
   typeof value === "object" &&
@@ -51,17 +70,12 @@ const authorizeS3 = <A, E>(
 ): Effect.Effect<A, E, RuntimeContext> =>
   operation.pipe(
     Effect.provide(
-      Layer.mergeAll(
-        fromCredentials(
-          {
-            accessKeyId: Redacted.make(scope.accessKeyId),
-            secretAccessKey: Redacted.make(scope.secretAccessKey),
-          },
-          scope.region,
-        ),
-        AwsEndpoint.of(scope.endpoint),
-        FetchHttpClient.layer,
-      ),
+      signedWith({
+        accessKeyId: Redacted.make(scope.accessKeyId),
+        secretAccessKey: Redacted.make(scope.secretAccessKey),
+        endpoint: scope.endpoint,
+        region: scope.region,
+      }),
     ),
   ) as Effect.Effect<A, E, RuntimeContext>;
 
@@ -114,7 +128,7 @@ export const makeTigrisS3Binding = <I extends { Bucket?: string }, A, E>(options
           accessKeyId: resolvedKey,
           secretAccessKey: resolvedSecret,
           endpoint: resolvedEndpoint,
-          region: resolvedRegion as RegionName,
+          region: resolvedRegion,
         } satisfies TigrisS3Scope;
         return yield* authorizeS3(
           scope,

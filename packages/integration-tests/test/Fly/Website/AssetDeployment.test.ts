@@ -1,10 +1,9 @@
 import * as Fly from "@alchemy.run/fly";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import { fromCredentials } from "@distilled.cloud/aws/Credentials";
-import * as AwsEndpoint from "@distilled.cloud/aws/Endpoint";
-import type { RegionName } from "@distilled.cloud/aws/Region";
-import * as s3 from "@distilled.cloud/aws/s3";
+import * as s3 from "@distilled.cloud/s3";
+import { Credentials } from "@distilled.cloud/s3/Credentials";
+import { Endpoint } from "@distilled.cloud/s3/Endpoint";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -58,11 +57,16 @@ test.provider(
 
       const bucket = yield* deploy("v1");
       const tigris = Layer.mergeAll(
-        fromCredentials(
-          { accessKeyId: bucket.accessKeyId!, secretAccessKey: bucket.secretAccessKey! },
-          (bucket.region ? Redacted.value(bucket.region) : "auto") as RegionName,
+        Layer.succeed(
+          Credentials,
+          Effect.succeed({
+            accessKeyId: bucket.accessKeyId!,
+            secretAccessKey: bucket.secretAccessKey!,
+            sessionToken: undefined,
+            region: bucket.region ? Redacted.value(bucket.region) : "auto",
+          }),
         ),
-        AwsEndpoint.of(Redacted.value(bucket.endpoint!)),
+        Layer.succeed(Endpoint, Effect.succeed(Redacted.value(bucket.endpoint!))),
         FetchHttpClient.layer,
       );
       const bucketName = Redacted.value(bucket.bucketName!);
@@ -147,14 +151,16 @@ test.provider(
 
       const first = yield* stack.deploy(program("v1"));
       const tigris = Layer.mergeAll(
-        fromCredentials(
-          {
+        Layer.succeed(
+          Credentials,
+          Effect.succeed({
             accessKeyId: first.bucket.accessKeyId!,
             secretAccessKey: first.bucket.secretAccessKey!,
-          },
-          (first.bucket.region ? Redacted.value(first.bucket.region) : "auto") as RegionName,
+            sessionToken: undefined,
+            region: first.bucket.region ? Redacted.value(first.bucket.region) : "auto",
+          }),
         ),
-        AwsEndpoint.of(Redacted.value(first.bucket.endpoint!)),
+        Layer.succeed(Endpoint, Effect.succeed(Redacted.value(first.bucket.endpoint!))),
         FetchHttpClient.layer,
       );
       const bucketName = Redacted.value(first.bucket.bucketName!);
