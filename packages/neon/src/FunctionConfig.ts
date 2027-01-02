@@ -36,6 +36,18 @@ const injected = new Set([
   "NEON_BRANCH_ID",
 ]);
 
+const alchemyInjected = ["ALCHEMY_STACK_NAME", "ALCHEMY_STAGE", "ALCHEMY_PHASE"] as const;
+const alchemyInjectedKeys = new Set<string>(alchemyInjected);
+
+export const alchemyEnvironment = (
+  stackName: string,
+  stage: string,
+): Record<(typeof alchemyInjected)[number], string> => ({
+  ALCHEMY_STACK_NAME: stackName,
+  ALCHEMY_STAGE: stage,
+  ALCHEMY_PHASE: "runtime",
+});
+
 const checkedSlug = Effect.fn(function* (id: string, slug?: string) {
   const value =
     slug ??
@@ -67,7 +79,7 @@ export const functionEnvironment = Effect.fn(function* (
   for (const source of [props.env ?? {}, ...bindings.map((binding) => binding.data.env ?? {})]) {
     for (const [key, value] of Object.entries(source)) {
       if (value === undefined) continue;
-      if (injected.has(key) || key.startsWith("ALCHEMY_"))
+      if (injected.has(key) || alchemyInjectedKeys.has(key))
         return yield* new FunctionConfigurationError({
           message: `Cannot override injected Function environment key ${key}`,
         });

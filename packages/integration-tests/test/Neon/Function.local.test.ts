@@ -7,6 +7,7 @@ import * as Api from "@distilled.cloud/neon/unstable/neon";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import LocalAlchemyEnvFunction from "./fixtures/function-alchemy-env-local.ts";
 
 const { test } = Test.make({ providers: providers(), dev: true });
 test.provider(
@@ -42,6 +43,28 @@ test.provider(
           Effect.catchTag("HttpClientError", () => Effect.succeed(true)),
         ),
       ).toBe(true);
+    }),
+  {
+    tags: ["provider:neon", "provider:neon:function", "local"],
+    timeout: 120_000,
+  },
+);
+
+test.provider(
+  "local Function receives binding-set ALCHEMY_ environment keys",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const api = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* LocalAlchemyEnvFunction;
+        }),
+      );
+      expect(api.functionId).toMatch(/^dev:/);
+      const client = yield* HttpClient.HttpClient;
+      const response = yield* client.get(api.url);
+      expect(yield* response.text).toBe("bound");
+      yield* stack.destroy();
     }),
   {
     tags: ["provider:neon", "provider:neon:function", "local"],

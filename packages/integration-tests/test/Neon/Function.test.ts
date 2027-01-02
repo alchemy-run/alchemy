@@ -1,4 +1,5 @@
 import { Function, type FunctionProps } from "@alchemy.run/neon/Function";
+import { FunctionConfigurationError } from "@alchemy.run/neon/FunctionConfig";
 import { Project } from "@alchemy.run/neon/Project";
 import { providers } from "@alchemy.run/neon/Providers";
 import { expect } from "@alchemy.run/test";
@@ -8,6 +9,8 @@ import * as NeonApiUnstable from "@distilled.cloud/neon/unstable/neon";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import AlchemyInjectedEnvFunction from "./fixtures/function-alchemy-env-injected.ts";
+import AlchemyEnvFunction from "./fixtures/function-alchemy-env.ts";
 import {
   functionRolloutSamples,
   functionRolloutTimeout,
@@ -244,5 +247,64 @@ test.provider.skipIf(!!process.env.FAST)(
   {
     tags: ["provider:neon", "provider:neon:function", "provider:neon:project", "live"],
     timeout: functionRolloutTimeout,
+  },
+);
+
+test.provider(
+  "binding-set ALCHEMY_ environment keys reach the deployed Function",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const api = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* AlchemyEnvFunction;
+        }),
+      );
+      const client = yield* HttpClient.HttpClient;
+      const response = yield* client.get(api.url);
+      expect(yield* response.text).toBe("bound");
+      const observed = yield* NeonApiUnstable.getProjectBranchFunction({
+        project_id: api.projectId,
+        branch_id: api.branchId,
+        slug: api.slug,
+      });
+      expect(observed.function.active_deployment?.environment).toContain(
+        "ALCHEMY_TEST_BINDING_VALUE",
+      );
+      yield* stack.destroy();
+      expect(
+        yield* NeonApi.getProject({ project_id: api.projectId }).pipe(
+          Effect.as(false),
+          Effect.catchTag("NotFound", () => Effect.succeed(true)),
+        ),
+      ).toBe(true);
+    }),
+  {
+    tags: ["provider:neon", "provider:neon:function", "provider:neon:project", "live"],
+    timeout: 120_000,
+  },
+);
+
+test.provider(
+  "a binding that sets an Alchemy-injected key is refused",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const refused = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            return yield* AlchemyInjectedEnvFunction;
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(refused).toBeInstanceOf(FunctionConfigurationError);
+      expect(refused).toMatchObject({
+        message: "Cannot override injected Function environment key ALCHEMY_STAGE",
+      });
+      yield* stack.destroy();
+    }),
+  {
+    tags: ["provider:neon", "provider:neon:function", "provider:neon:project", "live"],
+    timeout: 120_000,
   },
 );

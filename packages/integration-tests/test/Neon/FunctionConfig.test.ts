@@ -11,7 +11,9 @@ for (const key of [
   "NEON_AI_GATEWAY_TOKEN",
   "NEON_DATA_API_URL",
   "NEON_BRANCH",
+  "ALCHEMY_STACK_NAME",
   "ALCHEMY_STAGE",
+  "ALCHEMY_PHASE",
 ]) {
   test.effect(
     `rejects overriding injected environment ${key}`,
@@ -29,6 +31,29 @@ for (const key of [
     { tags: ["unit", "provider:neon", "provider:neon:function", "local"] },
   );
 }
+test.effect(
+  "accepts ALCHEMY_ keys the Function does not inject",
+  () =>
+    Effect.gen(function* () {
+      const env = yield* functionEnvironment(
+        {
+          ...props,
+          env: {
+            ALCHEMY_AWS_ACCESS_KEY_ID: Redacted.make("test-key"),
+            ALCHEMY_GCP_SERVICE_ACCOUNT_EMAIL: "svc@example.iam.gserviceaccount.com",
+            ALCHEMY_OTEL_EXPORTERS: "otlp",
+          },
+        },
+        [],
+      );
+      expect(env).toEqual({
+        ALCHEMY_AWS_ACCESS_KEY_ID: "test-key",
+        ALCHEMY_GCP_SERVICE_ACCOUNT_EMAIL: "svc@example.iam.gserviceaccount.com",
+        ALCHEMY_OTEL_EXPORTERS: "otlp",
+      });
+    }),
+  { tags: ["unit", "provider:neon", "provider:neon:function", "local"] },
+);
 test.effect(
   "unwraps redacted application values only at deployment",
   () =>
