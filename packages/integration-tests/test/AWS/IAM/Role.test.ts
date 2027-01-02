@@ -216,7 +216,7 @@ deployAsRole.test.provider(
         RoleSessionName: "alchemy-self-deploy",
       }).pipe(
         Effect.retry({
-          while: (error) => error._tag === "AccessDeniedException",
+          while: (error) => error._tag === "AccessDenied",
           schedule: Schedule.exponential("1 second"),
           times: 8,
         }),

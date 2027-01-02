@@ -140,7 +140,7 @@ export default IamTestFunction.make(
           // Kick off generation (idempotent — returns STARTED/INPROGRESS/
           // COMPLETE), then poll the report with a bounded retry on the two
           // typed not-ready tags. A genuine IAM gap surfaces as
-          // AccessDeniedException and 500s the route instead.
+          // AccessDenied and 500s the route instead.
           yield* generateCredentialReport();
           const result = yield* getCredentialReport().pipe(
             Effect.retry({

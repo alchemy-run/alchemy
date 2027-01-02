@@ -140,13 +140,7 @@ export default S3VersionedObjectLockFunction.make(
         }
       }).pipe(
         Effect.catchTag(
-          [
-            "NoSuchVersion",
-            "NoSuchKey",
-            "MethodNotAllowed",
-            "InvalidRequest",
-            "AccessDeniedException",
-          ],
+          ["NoSuchVersion", "NoSuchKey", "MethodNotAllowed", "InvalidRequest", "AccessDenied"],
           (error) =>
             HttpServerResponse.json(
               { tag: error._tag },
@@ -156,7 +150,7 @@ export default S3VersionedObjectLockFunction.make(
                     ? 405
                     : error._tag === "InvalidRequest"
                       ? 400
-                      : error._tag === "AccessDeniedException"
+                      : error._tag === "AccessDenied"
                         ? 403
                         : 404,
               },

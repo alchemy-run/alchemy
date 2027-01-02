@@ -148,7 +148,7 @@ export default VersionedObjectFunction.make(
               CopySource: url.searchParams.get("source")!,
             }).pipe(
               Effect.flatMap((result) => HttpServerResponse.json(result)),
-              Effect.catchTag("AccessDeniedException", (error) =>
+              Effect.catchTag("AccessDenied", (error) =>
                 HttpServerResponse.json(
                   { tag: error._tag, message: error.message },
                   { status: 403 },
@@ -192,7 +192,7 @@ export default VersionedObjectFunction.make(
             return yield* getTags({ Key, VersionId }).pipe(
               Effect.flatMap((result) => HttpServerResponse.json(result)),
               Effect.catchTag(
-                ["NoSuchVersion", "NoSuchKey", "MethodNotAllowed", "AccessDeniedException"],
+                ["NoSuchVersion", "NoSuchKey", "MethodNotAllowed", "AccessDenied"],
                 (error) =>
                   HttpServerResponse.json(
                     { tag: error._tag },
@@ -200,7 +200,7 @@ export default VersionedObjectFunction.make(
                       status:
                         error._tag === "MethodNotAllowed"
                           ? 405
-                          : error._tag === "AccessDeniedException"
+                          : error._tag === "AccessDenied"
                             ? 403
                             : 404,
                     },
@@ -216,7 +216,7 @@ export default VersionedObjectFunction.make(
             }).pipe(
               Effect.flatMap((result) => HttpServerResponse.json(result)),
               Effect.catchTag(
-                ["NoSuchVersion", "NoSuchKey", "MethodNotAllowed", "AccessDeniedException"],
+                ["NoSuchVersion", "NoSuchKey", "MethodNotAllowed", "AccessDenied"],
                 (error) =>
                   HttpServerResponse.json(
                     { tag: error._tag },
@@ -224,7 +224,7 @@ export default VersionedObjectFunction.make(
                       status:
                         error._tag === "MethodNotAllowed"
                           ? 405
-                          : error._tag === "AccessDeniedException"
+                          : error._tag === "AccessDenied"
                             ? 403
                             : 404,
                     },
@@ -236,7 +236,7 @@ export default VersionedObjectFunction.make(
             return yield* deleteTags({ Key, VersionId }).pipe(
               Effect.flatMap((result) => HttpServerResponse.json(result)),
               Effect.catchTag(
-                ["NoSuchVersion", "NoSuchKey", "MethodNotAllowed", "AccessDeniedException"],
+                ["NoSuchVersion", "NoSuchKey", "MethodNotAllowed", "AccessDenied"],
                 (error) =>
                   HttpServerResponse.json(
                     { tag: error._tag },
@@ -244,7 +244,7 @@ export default VersionedObjectFunction.make(
                       status:
                         error._tag === "MethodNotAllowed"
                           ? 405
-                          : error._tag === "AccessDeniedException"
+                          : error._tag === "AccessDenied"
                             ? 403
                             : 404,
                     },

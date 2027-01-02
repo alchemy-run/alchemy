@@ -138,7 +138,7 @@ describe.sequential(
       test.provider("round-trips the VPC ownership rejection for a foreign VPC id", (_stack) =>
         Effect.gen(function* () {
           // Route 53 rejects VPC ids the account doesn't own with the typed
-          // AccessDeniedException ("not owned by you") — reaching that
+          // AccessDenied ("not owned by you") — reaching that
           // ownership check proves the grant + query encoding end-to-end.
           // notOwned=false would mean a genuine IAM denial: fail loudly.
           const response = (yield* send(HttpClientRequest.get(`${baseUrl}/zones/by-vpc`)).pipe(
