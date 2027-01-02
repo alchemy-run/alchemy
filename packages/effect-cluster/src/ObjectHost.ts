@@ -709,7 +709,11 @@ export const layerObjectHost = <PoolReq>(
                   }),
                 );
                 const response = yield* gate.call(
-                  fetch.pipe(
+                  // An instance another runner's overtook is refused its first read, and
+                  // forgets what it had. Refused here, before the object accepts: it closes
+                  // a read whose first push fails, and the client doesn't open that again.
+                  afterFence(storage.get("")).pipe(
+                    Effect.andThen(fetch),
                     Effect.provideService(HttpServerRequest, request),
                     Effect.provideService(LiveCall, queue),
                     Effect.scoped,
