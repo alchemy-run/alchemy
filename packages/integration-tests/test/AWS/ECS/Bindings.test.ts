@@ -1,9 +1,11 @@
 import * as AWS from "@alchemy.run/aws";
 import { Subnet } from "@alchemy.run/aws/EC2";
 import { Cluster } from "@alchemy.run/aws/ECS/Cluster";
+import { Service } from "@alchemy.run/aws/ECS/Service";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
+import * as ecs from "@distilled.cloud/aws/ecs";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -36,7 +38,18 @@ const infra = Effect.gen(function* () {
     clusterName: "alchemy-test-ecs-bindings",
   });
   const task = yield* OneShotTask;
-  return { cluster, task, subnet };
+  // A service the fixture releases through `UpdateService`. `desiredCount: 0`
+  // keeps Fargate out of it; `rollout: "manual"` is the shape whose rollout
+  // a release job owns.
+  const service = yield* Service("EcsBindingsService", {
+    cluster,
+    task,
+    desiredCount: 0,
+    vpcId: vpc.vpcId,
+    subnets: [subnet.subnetId],
+    rollout: "manual",
+  });
+  return { cluster, task, subnet, service };
 });
 
 // Deploy is heavy: default-VPC subnet + cluster + the one-shot task definition
@@ -44,6 +57,8 @@ const infra = Effect.gen(function* () {
 const readinessPolicy = Schedule.max([Schedule.fixed("2 seconds"), Schedule.recurs(10)]);
 
 let baseUrl: string;
+let deployedService: { serviceArn: string; serviceName: string; clusterArn: string };
+let deployedTaskDefinitionArn: string;
 
 class TransientUpstream extends Data.TaggedError("TransientUpstream")<{
   readonly status: number;
@@ -126,7 +141,9 @@ describe(
         // Lambda's `Resource.ref(...)`s resolve (refs read stack state, not
         // the in-flight plan — see handler.ts).
         yield* Effect.logInfo("ECS bindings setup: deploying infra (phase 1)");
-        yield* sharedStack.deploy(infra);
+        const deployed = yield* sharedStack.deploy(infra);
+        deployedService = deployed.service;
+        deployedTaskDefinitionArn = deployed.task.taskDefinitionArn;
 
         // Phase 2: same infra (idempotent re-reconcile) + the fixture Lambda.
         yield* Effect.logInfo("ECS bindings setup: deploying fixture (phase 2)");
@@ -242,13 +259,15 @@ describe(
 
     describe("ListServices", () => {
       test.provider(
-        "lists services in the bound cluster (none deployed)",
+        "lists services in the bound cluster",
         (_stack) =>
           Effect.gen(function* () {
             const response = yield* send(HttpClientRequest.get(`${baseUrl}/services`)).pipe(
               Effect.flatMap((r) => r.json),
             );
-            expect((response as { serviceArns: string[] }).serviceArns).toEqual([]);
+            expect((response as { serviceArns: string[] }).serviceArns).toEqual([
+              deployedService.serviceArn,
+            ]);
           }),
         { timeout: 60_000 },
       );
@@ -265,6 +284,40 @@ describe(
             const failures = (response as { failures?: { reason?: string }[] }).failures;
             expect(failures?.length).toBe(1);
             expect(failures?.[0]?.reason).toBe("MISSING");
+          }),
+        { timeout: 60_000 },
+      );
+    });
+
+    describe("UpdateService", () => {
+      test.provider(
+        "rolls the bound service onto its latest revision in a new deployment",
+        (_stack) =>
+          Effect.gen(function* () {
+            const primary = ecs
+              .describeServices({
+                cluster: deployedService.clusterArn,
+                services: [deployedService.serviceName],
+              })
+              .pipe(
+                Effect.map((r) =>
+                  r.services?.[0]?.deployments?.find((d) => d.status === "PRIMARY"),
+                ),
+              );
+            const before = yield* primary;
+            expect(before?.id).toBeDefined();
+
+            const released = (yield* send(HttpClientRequest.post(`${baseUrl}/release`)).pipe(
+              Effect.flatMap((r) => r.json),
+            )) as { taskDefinition?: string; primaryDeploymentId?: string };
+            expect(released.taskDefinition).toBe(deployedTaskDefinitionArn);
+            expect(released.primaryDeploymentId).toBeDefined();
+            expect(released.primaryDeploymentId).not.toBe(before?.id);
+
+            // Out-of-band: the service's primary deployment is the new one.
+            const after = yield* primary;
+            expect(after?.id).toBe(released.primaryDeploymentId);
+            expect(after?.taskDefinition).toBe(deployedTaskDefinitionArn);
           }),
         { timeout: 60_000 },
       );

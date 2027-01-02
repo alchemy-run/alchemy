@@ -44,5 +44,7 @@ export * from "./Task.ts";
 export * from "./TaskDefinition.ts";
 export * from "./UpdateContainerInstancesState.ts";
 export * from "./UpdateContainerInstancesStateHttp.ts";
+export * from "./UpdateService.ts";
+export * from "./UpdateServiceHttp.ts";
 export * from "./UpdateTaskProtection.ts";
 export * from "./UpdateTaskProtectionHttp.ts";
