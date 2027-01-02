@@ -45,7 +45,7 @@ export const Messages = Convex.Table(
 
 `table` is Convex's `defineTable` result, so search indexes, vector indexes and staged indexes work the same way.
 
-Code that Convex bundles imports `@alchemy.run/convex/Server`, which leaves out everything that only runs at deploy.
+This page serves the table from a `convex/` folder. The files there, and the ones they import, use `@alchemy.run/convex/Server`, which has no deploy code. [An app defined in Alchemy](/convex/functions/functions#define-the-app-in-alchemy) imports `@alchemy.run/convex` in every file.
 
 ## Documents of several shapes
 

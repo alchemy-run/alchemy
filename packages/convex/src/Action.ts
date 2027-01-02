@@ -14,6 +14,23 @@ import { declare } from "./internal/declare.ts";
  * }) {}
  * ```
  *
+ * ### Running in Node.js
+ * An action runs in Convex's default runtime unless its Layer says otherwise.
+ * Give the Node.js handler a file of its own, because the bundle for the
+ * default runtime leaves that file out.
+ *
+ * **Example:** `src/print.live.ts`
+ * ```typescript
+ * import { createHash } from "node:crypto";
+ * import { Print } from "./print.ts";
+ *
+ * export const PrintLive = Layer.succeed(Print, {
+ *   main: import.meta.url,
+ *   runtime: "node",
+ *   handler: ({ text }) => Effect.sync(() => createHash("sha256").update(text).digest("hex")),
+ * });
+ * ```
+ *
  * @primitive
  * @product Functions
  */

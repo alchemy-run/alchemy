@@ -23,7 +23,9 @@ const Stack = Alchemy.Stack(
   { providers, state: Alchemy.localState() },
   Effect.gen(function* () {
     const deployment = yield* BindingDeployment;
-    yield* Convex.Functions("BindingFunctions", { deployment, rootDir: FIXTURE_DIR });
+    yield* Convex.Server.fromDirectory("BindingFunctions", { rootDir: FIXTURE_DIR }).deploy({
+      deployment,
+    });
     const worker = yield* ConvexBindingWorker;
     return { url: worker.url.as<string>(), deploymentUrl: deployment.url };
   }),

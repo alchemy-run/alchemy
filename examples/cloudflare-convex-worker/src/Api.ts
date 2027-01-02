@@ -21,7 +21,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (request.method === "POST") {
           yield* add(AddMessage, { body: yield* request.text });
         }
-        return yield* HttpServerResponse.json(yield* list(ListMessages, {}));
+        return yield* HttpServerResponse.json(yield* list(ListMessages));
       }).pipe(Effect.orDie),
     };
   }).pipe(Effect.provide(Layer.mergeAll(Convex.RunQueryHttp, Convex.RunMutationHttp))),

@@ -64,7 +64,7 @@ export type DeployKey = Resource<
 >;
 
 /**
- * A deploy key for one Convex deployment, for CI or `Convex.Functions`.
+ * A deploy key for one Convex deployment, for CI or `Convex.Server`.
  * @see https://docs.convex.dev/management-api
  *
  * ### Rotation

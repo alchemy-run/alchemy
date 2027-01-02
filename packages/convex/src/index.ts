@@ -1,5 +1,4 @@
 export * from "./AuthProvider.ts";
-export { ConvexFunctionError } from "./BindingHttp.ts";
 export {
   Credentials,
   CredentialsFromEnv,
@@ -20,7 +19,26 @@ export * from "./DefaultEnvironmentVariables.ts";
 export * from "./Deployment.ts";
 export * from "./DeployKey.ts";
 export * from "./EnvironmentVariables.ts";
-export * from "./Functions.ts";
+export * from "./Errors.ts";
+export {
+  AuthKitSetupFailed,
+  CodePushFailed,
+  ConcurrentPush,
+  ConvexPackageNotFound,
+  type DirectoryProps,
+  type ServerOptions,
+  GeneratedCodeMissing,
+  type GeneratedFile,
+  InvalidConvexProject,
+  LargeIndexBackfill,
+  LargeIndexDeletion,
+  PUSH_KEY_LIFETIME_MS,
+  PushOutcomeUnknown,
+  SchemaValidationFailed,
+  StagedValidatorDeletion,
+  UnsupportedConvexVersion,
+  VariablesOwnedBySomeoneElse,
+} from "./internal/serverPush.ts";
 export * from "./GetCurrentUsage.ts";
 export * from "./ListAuditLogEvents.ts";
 export * from "./LogStream.ts";
@@ -32,4 +50,16 @@ export * from "./RunMutation.ts";
 export * from "./RunQuery.ts";
 export * from "./RunQueryBatch.ts";
 export * from "./Server.ts";
+export {
+  deployTo,
+  Server,
+  ServerPlatform,
+  type ServerDeclaration,
+  type ServerFunction,
+  type ServerFunctions,
+  type ServerProps,
+  type ServerSource,
+  type ServerTargetInput,
+  ServerTarget,
+} from "./ServerResource.ts";
 export * from "./UsageLimit.ts";

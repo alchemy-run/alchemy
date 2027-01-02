@@ -48,7 +48,7 @@ export class ListMessages extends Convex.Query<ListMessages>()("messages:list", 
 }) {}
 ```
 
-`Convex.Mutation` and `Convex.Action` declare the other kinds the same way. Leave out `returns` for a function that returns nothing.
+`Convex.Mutation` and `Convex.Action` declare the other kinds the same way. Leave out `args` for a function that takes none, and `returns` for one that returns nothing. A function without `args` is called as `Convex.run(ListChannels)`.
 
 ## Implement it with a Layer
 
@@ -70,6 +70,26 @@ export const ListMessagesLive = Layer.succeed(
 ```
 
 A handler may only use what its kind allows. A query that inserts or schedules doesn't type-check.
+
+## Use the native Convex context
+
+Inside a handler, yield the context for that invocation. A query gets `Convex.QueryCtx`, a mutation gets `Convex.MutationCtx`, and an action gets `Convex.ActionCtx`. Node.js and HTTP actions also use `Convex.ActionCtx`. An HTTP handler still receives its request as an argument.
+
+For example, a mutation can use the SDK to read function metadata and the typed table to store a message in the same transaction.
+
+```typescript
+const ctx = yield* Convex.MutationCtx;
+const { name } = yield* Effect.promise(() => ctx.meta.getFunctionMetadata());
+const id = yield* Messages.insert({ channel, body: `[${name}] ${body}` });
+```
+
+The value of `ctx` is the original object Convex supplied. You can pass it to a native helper. Its asynchronous methods return Promises, so wrap the call in `Effect.promise` or use `Effect.tryPromise` to handle a rejection as a typed failure.
+
+The SDK context uses `GenericDataModel`. TypeScript checks which operations are available, such as read-only database access in a query. Use the table methods for checks on document fields and indexes, and `Convex.run` for calls that should use a declaration’s schemas.
+
+Read the context in the handler body. The Layer constructor can run at deploy time and may be shared by many invocations. Each invocation gets its own context, including in a mounted component.
+
+This design draws on [RJ Dellecese’s Confect](https://github.com/rjdellecese/confect), which exposes the native Convex context alongside focused Effect services.
 
 ## Construct it once
 
@@ -102,7 +122,7 @@ export const list = Convex.serve(ListMessages, MessagesLive);
 export const add = Convex.serve(AddMessage, MessagesLive);
 ```
 
-Convex checks the arguments' encoded shape before the handler runs, and the handler decodes them with the declaration's schema. [Push the folder](/convex/functions/functions) with `Convex.Functions`.
+Convex checks the arguments' encoded shape before the handler runs, and the handler decodes them with the declaration's schema. [Push the folder](/convex/functions/functions) with `Convex.Server.fromDirectory`.
 
 ## Fail with a typed error
 
@@ -168,10 +188,10 @@ export const OutboxLive = Layer.effect(
 ).pipe(Layer.provide(AWS.SQS.SendMessageHttp));
 ```
 
-Pass the Layer to `Convex.Functions` as `functions`. Alchemy runs the constructors at deploy, creates what each binding needs, and sets the variables it reads on the deployment:
+Pass the Layer to `Convex.Server.fromDirectory` as `functions`. Alchemy runs the constructors at deploy, creates what each binding needs, and sets the variables it reads on the deployment:
 
 ```typescript
-yield* Convex.Functions("Functions", { deployment, rootDir: ".", functions: OutboxLive });
+yield* Convex.Server.fromDirectory("Server", { rootDir: ".", functions: OutboxLive }).deploy({ deployment });
 ```
 
 An AWS binding gets an IAM user that may only assume a role allowed to send to `Outbox`. A `Config` the constructor reads at deploy becomes a variable of the same name on the deployment. A file whose actions import a cloud SDK starts with `"use node";`, so Convex runs it on Node.js.

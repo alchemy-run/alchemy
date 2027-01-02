@@ -49,7 +49,7 @@ Many stages can share one team. Each gets its own preview deployment.
 
 ## Access narrower than yours
 
-`Convex.Functions` never pushes with your token. Each push creates a deploy key that may only push and manage environment variables, expires after two hours, and is deleted when the push ends.
+`Convex.Server` never pushes with your token. Each push creates a deploy key that may only push and manage environment variables, expires after two hours, and is deleted when the push ends.
 
 Bindings that read a deployment's data, usage or audit log from a Worker or Lambda get a deploy key too, limited to that one read. The bindings that run public functions need no key at all.
 

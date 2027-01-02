@@ -74,9 +74,11 @@
     "@alchemy.run/docker": "workspace:*",
     "@distilled.cloud/aws": "workspace:*",
     "@types/bun": "catalog:",
+    "@types/react": "catalog:",
     "alchemy": "workspace:*",
     "convex": "1.51.2",
     "effect": "catalog:",
+    "react": "catalog:",
     "typescript": "catalog:"
   },
   "peerDependencies": {
@@ -85,7 +87,8 @@
     "@distilled.cloud/aws": "workspace:*",
     "alchemy": "workspace:*",
     "convex": "^1.51.2",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "react": "^18.0.0 || ^19.0.0"
   },
   "peerDependenciesMeta": {
     "@alchemy.run/aws": {
@@ -95,6 +98,9 @@
       "optional": true
     },
     "@distilled.cloud/aws": {
+      "optional": true
+    },
+    "react": {
       "optional": true
     }
   },

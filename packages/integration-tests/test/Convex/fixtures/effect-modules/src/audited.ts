@@ -91,7 +91,9 @@ const AuditedLive = Layer.mergeAll(
   Layer.succeed(
     RecordFromAction,
     Effect.fn(function* ({ detail }) {
-      yield* Audit.run(Append, { action: "action", detail }).pipe(
+      const ctx = yield* Convex.ActionCtx;
+      const { type } = yield* Effect.promise(() => ctx.meta.getFunctionMetadata());
+      yield* Audit.run(Append, { action: type, detail }).pipe(
         Effect.catchTag("EmptyAction", () => Effect.die("unreachable")),
       );
       return (yield* Audit.run(Latest, { limit: 100 })).length;

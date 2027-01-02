@@ -11,7 +11,7 @@ import { StackContext } from "alchemy/StackContext";
 import { Stage } from "alchemy/Stage";
 import type {
   FunctionVisibility,
-  GenericActionCtx,
+  GenericDataModel,
   GenericMutationCtx,
   GenericQueryCtx,
   RegisteredAction,
@@ -34,6 +34,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -46,7 +47,10 @@ import {
   type FunctionDeclaration,
   type FunctionKind,
   type Handler,
+  isNodeHandler,
+  MutationCtx,
   MutationRunner,
+  QueryCtx,
   QueryRunner,
   Reader,
   Scheduler,
@@ -55,11 +59,8 @@ import {
 } from "./Function.ts";
 import { splitPath } from "./internal/layers/glue.ts";
 import { actionServices, deploymentVariables, runtimeContext } from "./internal/runtime.ts";
+import { CurrentLists } from "./internal/server/lists.ts";
 import { fields, validator } from "./Value.ts";
-
-type AnyCtx = GenericQueryCtx<any> &
-  Partial<GenericMutationCtx<any>> &
-  Partial<GenericActionCtx<any>>;
 
 /** One memo map and scope per isolate: a Layer is built once and shared by every function that uses it. */
 const memoMap = Layer.makeMemoMapUnsafe();
@@ -75,11 +76,16 @@ const deterministic = new EffectScheduler.MixedScheduler("sync");
  * What a constructor may require beyond its own Layers: the providers of the
  * resources it declares, which only deploy uses, and the stack.
  */
-export type DeclarationServices = ProviderCollectionLike | Stack | Stage;
+export type DeclarationServices =
+  | ProviderCollectionLike
+  | Stack
+  | Stage
+  // HttpApiBuilder marks requirements resolved on each request, not at Layer construction.
+  | HttpRouter.Request.From<"Requires", ServicesOf<"action">>;
 
 /**
  * The services a constructor resolves resources and bindings with: the
- * runtime context, and the stack `Convex.Functions` deployed it from.
+ * runtime context, and the stack `Convex.Server` deployed it from.
  */
 const runtimeServices = (): Layer.Layer<RuntimeContext | Stack | Stage, ConfigError> =>
   Layer.unwrap(
@@ -96,31 +102,30 @@ const runtimeServices = (): Layer.Layer<RuntimeContext | Stack | Stage, ConfigEr
     }),
   );
 
-/**
- * The services a function of `kind` runs with. The handler's type only lets
- * it ask for these, so the context covers what it needs.
- */
-const servicesOf = (
-  kind: FunctionDeclaration["kind"],
-  ctx: AnyCtx,
-): Context.Context<ServicesOf<FunctionKind>> => {
-  if (kind === "action")
-    return actionServices(ctx as GenericActionCtx<any>) as Context.Context<
-      ServicesOf<FunctionKind>
-    >;
-  const auth = Context.make(Auth, ctx.auth).pipe(Context.add(QueryRunner, ctx.runQuery));
-  switch (kind) {
-    case "query":
-      return Context.add(auth, Reader, ctx.db) as Context.Context<ServicesOf<FunctionKind>>;
-    case "mutation":
-      return auth.pipe(
-        Context.add(Reader, ctx.db),
-        Context.add(Writer, ctx.db as GenericMutationCtx<any>["db"]),
-        Context.add(Scheduler, ctx.scheduler!),
-        Context.add(MutationRunner, ctx.runMutation!),
-      ) as Context.Context<ServicesOf<FunctionKind>>;
-  }
-};
+/** Bindings use providers only during deployment. The runtime supplies the stack and stage. */
+export const provideRuntime = <A>(layer: Layer.Layer<A, ConfigError, DeclarationServices>) =>
+  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- provider lookups are deploy-only and HTTP request services arrive in actionServices(ctx).
+  Layer.provide(layer as Layer.Layer<A, ConfigError, Stack | Stage>, runtimeServices());
+
+const databaseServices = (ctx: GenericQueryCtx<GenericDataModel>) =>
+  Context.make(Auth, ctx.auth).pipe(
+    Context.add(QueryRunner, ctx.runQuery),
+    Context.add(Reader, ctx.db),
+  );
+
+const queryServices = (
+  ctx: GenericQueryCtx<GenericDataModel>,
+): Context.Context<ServicesOf<"query">> => Context.add(databaseServices(ctx), QueryCtx, ctx);
+
+const mutationServices = (
+  ctx: GenericMutationCtx<GenericDataModel>,
+): Context.Context<ServicesOf<"mutation">> =>
+  databaseServices(ctx).pipe(
+    Context.add(MutationCtx, ctx),
+    Context.add(Writer, ctx.db),
+    Context.add(Scheduler, ctx.scheduler),
+    Context.add(MutationRunner, ctx.runMutation),
+  );
 
 type Visibility<F extends FunctionDeclaration> = F["internal"] extends true ? "internal" : "public";
 type Encoded<S> = S extends Schema.Top ? S["Encoded"] : null;
@@ -132,14 +137,36 @@ export type Served<F extends FunctionDeclaration> = F["kind"] extends "query"
     ? RegisteredMutation<Visibility<F>, F["args"]["Encoded"], Promise<Encoded<F["returns"]>>>
     : RegisteredAction<Visibility<F>, F["args"]["Encoded"], Promise<Encoded<F["returns"]>>>;
 
-const register = (kind: FunctionDeclaration["kind"], internal: boolean) => {
-  switch (kind) {
+// Let the SDK infer ctx for each kind. A query and a mutation share read
+// capabilities, but only the matching native context is available.
+const register = (
+  fn: FunctionDeclaration,
+  invoke: <K extends FunctionKind>(
+    kind: K,
+    services: Context.Context<ServicesOf<K>>,
+    args: unknown,
+  ) => Promise<unknown>,
+) => {
+  const validators = {
+    args: fields(fn.args),
+    ...(fn.returns === undefined ? {} : { returns: validator(fn.returns) }),
+  };
+  switch (fn.kind) {
     case "query":
-      return internal ? internalQueryGeneric : queryGeneric;
+      return (fn.internal ? internalQueryGeneric : queryGeneric)({
+        ...validators,
+        handler: (ctx, args) => invoke("query", queryServices(ctx), args),
+      });
     case "mutation":
-      return internal ? internalMutationGeneric : mutationGeneric;
+      return (fn.internal ? internalMutationGeneric : mutationGeneric)({
+        ...validators,
+        handler: (ctx, args) => invoke("mutation", mutationServices(ctx), args),
+      });
     case "action":
-      return internal ? internalActionGeneric : actionGeneric;
+      return (fn.internal ? internalActionGeneric : actionGeneric)({
+        ...validators,
+        handler: (ctx, args) => invoke("action", actionServices(ctx), args),
+      });
   }
 };
 
@@ -182,6 +209,8 @@ export interface ServedFunction<F extends FunctionEntry = FunctionEntry, Registe
     readonly registered?: Registered;
     /** Absent for an ordinary Convex function. */
     readonly layer?: Layer.Layer<any, ConfigError, DeclarationServices>;
+    /** The export of `main` that serves it, when Alchemy generated `main`. @internal */
+    readonly exportName?: string;
   };
 }
 
@@ -259,9 +288,9 @@ export const isServedFunction = (value: unknown): value is ServedFunction =>
  * ```
  *
  * ### Deploying without a functions folder
- * Export each function from its source file. List the exports in `functions`
- * of `Convex.Functions`. The declaration gives the deployed path, so the
- * TypeScript export may have a different name.
+ * Prefer declarations in `Convex.Server` and pass their handlers to `.make()`.
+ * For existing served exports, list them directly alongside the declarations.
+ * Their source modules already provide their implementations.
  *
  * **Example:** `src/messages.live.ts`
  * ```typescript
@@ -325,48 +354,43 @@ export function serve<F extends Declaration>(
   }
   // Built once per isolate, on first use: it reads the deployment's variables.
   let provided: Layer.Layer<F["Identifier"], ConfigError, never> | undefined;
-  const program = (ctx: AnyCtx, rawArgs: unknown) =>
+  const program = <K extends FunctionKind>(
+    services: Context.Context<ServicesOf<K>>,
+    rawArgs: unknown,
+  ) =>
     Effect.gen(function* () {
       // A binding's constructor reads what it bound at deploy from these.
       // Declaring a resource needs its provider only at deploy.
-      provided ??= Layer.provide(
-        layer as Layer.Layer<F["Identifier"], ConfigError, Stack | Stage>,
-        runtimeServices(),
-      );
+      provided ??= provideRuntime(layer as Implementation<F>);
       const context = yield* Layer.buildWithMemoMap(provided, memoMap, isolateScope);
-      const handler = Context.get(context, fn) as Handler<any, any, any, any>;
+      const service = Context.get(context, fn);
+      const handler: Handler<K, any, any, any> = isNodeHandler(service) ? service.handler : service;
       const args = yield* Schema.decodeUnknownEffect(fn.args)(rawArgs).pipe(Effect.orDie);
-      const value = yield* handler(args).pipe(Effect.provideContext(servicesOf(fn.kind, ctx)));
+      const lists = Context.get(context, CurrentLists);
+      const value = yield* handler(args).pipe(
+        Effect.provideContext(Context.add(services, CurrentLists, lists)),
+      );
       return fn.returns === undefined
         ? null
         : yield* Schema.encodeEffect(fn.returns)(value).pipe(Effect.orDie);
     });
 
-  const handler = async (ctx: AnyCtx, rawArgs: unknown) => {
+  const registered = register(fn, async (kind, services, rawArgs) => {
     // Bindings check this to skip their deploy-time wiring. Set here, not at
     // import: the deploying program imports this module too.
     globalThis.__ALCHEMY_RUNTIME__ = true;
-    const configured = program(ctx, rawArgs).pipe(
+    const configured = program(services, rawArgs).pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, deploymentVariables),
     );
     const exit = await Effect.runPromiseExit(
-      fn.kind === "action"
+      kind === "action"
         ? configured
         : configured.pipe(Effect.provideService(EffectScheduler.Scheduler, deterministic)),
     );
     if (Exit.isSuccess(exit)) return exit.value;
     // Convex learns of a failure only by a throw: this is the boundary.
     throw await Effect.runPromise(toThrown(fn, exit.cause));
-  };
-
-  const registered = register(
-    fn.kind,
-    fn.internal,
-  )({
-    args: fields(fn.args),
-    ...(fn.returns === undefined ? {} : { returns: validator(fn.returns) }),
-    handler,
-  } as never) as unknown as Served<F>;
+  });
   if (options !== undefined) {
     Object.defineProperty(registered, FunctionSource, { value: { ...options, fn, layer } });
   }

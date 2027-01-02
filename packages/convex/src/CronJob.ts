@@ -10,10 +10,10 @@ import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
-import type { Args, FunctionDeclaration } from "./Function.ts";
+import type { CallArgs, FunctionDeclaration } from "./Function.ts";
 
 /**
- * One entry of `crons` of `Convex.Functions`: a function that Convex runs on
+ * One entry of `crons` of `Convex.Server`: a function that Convex runs on
  * a schedule. Its name is unique within the app or component that runs it.
  */
 export interface CronJob<Path extends string = string> {
@@ -26,10 +26,6 @@ export interface CronJob<Path extends string = string> {
   /** The arguments, as the declaration's schema decodes them. */
   readonly args: unknown;
 }
-
-/** The arguments of a job: none when every argument of the function is optional. */
-type CronJobArgs<F extends FunctionDeclaration> =
-  {} extends Args<F> ? [args?: Args<F>] : [args: Args<F>];
 
 /**
  * A function that Convex runs on a schedule. A `Duration` is an interval of
@@ -47,7 +43,7 @@ export const cronJob = <F extends FunctionDeclaration<"mutation" | "action">>(
   name: string,
   schedule: Duration.Duration | Cron.Cron,
   fn: F,
-  ...args: CronJobArgs<F>
+  ...args: CallArgs<F>
 ): CronJob<F["path"]> => ({ name, schedule, function: fn, args: args[0] ?? {} });
 
 /**

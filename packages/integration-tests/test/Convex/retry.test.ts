@@ -71,7 +71,9 @@ test.provider(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const src = path.join(import.meta.dirname, "../../../convex/src");
-      const files = (yield* fs.readDirectory(src)).filter((file) => file.endsWith(".ts"));
+      const files = (yield* fs.readDirectory(src, { recursive: true })).filter((file) =>
+        file.endsWith(".ts"),
+      );
       const raw: string[] = [];
       let total = 0;
       for (const file of files) {
@@ -84,7 +86,7 @@ test.provider(
       }
       expect(raw).toEqual([]);
       // Project, Deployment, DeployKey, PreviewDeployKey, CustomDomain, LogStream, UsageLimit,
-      // and the push key Functions makes.
+      // and the push key ServerPush makes.
       expect(total).toBe(8);
     }),
   { tags: ["unit", "provider:convex", "local"] },

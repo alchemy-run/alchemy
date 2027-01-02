@@ -5,11 +5,12 @@ import {
   sanitizeKey,
   unwrapRedactedMarker,
 } from "alchemy/RuntimeContext";
-import type { GenericActionCtx } from "convex/server";
+import type { GenericActionCtx, GenericDataModel } from "convex/server";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import {
+  ActionCtx,
   Auth,
   MutationRunner,
   QueryRunner,
@@ -35,7 +36,7 @@ const deploymentEnvironment = ConfigProvider.make((path) => {
 /**
  * `Config` over the deployment's environment variables:
  * `Config.String("API_URL")` reads `API_URL`, with a value
- * `Convex.Functions` bound from a constructor's `Config` unwrapped.
+ * `Convex.Server` bound from a constructor's `Config` unwrapped.
  */
 export const deploymentVariables = ConfigProvider.make((path) =>
   deploymentEnvironment
@@ -50,12 +51,12 @@ export const deploymentVariables = ConfigProvider.make((path) =>
 );
 
 /**
- * What Alchemy bindings read at runtime: the variables `Convex.Functions`
+ * What Alchemy bindings read at runtime: the variables `Convex.Server`
  * set on the deployment when it ran the constructors at deploy.
  */
 export const runtimeContext: BaseRuntimeContext = {
-  Type: "Convex.Functions",
-  id: "Convex.Functions",
+  Type: "Convex.Server",
+  id: "Convex.Server",
   env: {},
   get: <T>(key: string) => readEnvValue<T>(key, deploymentEnvironment),
   // `yield* output` sets, then gets. The value was set at deploy, so setting
@@ -64,8 +65,11 @@ export const runtimeContext: BaseRuntimeContext = {
 };
 
 /** HTTP actions and ordinary actions run with the same Convex services. */
-export const actionServices = (ctx: GenericActionCtx<any>): Context.Context<ServicesOf<"action">> =>
+export const actionServices = (
+  ctx: GenericActionCtx<GenericDataModel>,
+): Context.Context<ServicesOf<"action">> =>
   Context.make(Auth, ctx.auth).pipe(
+    Context.add(ActionCtx, ctx),
     Context.add(Scheduler, ctx.scheduler),
     Context.add(Runner, {
       runQuery: (reference, args) => ctx.runQuery(reference, args),

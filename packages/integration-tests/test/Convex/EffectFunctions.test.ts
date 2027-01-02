@@ -19,10 +19,11 @@ const Stack = Alchemy.Stack(
   { providers, state: Alchemy.localState() },
   Effect.gen(function* () {
     const deployment = yield* EffectDeployment;
-    yield* Convex.Functions("EffectFunctions", {
-      deployment,
+    yield* Convex.Server.fromDirectory("EffectFunctions", {
       rootDir: EFFECT_FIXTURE_DIR,
       env: { MESSAGE_PREFIX: "> " },
+    }).deploy({
+      deployment,
     });
     const worker = yield* ConvexEffectWorker;
     return { url: worker.url.as<string>() };

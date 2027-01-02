@@ -18,11 +18,17 @@ import type {
 } from "../../Component.ts";
 import { type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionKind } from "../../Function.ts";
-import type { ServedHttp } from "../../Http.ts";
-import { type FunctionEntry, FunctionSource, type ServedFunction } from "../../Serve.ts";
-import { schema as schemaOf, type SchemaInput } from "../../Table.ts";
+import type { HttpSource } from "../../Http.ts";
+import {
+  type FunctionEntry,
+  FunctionSource,
+  isServedFunction,
+  type ServedFunction,
+} from "../../Serve.ts";
+import { schema as schemaOf } from "../../Table.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import type { BuildOptions } from "../bundle/projectConfig.ts";
+import { tableNames } from "../server/lists.ts";
 import { type GlueModule, IDENTIFIER, isModuleName, RESERVED_MODULES, splitPath } from "./glue.ts";
 
 /** The source file and the export of a served function or HTTP router. */
@@ -102,7 +108,7 @@ type DescribePart = (
   component?: string,
 ) => Effect.Effect<PartSpec, InvalidConvexProject, FileSystem.FileSystem | Path.Path>;
 
-/** The app as `Convex.Functions` gets it. */
+/** The app as `Convex.Server` gets it. */
 export interface AppInput extends PartInput, BuildOptions {
   /** The auth config, whose values can still be outputs of other resources. Only its presence is read here. */
   readonly auth?: unknown;
@@ -126,20 +132,17 @@ const exportedSchema = (definition: object): string => {
   return exported;
 };
 
-const tableNames = (schema: SchemaInput): ReadonlyArray<string> =>
-  "tables" in schema ? Object.keys(schema.tables) : schema.map((table) => table.name);
-
 /** The variables that `components` read from the app or component that mounts them. */
 const variablesFor = (components: ReadonlyArray<ComponentSpec> = []): ReadonlyArray<string> =>
   [...new Set(components.flatMap(({ env }) => Object.values(env ?? {})))].sort();
 
 /**
  * Check paths and implementations, locate their exports, and keep only plain
- * data in state. `boundTo` names the variables that a function's Layer read at deploy.
+ * data in state. `boundTo` names the variables a handler Layer read at deploy.
  */
 export const describeModules = Effect.fn(function* (
   app: AppInput,
-  boundTo: (served: ServedFunction) => ReadonlyArray<string> = () => [],
+  boundTo: (served: ServedFunction | HttpSource) => ReadonlyArray<string> = () => [],
 ) {
   const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
   if (
@@ -188,7 +191,7 @@ export const describeModules = Effect.fn(function* (
     main: string,
     label: string,
     node: boolean,
-    target: ServedFunction | ServedHttp,
+    target: ServedFunction | HttpSource,
   ) {
     const entry = yield* source(main, label);
     const { real } = entry;
@@ -200,6 +203,13 @@ export const describeModules = Effect.fn(function* (
       );
     }
     placed.set(real, { label, node });
+    // A module that Alchemy generated names its export: importing it would make a second copy of the app.
+    const named = isServedFunction(target)
+      ? target[FunctionSource].exportName
+      : "exportName" in target
+        ? target.exportName
+        : undefined;
+    if (named !== undefined) return { main: real, name: named };
     if (!entry.names) {
       const exports: Readonly<Record<string, unknown>> = yield* Effect.tryPromise({
         try: () => import(entry.url.href),
@@ -286,10 +296,12 @@ export const describeModules = Effect.fn(function* (
         );
       }
       const group = groups.get(module) ?? { module, node, functions: [] };
-      if (group.node !== node) {
+      const [other] = group.functions;
+      if (other !== undefined && group.node !== node) {
+        const [inNode, inDefault] = node ? [fn, other] : [other, fn];
         return yield* invalid(
           main,
-          `Functions in ${label} must use the same runtime. Move "${fn.path}" to another module path.`,
+          `"${inNode.path}" runs in Node.js and "${inDefault.path}" runs in Convex's default runtime. Convex runs all functions with the same prefix, here "${module}:", in one runtime. Give the Node.js action another prefix, such as "${module}Node:${splitPath(inNode.path).name}".`,
         );
       }
       const where = yield* place(main, `function "${fn.path}"${owner}`, node, served);
@@ -420,7 +432,11 @@ export const describeModules = Effect.fn(function* (
         }
         const part = yield* describePart(input, mount);
         // Its own variables, and the ones that it hands to the components inside it.
-        const passed = [...input.functions.flatMap(boundTo), ...variablesFor(part.components)];
+        const passed = [
+          ...input.functions.flatMap(boundTo),
+          ...(input.http ? boundTo(input.http) : []),
+          ...variablesFor(part.components),
+        ];
         const env = {
           ...Object.fromEntries(passed.map((variable) => [variable, variable])),
           ...input.env,

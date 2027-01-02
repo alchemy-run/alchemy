@@ -5,14 +5,13 @@ import * as Effect from "effect/Effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { AddMessage, ListMessages } from "./messages.ts";
 
 const Body = Schema.Struct({ body: Schema.String });
 
-const Routes = Layer.mergeAll(
-  HttpRouter.add(
+export const Routes = [
+  HttpRouter.route(
     "GET",
     "/channels/:channel/messages",
     Effect.gen(function* () {
@@ -21,7 +20,7 @@ const Routes = Layer.mergeAll(
       return yield* HttpServerResponse.json(messages.map((message) => message.body));
     }),
   ),
-  HttpRouter.add(
+  HttpRouter.route(
     "POST",
     "/channels/:channel/messages",
     Effect.gen(function* () {
@@ -32,6 +31,6 @@ const Routes = Layer.mergeAll(
       return yield* HttpServerResponse.json({ id }, { status: 201 });
     }),
   ),
-);
+];
 
 export const AppHttp = Convex.http({ main: import.meta.url }, Routes);

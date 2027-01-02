@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { type Codec, Reader, Writer } from "./Function.ts";
+import { requireListed } from "./internal/server/lists.ts";
 import { exact, Id, validator, type ValidatorOf } from "./Value.ts";
 
 type ObjectSchema = Schema.Struct<Schema.Struct.Fields> &
@@ -238,10 +239,17 @@ export function Table(
         ),
       ),
     );
+  const listed = requireListed("schema", name);
   const read = <A>(use: (db: Reader["Service"]) => Promise<A>) =>
-    Reader.use((db) => Effect.promise(() => use(db)));
+    Effect.andThen(
+      listed,
+      Reader.use((db) => Effect.promise(() => use(db))),
+    );
   const write = <A>(use: (db: Writer["Service"]) => Promise<A>) =>
-    Writer.use((db) => Effect.promise(() => use(db)));
+    Effect.andThen(
+      listed,
+      Writer.use((db) => Effect.promise(() => use(db))),
+    );
 
   const query = (build?: (q: QueryInitializer<any>) => ConvexQuery<any> | OrderedQuery<any>) => {
     const make = (db: Reader["Service"]) => {
@@ -279,7 +287,10 @@ export function Table(
     Id: id,
     Document: DocumentSchema,
     normalizeId: (value) =>
-      Reader.useSync((db) => Option.fromNullishOr(db.normalizeId(name, value))),
+      Effect.andThen(
+        listed,
+        Reader.useSync((db) => Option.fromNullishOr(db.normalizeId(name, value))),
+      ),
     get: (documentId) =>
       read((db) => db.get(name, documentId)).pipe(
         Effect.flatMap((document) =>

@@ -376,6 +376,32 @@ layer(PlatformServices)("convex bundle rules", (it) => {
   );
 
   it.effect(
+    "a served file that imports the package root fails and names the import to use",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* project({
+          "notes.ts": 'import * as Convex from "@alchemy.run/convex"; export const list = Convex;',
+        });
+        const main = (yield* Path.Path).join(root, "notes.ts");
+        const error = yield* buildPushRequest({
+          spec: {
+            modules: [
+              {
+                module: "notes",
+                node: false,
+                functions: [{ path: "notes:list", name: "list", kind: "query", main }],
+              },
+            ],
+          },
+        }).pipe(Effect.flip);
+        expect(error._tag).toBe("BundleError");
+        expect(error.message).toContain("notes.ts:1:");
+        expect(error.message).toContain('Import "@alchemy.run/convex/Server" there');
+      }),
+    { tags },
+  );
+
+  it.effect(
     "convex.json gives the options, and the CLI's defaults when it is absent",
     () =>
       Effect.gen(function* () {

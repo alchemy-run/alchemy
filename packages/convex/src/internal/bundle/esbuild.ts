@@ -63,6 +63,23 @@ const generatedFiles = (texts: ReadonlyMap<string, string>, path: Path.Path): Pl
   },
 });
 
+/**
+ * esbuild reads the whole package root before it removes unused code, and
+ * stops at the Node.js imports of the deploy code. Report the cause instead.
+ */
+const packageRootPlugin: Plugin = {
+  name: "convex-package-root",
+  setup(build) {
+    build.onResolve({ filter: /^@alchemy\.run\/convex$/ }, () => ({
+      errors: [
+        {
+          text: 'A file in `convex/`, or one that `Convex.serve` or `Convex.http` names as `main`, cannot import "@alchemy.run/convex". Import "@alchemy.run/convex/Server" there and in the modules it imports.',
+        },
+      ],
+    }));
+  },
+};
+
 /** Convex resolves component imports to deployment addresses instead of inlining them. */
 const components = (register: (file: string) => string, mounts: Options["mounts"]): Plugin => ({
   name: "convex-components",
@@ -157,7 +174,7 @@ export const bundle = Effect.fn(function* (input: Options) {
   if (input.generated?.size) plugins.push(generatedFiles(input.generated, path));
   if (component) plugins.push(components(component, input.mounts));
   else {
-    if (isolate) plugins.push(asyncHooksShimPlugin);
+    if (isolate) plugins.push(asyncHooksShimPlugin, packageRootPlugin);
     plugins.push(serverOnlyPlugin);
     if (externals) plugins.push(externalPackagesPlugin(run, externals.allowed, externals.imported));
     plugins.push(wasmPlugin(run, path));

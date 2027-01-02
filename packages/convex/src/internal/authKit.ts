@@ -68,7 +68,7 @@ export const setUpAuthKit = Effect.fn(function* (
   const apiKey = variable("WORKOS_API_KEY");
   if (!apiKey || !variable("WORKOS_CLIENT_ID")) {
     return yield* failed(
-      "AuthKit needs WORKOS_CLIENT_ID and WORKOS_API_KEY. Set both in `env` of Convex.Functions.",
+      "AuthKit needs WORKOS_CLIENT_ID and WORKOS_API_KEY. Set both in `env` of Convex.Server.",
     );
   }
   // An address can hold the key, as `convex deploy` allows, so no message shows it.
