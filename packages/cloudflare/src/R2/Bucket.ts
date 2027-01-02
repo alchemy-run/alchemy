@@ -14,6 +14,7 @@ import { localAccountId } from "../LocalAccount.ts";
 import { generateLocalId } from "../LocalRuntime.ts";
 import type * as Cloudflare from "../Providers.ts";
 import * as Zone from "../Zone/index.ts";
+import { ignoreMissingKeys } from "./BucketHttp.ts";
 import { abortMultipartUploads } from "./internal/MultipartUploads.ts";
 
 export class BucketOperationFailed extends Data.TaggedError("BucketOperationFailed")<{
@@ -758,12 +759,14 @@ export const ProviderLive = () =>
             ),
             Stream.map((o) => o.key),
             Stream.runForEachArray((chunk) =>
-              r2.bulkDeleteObjects({
-                accountId,
-                bucketName,
-                jurisdiction,
-                body: [...chunk],
-              }),
+              r2
+                .bulkDeleteObjects({
+                  accountId,
+                  bucketName,
+                  jurisdiction,
+                  body: [...chunk],
+                })
+                .pipe(ignoreMissingKeys),
             ),
             Effect.catchTag("NoSuchBucket", () => Effect.void),
           );
