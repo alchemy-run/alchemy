@@ -10,6 +10,9 @@ import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
+const toTagRecord = (tags: ReadonlyArray<ec2.Tag> | undefined): Record<string, string> =>
+  Object.fromEntries((tags ?? []).map((tag) => [tag.Key ?? "", tag.Value ?? ""]));
+
 // `list()` enumerates every launch template in the account/region via the
 // paginated `ec2.describeLaunchTemplates` op. Deploy a real launch template,
 // resolve the provider from context via the typed `findProvider`, call
@@ -57,6 +60,25 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:autoscaling", "provider:aws:ec2", "live"] },
 );
 
+// Read the instance tags of the default version, keeping the raw count so
+// duplicate tag entries are detected regardless of order.
+const observeInstanceTags = (launchTemplateId: string) =>
+  ec2
+    .describeLaunchTemplateVersions({
+      LaunchTemplateId: launchTemplateId,
+      Versions: ["$Default"],
+    })
+    .pipe(
+      Effect.map((response) => {
+        const tags = (
+          response.LaunchTemplateVersions?.[0]?.LaunchTemplateData?.TagSpecifications ?? []
+        )
+          .filter((spec) => spec.ResourceType === "instance")
+          .flatMap((spec) => spec.Tags ?? []);
+        return { tagsRecord: toTagRecord(tags), count: tags.length };
+      }),
+    );
+
 // Metadata options land in the template data; a change publishes a new
 // default version carrying the new options.
 test.provider(
@@ -87,6 +109,16 @@ test.provider(
           );
 
       const first = yield* stack.deploy(program(1));
+      const expectedInstanceTags = {
+        tagsRecord: {
+          "alchemy::stack": stack.name,
+          "alchemy::stage": stack.stage,
+          "alchemy::id": "MetadataLaunchTemplate",
+        },
+        count: 3,
+      };
+      expect(first.defaultVersionNumber).toBe(1);
+      expect(yield* observeInstanceTags(first.launchTemplateId)).toEqual(expectedInstanceTags);
       expect(yield* observeMetadata(first.launchTemplateId)).toMatchObject({
         HttpTokens: "required",
         HttpPutResponseHopLimit: 1,
@@ -95,6 +127,8 @@ test.provider(
       const second = yield* stack.deploy(program(2));
       expect(second.launchTemplateId).toBe(first.launchTemplateId);
       expect(second.defaultVersionNumber).toBeGreaterThan(first.defaultVersionNumber);
+      expect(second.defaultVersionNumber).toBe(2);
+      expect(yield* observeInstanceTags(second.launchTemplateId)).toEqual(expectedInstanceTags);
       expect(yield* observeMetadata(second.launchTemplateId)).toMatchObject({
         HttpTokens: "required",
         HttpPutResponseHopLimit: 2,
@@ -129,5 +163,97 @@ test.provider(
   {
     tags: ["provider:aws", "provider:aws:autoscaling", "provider:aws:ec2", "live"],
     timeout: 600_000,
+  },
+);
+
+// https://github.com/alchemy-run/alchemy/issues/4800
+test.provider(
+  "new template versions preserve instance tags",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const imageId = amazonLinux2023();
+      const program = (httpPutResponseHopLimit: number) =>
+        Effect.gen(function* () {
+          const tagged = yield* LaunchTemplate("InstanceTagsLaunchTemplate", {
+            imageId,
+            instanceType: "t3.micro",
+            metadataOptions: { httpTokens: "required", httpPutResponseHopLimit },
+            tags: { team: "web" },
+          });
+          const empty = yield* LaunchTemplate("EmptyInstanceTagsLaunchTemplate", {
+            imageId,
+            instanceType: "t3.micro",
+            metadataOptions: { httpTokens: "required", httpPutResponseHopLimit },
+            tags: {},
+          });
+          return { tagged, empty };
+        });
+
+      const expected = {
+        tagged: {
+          "alchemy::stack": stack.name,
+          "alchemy::stage": stack.stage,
+          "alchemy::id": "InstanceTagsLaunchTemplate",
+          team: "web",
+        },
+        empty: {
+          "alchemy::stack": stack.name,
+          "alchemy::stage": stack.stage,
+          "alchemy::id": "EmptyInstanceTagsLaunchTemplate",
+        },
+      };
+
+      const first = yield* stack.deploy(program(1));
+      const verify = Effect.fn(function* (result: typeof first, version: number) {
+        for (const key of ["tagged", "empty"] as const) {
+          const template = result[key];
+          const expectedTags: Record<string, string> = expected[key];
+          expect(template.launchTemplateId).toBe(first[key].launchTemplateId);
+          expect(template.defaultVersionNumber).toBe(version);
+
+          const live = (yield* ec2.describeLaunchTemplates({
+            LaunchTemplateIds: [template.launchTemplateId],
+          })).LaunchTemplates?.[0];
+          expect(live?.DefaultVersionNumber).toBe(version);
+          expect(toTagRecord(live?.Tags)).toEqual(expectedTags);
+          expect(live?.Tags?.length).toBe(Object.keys(expectedTags).length);
+
+          const defaultVersion = (yield* ec2.describeLaunchTemplateVersions({
+            LaunchTemplateId: template.launchTemplateId,
+            Versions: ["$Default"],
+          })).LaunchTemplateVersions?.[0];
+          expect(defaultVersion?.VersionNumber).toBe(version);
+          expect(defaultVersion?.LaunchTemplateData?.MetadataOptions).toMatchObject({
+            HttpTokens: "required",
+            HttpPutResponseHopLimit: version,
+          });
+
+          expect(yield* observeInstanceTags(template.launchTemplateId)).toEqual({
+            tagsRecord: expectedTags,
+            count: Object.keys(expectedTags).length,
+          });
+        }
+      });
+
+      yield* verify(first, 1);
+      const second = yield* stack.deploy(program(2));
+      yield* verify(second, 2);
+
+      yield* stack.destroy();
+      for (const template of [second.tagged, second.empty]) {
+        const remaining = yield* ec2
+          .describeLaunchTemplates({ LaunchTemplateIds: [template.launchTemplateId] })
+          .pipe(
+            Effect.map((response) => (response.LaunchTemplates ?? []).length),
+            Effect.catchTag("InvalidLaunchTemplateId.NotFound", () => Effect.succeed(0)),
+          );
+        expect(remaining).toBe(0);
+      }
+    }).pipe(Effect.ensuring(Effect.orDie(stack.destroy()))),
+  {
+    tags: ["provider:aws", "provider:aws:autoscaling", "provider:aws:ec2", "live"],
+    timeout: 120_000,
   },
 );
