@@ -4,12 +4,15 @@ import { InMemory, make as makeInMemory } from "@alchemy.run/domain/InMemory";
 import { Internals } from "@alchemy.run/domain/Model";
 import { Story } from "@alchemy.run/domain/Story";
 import { describe, expect, it } from "@alchemy.run/test";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { Activity } from "effect/workflow";
 import { simHost } from "./sim-host.ts";
@@ -413,6 +416,70 @@ describe(
     });
   },
 );
+
+describe("Domain schedule, when its layer closes", { tags: ["unit", "local"] }, () => {
+  // One platform on the TestClock, whose layer can be built more than once.
+  const onTestClock = Effect.gen(function* () {
+    const clock = yield* TestClock.testClockWith(Effect.succeed);
+    const platform = makeInMemory({ now: () => clock.currentTimeMillisUnsafe() });
+    const live = Holds.layer(HoldDeadlineLive).pipe(Layer.provide(platform.layer));
+    const build = Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const services = yield* Layer.buildWithScope(live, scope);
+      return { holds: Context.get(services, Hold), close: Scope.close(scope, Exit.void) };
+    });
+    const asleep = Effect.gen(function* () {
+      for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow;
+      return clock.stateUnsafe().sleeps.length;
+    });
+    return { asleep, build, commits: platform.control.commits };
+  });
+  const expire = new ExpireHold({ id: "h-20" });
+
+  it.effect("closing the layer leaves no sleep behind", () =>
+    Effect.gen(function* () {
+      const { asleep, build, commits } = yield* onTestClock;
+      const app = yield* build;
+      yield* app.holds.schedule(expire, { after: "1 hour" });
+      expect(yield* asleep).toBe(1);
+      yield* app.close;
+      expect(yield* asleep).toBe(0);
+      yield* TestClock.adjust("2 hours");
+      expect(commits).toHaveLength(0);
+    }),
+  );
+
+  it.effect("the timer goes on while another build of the layer is open", () =>
+    Effect.gen(function* () {
+      const { asleep, build, commits } = yield* onTestClock;
+      const first = yield* build;
+      yield* first.holds.schedule(expire, { after: "1 hour" });
+      const second = yield* build;
+      yield* first.close;
+      expect(yield* asleep).toBe(1);
+      yield* TestClock.adjust("1 hour");
+      yield* asleep;
+      expect(commits).toHaveLength(1);
+      yield* second.close;
+    }),
+  );
+
+  it.effect("building the layer again waits for the timer again", () =>
+    Effect.gen(function* () {
+      const { asleep, build, commits } = yield* onTestClock;
+      const before = yield* build;
+      yield* before.holds.schedule(expire, { after: "1 hour" });
+      expect(yield* asleep).toBe(1);
+      yield* before.close;
+      const after = yield* build;
+      expect(yield* asleep).toBe(1);
+      yield* TestClock.adjust("1 hour");
+      yield* asleep;
+      expect(commits).toHaveLength(1);
+      yield* after.close;
+    }),
+  );
+});
 
 describe("Domain schedule, armed again under the same id", { tags: ["unit", "local"] }, () => {
   it.effect("a timer that fired as a no-op fires again once armed again", () =>

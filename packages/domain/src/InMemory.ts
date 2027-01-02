@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scheduler from "effect/Scheduler";
 import * as Semaphore from "effect/Semaphore";
@@ -402,6 +403,11 @@ export const make = (
   const commits: Array<{ aggregate: string; id: string; index: number }> = [];
   // Scheduled commands by `aggregate/id/commandId`, so rescheduling replaces.
   const timers = new Map<string, Timer>();
+  // How many builds of `layer` are open, and the fibers asleep until a timer
+  // is due. With none open nothing sleeps: the timers stay, as storage does,
+  // and the next build (a redeploy) waits for them again.
+  let builds = 0;
+  const asleep = new Set<Fiber.Fiber<unknown, unknown>>();
   /** Fire every timer that is due on the platform's clock; each removes itself. */
   const fireDue: Effect.Effect<void> = Effect.suspend(() => {
     const due = [...timers.values()].filter((timer) => timer.at <= now());
@@ -554,18 +560,41 @@ export const make = (
         ),
       };
       timers.set(key, armed);
-      if (options.manual) return Effect.void;
+      return waitFor(key, armed);
+    });
+
+  /** Fire `armed` in real time once it is due, while a build of `layer` is open. */
+  const waitFor = (key: string, armed: Timer): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      if (options.manual || builds === 0) return Effect.void;
       // The sleep can end before the platform's clock reaches `at` (Node
       // rounds and coalesces timers, and `now` may be a different clock), so
       // each wake sleeps again for what is left until this timer is due,
       // fired, cancelled or replaced.
       const wait: Effect.Effect<void> = Effect.suspend(() => {
-        if (timers.get(key) !== armed) return Effect.void;
-        const left = at - now();
-        return left > 0 ? Effect.sleep(left).pipe(Effect.andThen(wait)) : fireDue;
+        if (builds === 0 || timers.get(key) !== armed) return Effect.void;
+        const left = armed.at - now();
+        return left > 0 ? sleep(left).pipe(Effect.andThen(wait)) : fireDue;
       });
       return Effect.forkDetach(wait).pipe(Effect.asVoid);
     });
+
+  /** Sleep as one of `asleep`, so closing the last build stops the sleep, but never a timer that is firing. */
+  const sleep = (millis: number) =>
+    Effect.withFiber((fiber) => {
+      asleep.add(fiber);
+      return Effect.sleep(millis).pipe(Effect.ensuring(Effect.sync(() => asleep.delete(fiber))));
+    });
+
+  /** Hold the platform open for a build of `layer`: its timers sleep until the last build closes. */
+  const opened = Effect.acquireRelease(
+    Effect.suspend(() =>
+      builds++ === 0
+        ? Effect.forEach([...timers], ([key, armed]) => waitFor(key, armed), { discard: true })
+        : Effect.void,
+    ),
+    () => Effect.suspend(() => (--builds === 0 ? Fiber.interruptAll([...asleep]) : Effect.void)),
+  );
 
   const workflows = InMemoryWorkflows.make({
     now,
@@ -2278,7 +2307,7 @@ export const make = (
 
   return {
     layer: Layer.mergeAll(
-      Layer.succeed(Platform, platform),
+      opened.pipe(Effect.as(platform), Layer.effect(Platform)),
       Layer.succeed(WorkflowEngine.WorkflowEngine, workflows),
       SecureRandom.layerWebCrypto,
     ),
