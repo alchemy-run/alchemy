@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import { Basket } from "./fixtures/Basket.aggregate.ts";
 import { Label } from "./fixtures/Label.aggregate.ts";
 import { Locker } from "./fixtures/Locker.aggregate.ts";
+import { Quiver } from "./fixtures/Quiver.aggregate.ts";
 import { Quota } from "./fixtures/Quota.aggregate.ts";
 import { Sheet } from "./fixtures/Sheet.aggregate.ts";
 import { Stack } from "./fixtures/Stack.aggregate.ts";
@@ -233,6 +234,20 @@ it.effect(
       expect(Object.values(sealed).every((verdict) => verdict._tag === "Proved")).toBe(true);
       // Every command that can run was read: none stopped at code the prover has no model for.
       expect(report.commands.every((command) => command.schema._tag === "Proved")).toBe(true);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "an array's method hands its function the array, so a rule that reads it as missing is broken",
+  () =>
+    Effect.gen(function* () {
+      expect(Quiver.definition.invariants?.NotSeven({ count: 7 })).toBe(false);
+      const report = yield* Prove.report(Quiver, source("Quiver"));
+      expect(verdictsOf(report, "NotSeven").Nock).toMatchObject({
+        _tag: "Violated",
+        counterexample: { after: { count: 7 } },
+      });
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

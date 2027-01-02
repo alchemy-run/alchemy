@@ -1120,6 +1120,7 @@ const base: ReadonlyArray<Group> = [
       `items.at(-1) ?? "none"`,
       `[...items, a]`,
       `items.map((n, i) => n * 2 + i)`,
+      `[items.map((n, i, all) => all === items), items.some((n, i, all) => all !== items), Array.map(items, (...given) => given[2] === items), items.map((n, i, all) => all.length - i)]`,
       `items.filter((n) => n > a)`,
       `items.flatMap((n) => [n, n + a])`,
       `items.find((n) => n > a) ?? "none"`,
@@ -2445,6 +2446,8 @@ const collections: ReadonlyArray<Group> = [
       plain(`Chunk.empty()`),
       `Chunk.every(chunk, (n) => n > a)`,
       `Chunk.some(chunk, (n) => n > a)`,
+      // Unlike the array's own methods, these hand their function no array.
+      `[Chunk.toArray(Chunk.map(chunk, (...given) => given.length)), Chunk.some(chunk, (...given) => given.length > 2), Chunk.every(chunk, (...given) => given.length < 3)]`,
       plain(`Chunk.filter(chunk, (n) => n > a)`),
       plain(`Chunk.filterMap(chunk, halved)`),
       `Chunk.findFirst(chunk, (n) => n > a)`,
@@ -2521,6 +2524,9 @@ const collections: ReadonlyArray<Group> = [
       listed(`Iterable.makeBy((i) => i * a, { length: 2 })`),
       listed(`Iterable.makeBy((i) => i + a, { length: 0 })`),
       listed(`Iterable.map(items, (n, i) => n + i)`),
+      // Unlike the array's own methods, these hand their function no array.
+      listed(`Iterable.map(items, (...given) => given.length)`),
+      `Iterable.some(items, (...given) => given.length > 2)`,
       listed(`Iterable.of(a)`),
       listed(`Iterable.range(1, 3)`),
       `Iterable.reduce(items, a, (total, n) => total - n)`,
@@ -2597,6 +2603,17 @@ const syntax: ReadonlyArray<Group> = [
       `[a, ...[b, 3]].with(0, 1)`,
       `[a, b, 1].reduceRight((total, n) => total - n)`,
       `[a, b].reduceRight((total, n, index) => total + n * index, 0)`,
+      // An array's method hands its function the array, after the item and its place.
+      `[[a, b].map((item, index, array) => array.length + index), [a, b].flatMap((item, _, array) => [item, array.length])]`,
+      `[[a].some((_, index, array) => array === undefined), [a, b].every((_, index, array) => array.length === 2)]`,
+      `[a, b].filter((item, index, array) => array[index] === item && array.indexOf(item) === index)`,
+      `[[a, b].find((_, index, array) => index === array.length - 1), [a, b].findIndex((_, index, array) => index === array.length - 1), [a, b].findLast((_, index, array) => array.length > index), [a, b].findLastIndex((_, index, array) => array.length > 5)]`,
+      `[[a, b].reduce((total, item, index, array) => total + item * array.length, 0), [a, b, 1].reduce((total, item, index, array) => total + array.length), [a, b].reduceRight((total, item, index, array) => total + array.length, 0), [a, b, 1].reduceRight((total, item, index, array) => total - array.length)]`,
+      `(() => { let total = 0; [a, b].forEach((item, index, array) => { total += array.length * index; }); return total; })()`,
+      // effect's `Array.map`, `some` and `every` call the array's own method, which hands it the array.
+      `[Array.map([a, b], (...given) => given.length), Array.some([a], (...given) => given.length === 3), Array.every([a, b], (...given) => given[2].length === 2)]`,
+      // effect's `Array.filter`, `flatMap` and `reduce` call it with what they name, and no array.
+      `[Array.filter([a, b], (...given) => given.length === 2), Array.flatMap([a, b], (...given) => [given.length]), Array.reduce([a, b], 0, (...given) => given.length)]`,
       `Object.assign({ x: a }, { y: b }, { x: 1 })`,
       `Object.fromEntries([["x", a], ["y", b]])`,
       `[Object.hasOwn({ x: a }, "x"), Object.hasOwn({ x: a }, "y")]`,
