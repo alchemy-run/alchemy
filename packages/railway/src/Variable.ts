@@ -195,12 +195,10 @@ const VariableResource = Resource<Variable>("Railway.Variable");
  *
  * ### Variable references
  * `value` may be a `Railway.ref(resource, key)` template instead of a
- * plaintext secret. Upsert stores `${{LogicalName.KEY}}` (or
+ * plaintext secret. Upsert stores `${{ServiceName.KEY}}` (or
  * `${{shared.NAME}}`) — not a resolved URI. Railway interpolates it.
- * Next to {@link ConnectPostgres}: use `ConnectPostgres` for a typed
- * client inside an Effect-native Service; use `Railway.ref` when you
- * want Railway's own `${{Db.DATABASE_URL}}` interpolation (IaC
- * `db.env.DATABASE_URL`).
+ * Use {@link ConnectPostgres} to read the connection string inside an
+ * Effect-native Service. Use `Railway.ref` for Railway's own interpolation.
  *
  * **Example:** Reference Postgres DATABASE_URL
  * ```typescript
