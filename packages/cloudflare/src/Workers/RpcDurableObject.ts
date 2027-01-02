@@ -27,7 +27,21 @@ import { DurableObjectState } from "./DurableObjectState.ts";
 import { bindEffectRpc } from "./Rpc.ts";
 import type { Worker as WorkerService } from "./Worker.ts";
 
-export interface RpcDurableObjectProps<Rpcs extends Rpc.Any> {
+/**
+ * Props of an `RpcDurableObject` declaration: the RPC
+ * {@link RpcDurableObjectProps.schema} plus the same class props the class
+ * and inline forms of {@link DurableObject} accept (`className`,
+ * `renamedFrom`, `transferredFrom`, `errors`).
+ *
+ * Set {@link DurableObjectProps.transferredFrom} on the new host to move the
+ * class, with its stored objects, from the Worker that hosted it before, and
+ * {@link DurableObjectProps.renamedFrom} to take over a class this Worker
+ * hosted under another name.
+ */
+export interface RpcDurableObjectProps<Rpcs extends Rpc.Any> extends Pick<
+  DurableObjectProps,
+  "className" | "renamedFrom" | "transferredFrom" | "errors"
+> {
   /** The RPC schema shared by the Durable Object and its clients. */
   readonly schema: RpcGroup.RpcGroup<Rpcs>;
 }
@@ -181,7 +195,11 @@ export interface RpcDurableObjectClass extends Effect.Effect<
       new (_: never): {};
     };
   };
-  /** Descriptor-only form, for `worker.bind` declarations */
+  /**
+   * Descriptor-only form, for `worker.bind` declarations. Accepts the same
+   * binding props as {@link DurableObject}, including `transferredFrom` and
+   * `renamedFrom`, and forwards them to the descriptor unchanged.
+   */
   <Rpcs extends Rpc.Any>(
     name: string,
     props: {
@@ -439,6 +457,14 @@ export interface RpcDurableObjectClass extends Effect.Effect<
  * }).pipe(Effect.scoped);
  * ```
  *
+ * ### Moving or renaming the class
+ * An `RpcDurableObject` takes the same class props as {@link DurableObject}:
+ * declare `transferredFrom` on the Worker that now hosts the class to move
+ * it, with its stored objects, from its former host, and `renamedFrom` to
+ * take over a class this Worker hosted under another name. See
+ * {@link DurableObjectProps.transferredFrom} and
+ * {@link DurableObjectProps.renamedFrom}.
+ *
  * @resource
  * @product Workers
  * @category Workers & Compute
@@ -472,11 +498,10 @@ export const RpcDurableObject: RpcDurableObjectClass = taggedFunction(
           readonly schema: RpcGroup.RpcGroup<any>;
         } & Partial<DurableObjectProps>,
       ];
-      return {
-        kind: "Cloudflare.DurableObject" as const,
-        name,
-        className: props?.className,
-      } satisfies DurableObjectLike<any>;
+      // Delegate to the plain descriptor so every binding prop
+      // (`className`, `scriptName`, `transferredFrom`, `renamedFrom`,
+      // `storage`, `containers`) is kept exactly as `DurableObject` keeps it.
+      return (DurableObject as any)(name, durableObjectProps(props));
     }
     // Bare form: `(name, { schema }, impl)`.
     const [name, props, impl] = args as [
@@ -487,6 +512,16 @@ export const RpcDurableObject: RpcDurableObjectClass = taggedFunction(
     return build(name, props, impl);
   },
 ) as any;
+
+// The `DurableObject` props carried by an `RpcDurableObject` declaration:
+// everything but the RPC `schema`, or `undefined` when there are none.
+const durableObjectProps = (
+  props: (Partial<DurableObjectProps> & { readonly schema?: unknown }) | undefined,
+): Partial<DurableObjectProps> | undefined => {
+  if (props === undefined) return undefined;
+  const { schema: _schema, ...rest } = props;
+  return Object.keys(rest).length === 0 ? undefined : rest;
+};
 
 // Wrap a raw `DurableObject` so its `getByName` returns a typed
 // Effect `RpcClient` (via `bindEffectRpc`) instead of the built-in
@@ -520,7 +555,11 @@ const build = (
   // time. No `static from`/`static make` because the impl is provided
   // eagerly here (consumers wanting cross-script binding use the
   // modular form below).
-  const underlying = (DurableObject as any)()(name, wrapImpl(impl, props));
+  // Called directly (not through the `DurableObject<Self>()` builder, which
+  // only forwards `(name, propsOrImpl)`) so the props reach the inline form
+  // `DurableObject(name, props, impl)`, shared by the inline class form and
+  // the bare form.
+  const underlying = (DurableObject as any)(name, durableObjectProps(props), wrapImpl(impl, props));
   // `underlying` is itself an Effect now, no `.asEffect()` hop required.
   const underlyingEff = underlying as Effect.Effect<DurableObjectType<any>, never, any>;
   const rpcBound = underlyingEff.pipe(
@@ -540,7 +579,7 @@ const buildModular = (name: string, props: RpcDurableObjectProps<any>) => {
   //   - `static from(scriptName | Worker)` registers a foreign-script
   //     binding on the surrounding worker and yields a fresh handle
   // We just rpc-wrap each output so consumers see a typed `getByName`.
-  const Underlying: any = (DurableObject as any)()(name);
+  const Underlying: any = (DurableObject as any)()(name, durableObjectProps(props));
   // `Underlying` is itself an Effect now, no `.asEffect()` hop required.
   const underlyingEff = Underlying as Effect.Effect<DurableObjectType<any>, never, any>;
 
