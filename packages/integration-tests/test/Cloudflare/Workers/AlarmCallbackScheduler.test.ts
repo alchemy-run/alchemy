@@ -1,7 +1,9 @@
+import type { Database } from "bun:sqlite";
 import { describe, expect, it } from "@alchemy.run/test";
 import { CallbackError } from "alchemy/Callback";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import type { AlarmCallback, AlarmRetryPolicy } from "alchemy/Workers/Workerd/AlarmCallback";
+import * as Move from "alchemy/Workers/Workerd/DurableObjectMove";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -744,8 +746,8 @@ describe(
         const fixture = yield* makeAlarmScheduler;
         const callback = yield* fixture.register("tick", (_: null) => Effect.void);
         fixture.seal();
-        // A table as releases without recurrence left it.
-        yield* callback.getStatus("a");
+        // A table as releases without recurrence left it, with a job pending.
+        yield* callback.schedule("b", { after: "1 hour", payload: null });
         fixture.db.exec("ALTER TABLE alchemy_alarm_callbacks DROP COLUMN recurrence");
         fixture.restart();
         const restarted = yield* fixture.register("tick", (_: null) => Effect.void);
@@ -756,7 +758,9 @@ describe(
         });
         expect(
           fixture.db
-            .query("SELECT recurrence IS NOT NULL AS recurring FROM alchemy_alarm_callbacks")
+            .query(
+              "SELECT recurrence IS NOT NULL AS recurring FROM alchemy_alarm_callbacks WHERE id = 'a'",
+            )
             .get(),
         ).toEqual({ recurring: 1 });
       }).pipe(Effect.provide(RuntimeContext.phantom)),
@@ -774,6 +778,206 @@ describe(
         yield* fixture.fire;
         expect(yield* callback.getStatus("a")).toBeUndefined();
         expect(fixture.alarm).toBeNull();
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
+    // SQLite gives every table and index a page of its own, 4 KB even when empty.
+    const schedulerTables = (fixture: { readonly db: Database }) =>
+      fixture.db
+        .query<{ name: string }, []>(
+          "SELECT name FROM sqlite_master WHERE name LIKE '%alchemy_%' ORDER BY name",
+        )
+        .all()
+        .map(({ name }) => name);
+
+    it.effect("stores nothing before a job is scheduled, and nothing once none is left", () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAlarmScheduler;
+        const callback = yield* fixture.register("once", () => Effect.void);
+        fixture.seal();
+        expect(yield* callback.getStatus("a")).toBeUndefined();
+        yield* callback.cancel("a");
+        expect(schedulerTables(fixture)).toEqual([]);
+
+        yield* callback.schedule("a", { after: 0, payload: null });
+        yield* callback.schedule("b", { after: "1 hour", payload: null });
+        yield* fixture.fire;
+        expect(schedulerTables(fixture)).toContain("alchemy_alarm_callbacks");
+        expect((yield* callback.getStatus("b"))?.scheduledAt).toBe(fixture.alarm!);
+
+        yield* callback.cancel("b");
+        expect(schedulerTables(fixture)).toEqual([]);
+        expect(fixture.alarm).toBeNull();
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("an object that keeps scheduling keeps its tables, until its next instance", () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAlarmScheduler;
+        const callback = yield* fixture.register("often", () => Effect.void);
+        fixture.seal();
+        for (const kept of [false, true, true]) {
+          yield* callback.schedule("a", { after: 0, payload: null });
+          yield* fixture.fire;
+          expect(schedulerTables(fixture).length > 0).toBe(kept);
+        }
+        fixture.restart();
+        fixture.seal();
+        expect(schedulerTables(fixture)).toEqual([]);
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("a handler that cancels its own job, the last one, finishes its pass", () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAlarmScheduler;
+        let ran = 0;
+        const callback: AlarmCallback<null> = yield* fixture.register("self", () =>
+          Effect.gen(function* () {
+            ran += 1;
+            yield* callback.cancel("a");
+            yield* callback.cancel("b");
+          }),
+        );
+        fixture.seal();
+        yield* callback.schedule("a", { after: 0, payload: null });
+        yield* callback.schedule("b", { after: 0, payload: null });
+        yield* fixture.fire;
+        // `b` was cancelled before the pass reached it.
+        expect(ran).toBe(1);
+        expect(fixture.alarm).toBeNull();
+        expect(schedulerTables(fixture)).toEqual([]);
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("a cursor the object has open keeps the tables, and fails nothing", () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAlarmScheduler;
+        const callback = yield* fixture.register("work", () => Effect.void);
+        fixture.seal();
+        fixture.db.exec("CREATE TABLE mine (n INTEGER); INSERT INTO mine VALUES (1), (2)");
+        yield* callback.schedule("a", { after: 0, payload: null });
+        const reading = fixture.db.prepare("SELECT n FROM mine");
+        reading.iterate().next();
+        yield* callback.cancel("a");
+        expect(yield* callback.getStatus("a")).toBeUndefined();
+        expect(schedulerTables(fixture).length).toBeGreaterThan(0);
+        reading.finalize();
+        fixture.restart();
+        fixture.seal();
+        expect(schedulerTables(fixture)).toEqual([]);
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("a job scheduled after the transaction that created the tables rolled back", () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAlarmScheduler;
+        const delivered: Array<string> = [];
+        const callback = yield* fixture.register("work", (id: string) =>
+          Effect.sync(() => void delivered.push(id)),
+        );
+        fixture.seal();
+        const rolledBack = yield* fixture.state.storage
+          .transaction(
+            Effect.gen(function* () {
+              yield* callback.schedule("a", { after: 0, payload: "a" });
+              yield* callback.schedule("b", { after: 0, payload: "b" });
+              return yield* Effect.fail("rolled back");
+            }),
+          )
+          .pipe(Effect.exit);
+        expect(Exit.isFailure(rolledBack)).toBe(true);
+        expect(schedulerTables(fixture)).toEqual([]);
+        yield* callback.schedule("c", { after: 0, payload: "c" });
+        yield* fixture.fire;
+        expect(delivered).toEqual(["c"]);
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("a job whose cancellation rolled back still runs", () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAlarmScheduler;
+        let ran = 0;
+        const callback = yield* fixture.register("work", () =>
+          Effect.sync(() => {
+            ran += 1;
+          }),
+        );
+        fixture.seal();
+        yield* callback.schedule("a", { after: 0, payload: null });
+        yield* fixture.state.storage
+          .transaction(Effect.andThen(callback.cancel("a"), Effect.fail("rolled back")))
+          .pipe(Effect.exit);
+        expect(yield* callback.getStatus("a")).toBeDefined();
+        yield* fixture.fire;
+        expect(ran).toBe(1);
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("an instance drops the empty tables an earlier release left, and no others", () =>
+      Effect.gen(function* () {
+        const left = `
+          CREATE TABLE alchemy_scheduled_events (id TEXT PRIMARY KEY, run_at INTEGER NOT NULL, repeat_ms INTEGER, payload TEXT NOT NULL);
+          CREATE INDEX idx_alchemy_scheduled_events_run_at ON alchemy_scheduled_events (run_at);
+          CREATE TABLE alchemy_alarm_callbacks (callback TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL, run_at INTEGER NOT NULL, payload TEXT NOT NULL, scheduled_at INTEGER NOT NULL DEFAULT 0, retry_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0, parked INTEGER NOT NULL DEFAULT 0, progress INTEGER NOT NULL DEFAULT -1, recurrence TEXT, PRIMARY KEY (callback, id));
+          CREATE INDEX idx_alchemy_alarm_callbacks_run_at ON alchemy_alarm_callbacks (run_at, callback, id);
+          CREATE TABLE alchemy_alarm_schema (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL);
+          INSERT INTO alchemy_alarm_schema VALUES (1, 2)`;
+        for (const [rows, kept] of [
+          ["", false],
+          [
+            "INSERT INTO alchemy_alarm_callbacks VALUES ('work', 'a', 'v', 10000, 'null', 10000, NULL, 0, 0, -1, NULL)",
+            true,
+          ],
+          ["INSERT INTO alchemy_scheduled_events VALUES ('a', 90000, NULL, 'null')", true],
+          ["UPDATE alchemy_alarm_schema SET version = 3", true],
+        ] as const) {
+          const fixture = yield* makeAlarmScheduler;
+          fixture.db.exec(left);
+          if (rows !== "") fixture.db.exec(rows);
+          yield* fixture.register("work", () => Effect.void);
+          fixture.seal();
+          expect([rows, schedulerTables(fixture).length > 0]).toEqual([rows, kept]);
+        }
+      }).pipe(Effect.scoped, Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("runs a job whose table a move writes into a running object", () =>
+      Effect.gen(function* () {
+        const source = yield* makeAlarmScheduler;
+        const from = yield* source.register("work", (_: string) => Effect.void);
+        source.seal();
+        yield* from.schedule("a", { after: "1 second", payload: "moved" });
+
+        const target = yield* makeAlarmScheduler;
+        const delivered: Array<string> = [];
+        const callback = yield* target.register("work", (payload: string) =>
+          Effect.sync(() => void delivered.push(payload)),
+        );
+        target.seal();
+        // It has looked, and found no tables.
+        expect(yield* callback.getStatus("a")).toBeUndefined();
+        for (let at: Move.SqlCursor | null = null; ;) {
+          const page: Move.SqlPage = yield* Move.sqlPage(source.raw.storage, at);
+          yield* Move.putSql(target.raw.storage, page);
+          if (page.next === null) break;
+          at = page.next;
+        }
+        yield* Move.rearm(target.raw.storage, null);
+        yield* target.fire;
+        expect(delivered).toEqual(["moved"]);
+      }).pipe(Effect.scoped, Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("indexes jobs by when they are due once there are many", () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAlarmScheduler;
+        const callback = yield* fixture.register("many", () => Effect.void);
+        fixture.seal();
+        for (let index = 0; index < 100; index++) {
+          yield* callback.schedule(`${index}`, { after: `${100 - index} seconds`, payload: null });
+        }
+        expect(schedulerTables(fixture)).toContain("idx_alchemy_alarm_callbacks_run_at");
+        expect(fixture.alarm! - (yield* Clock.currentTimeMillis)).toBe(1_000);
       }).pipe(Effect.provide(RuntimeContext.phantom)),
     );
 

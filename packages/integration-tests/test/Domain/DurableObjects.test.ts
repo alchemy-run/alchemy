@@ -1,6 +1,8 @@
 import * as Domain from "@alchemy.run/domain";
 import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import { InMemory } from "@alchemy.run/domain/InMemory";
+import { entryBase, seqOfKey, unpackRow } from "@alchemy.run/domain/internal/Rows";
+import type { ViewEntry } from "@alchemy.run/domain/Platform";
 import { describe, expect, it } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Clock from "effect/Clock";
@@ -915,6 +917,34 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
   );
 
   it.live(
+    "an event and an entry are stored without what their keys already say",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      return Effect.gen(function* () {
+        yield* booked;
+        const rows = (cls: string, prefix: string) =>
+          [...disk.objects.values()]
+            .filter((object) => object.cls.endsWith(cls))
+            .flatMap(({ data }) => [...data])
+            .filter(([key]) => key.startsWith(prefix))
+            .map(([, row]) => row as Record<string, unknown>);
+        for (const [cls, prefix] of [
+          ["LedgerAggregate", "event:"],
+          ["TotalsView", "entry:"],
+        ] as const) {
+          const stored = rows(cls, prefix);
+          expect(stored).toHaveLength(ENTRIES);
+          for (const row of stored) {
+            expect(row["~"]).toBe(2);
+            expect(row).not.toHaveProperty("envelope");
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(booksOn(disk)));
+    },
+    { timeout: 60_000 },
+  );
+
+  it.live(
     "each kind of dedupe row is deleted once it is older than its window",
     () => {
       const disk: Disk = { objects: new Map() };
@@ -939,7 +969,6 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         yield* bookAs("c-3");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "receipt:c-3"]);
         expect(marks(disk)).toEqual(["seen:Ledger/main"]);
-        expect(keysIn(disk, "", ["aged:deliveries:", "aged-at:seen:"])).toHaveLength(2);
         expect(yield* cancelledAgain("later")).toMatchObject({ _tag: "NotScheduled" });
 
         // Thirty days on: the first receipt goes, and its command sent again is decided again.
@@ -947,8 +976,8 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         expect((yield* bookAs("c-4")).version).toBe(4);
         expect(ledgerRows(disk)).toEqual(["receipt:c-2", "receipt:c-3", "receipt:c-4"]);
         expect((yield* bookAs("c-1")).version).toBe(5);
-        // Every index row left stands for a row that is still there.
-        expect(keysIn(disk, "LedgerAggregate/main", ["aged:", "aged-at:"])).toHaveLength(4);
+        // Each row says when it was written: nothing is kept beside it.
+        expect(keysIn(disk, "", ["aged"])).toEqual([]);
       }).pipe(Effect.scoped, Effect.provide(retainedOn(disk)), atTime(now));
     },
     { timeout: 60_000 },
@@ -1010,13 +1039,21 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
       return Effect.gen(function* () {
         yield* bookAs("c-1");
         yield* cancelled("later");
-        // As 2.0.0-beta.87 and earlier left them: no index rows, and a mark per delivery.
+        // As 2.0.0-beta.87 and earlier left them: rows that don't say when
+        // they were written, and a mark per delivery. As 2.0.0-beta.88 did:
+        // an index row by age beside each.
         for (const saved of disk.objects.values())
           for (const [key, value] of [...saved.data]) {
-            if (key.startsWith("aged")) saved.data.delete(key);
+            if (key.startsWith("receipt:")) {
+              const { t: _, ...receipt } = value as { readonly t: number };
+              saved.data.set(key, receipt);
+              saved.data.set(`aged:receipts:${String(T0).padStart(16, "0")}:${key}`, true);
+              saved.data.set("aged-scan:receipts", "done");
+            }
+            if (key.startsWith("scheduled:")) saved.data.set(key, "cancelled");
             if (key.startsWith("seen:")) {
               saved.data.delete(key);
-              saved.data.set(`${key}:${value}`, true);
+              saved.data.set(`${key}:${(value as { readonly s: number }).s}`, true);
             }
           }
         expect(marks(disk)).toEqual(["seen:Ledger/main:1"]);
@@ -1027,6 +1064,14 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         yield* bookAs("c-2");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "scheduled:later"]);
         expect(marks(disk)).toEqual(["seen:Ledger/main", "seen:Ledger/main:1"]);
+        expect(keysIn(disk, "", ["aged"])).toEqual([]);
+        // They count until then, whatever they were when they were written.
+        expect(yield* cancelledAgain("later")).toMatchObject({ _tag: "AlreadyCancelled" });
+        expect(
+          (yield* (yield* Ledger).send(new BookMany({ id: "main", count: 1 }), {
+            commandId: "c-1",
+          })).version,
+        ).toBe(1);
 
         // A week after the upgrade: the old cancelled name and both marks from then go.
         now.millis = T0 + 107 * DAY + 1;
@@ -1054,7 +1099,6 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         yield* bookAs("c-2");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "scheduled:later"]);
         expect(marks(disk)).toEqual(["seen:Ledger/main"]);
-        expect(keysIn(disk, "", ["aged:deliveries:"])).toHaveLength(1);
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -1949,7 +1993,7 @@ describe("a backfill merge keeps each source's order", { tags: ["unit"] }, () =>
           yield* Deferred.succeed(deliver, undefined);
           yield* eventually(() => entries().length === 2);
           const [first, second] = entries().map(
-            ([, entry]) => (entry as { readonly envelope: { readonly at: number } }).envelope.at,
+            ([key, entry]) => unpackRow<ViewEntry>(entry, entryBase(seqOfKey(key))).envelope.at,
           );
           expect(second!).toBeLessThan(first!);
         }).pipe(

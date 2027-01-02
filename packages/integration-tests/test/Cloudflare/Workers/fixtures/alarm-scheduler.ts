@@ -24,6 +24,21 @@ export const makeAlarmScheduler = Effect.gen(function* () {
   );
   let alarm: number | null = null;
   let transactionId = 0;
+  /** The rows a `MIN` over a table reads, as workerd counts: all of them without an index. */
+  const scanned = (query: string) => {
+    const table = /^SELECT MIN\(run_at\) AS run_at FROM (\w+)$/.exec(query)?.[1];
+    if (table === undefined) return undefined;
+    // Finalized: a statement left open would keep the table from being dropped.
+    const all = <Row>(text: string) => {
+      const statement = db.prepare<Row, []>(text);
+      const rows = statement.all();
+      statement.finalize();
+      return rows;
+    };
+    return all(`SELECT 1 FROM sqlite_master WHERE name = 'idx_${table}_run_at'`).length > 0
+      ? 1
+      : all<{ rows: number }>(`SELECT COUNT(*) AS rows FROM ${table}`)[0]!.rows;
+  };
   const sql = {
     exec(query: string, ...bindings: cf.SqlStorageValue[]) {
       const before = db
@@ -48,8 +63,10 @@ export const makeAlarmScheduler = Effect.gen(function* () {
           return rows[0];
         },
         next: () => iterator.next(),
+        columnNames: Object.keys(rows[0] ?? {}),
+        raw: () => rows.map((row) => Object.values(row))[Symbol.iterator](),
         [Symbol.iterator]: () => iterator,
-        rowsRead: rows.length,
+        rowsRead: scanned(query) ?? rows.length,
         rowsWritten: after - before,
       };
     },
@@ -68,6 +85,8 @@ export const makeAlarmScheduler = Effect.gen(function* () {
   };
   const native = {
     sql,
+    // No key-value rows: only a move reads any here.
+    kv: { get: () => undefined },
     getAlarm: () => Promise.resolve(alarm),
     setAlarm: (at: number | Date) => {
       alarm = at instanceof Date ? at.getTime() : at;

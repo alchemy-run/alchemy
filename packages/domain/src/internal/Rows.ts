@@ -6,7 +6,10 @@
  */
 import type { ListOptions, ObjectStorage } from "alchemy/Workers/ObjectHost";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Hex from "effect/encoding/Hex";
 import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 
 /**
  * What a row's fields are when it is read, in the order the row has them: a
@@ -93,14 +96,68 @@ const putBack = (kept: Record<string, unknown>, base: RowBase): Record<string, u
   return row;
 };
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const TRACE = /^[0-9a-f]{32}$/;
+const SPAN = /^[0-9a-f]{16}$/;
+
+const shortHex = (hex: string) => Base64Url.encode(Hex.decode(hex).pipe(Result.getOrThrow));
+const longHex = (text: string) =>
+  Hex.encode(Base64Url.decode(text).pipe(Result.getOrThrow)).toLowerCase();
+
+/** A command's id: a UUID in 22 characters after a `~`, and any other as it is. */
+const shortId = (id: string) => (UUID.test(id) ? `~${shortHex(id.replaceAll("-", ""))}` : id);
+const longId = (id: string) => {
+  if (!id.startsWith("~") || id.length !== 23) return id;
+  const hex = longHex(id.slice(1));
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
+
+/** What is left of an envelope, in a list: its stream, when, for which command, and its trace's two ids. */
+type ShortEnvelope = readonly [
+  stream: unknown,
+  at: unknown,
+  commandId: string,
+  trace?: string,
+  sampled?: 0 | 1,
+];
+
+/** Where a row keeps its {@link ShortEnvelope}. */
+const ENVELOPE = "v";
+
+const shorten = (kept: Record<string, unknown>): Record<string, unknown> => {
+  const { envelope, ...rest } = kept;
+  if (!Predicate.isObject(envelope) || ENVELOPE in rest) return kept;
+  const { stream, at, commandId, trace, ...others } = envelope as Record<string, unknown>;
+  if (typeof commandId !== "string" || Object.keys(others).length > 0) return kept;
+  if (trace === undefined) return { ...rest, [ENVELOPE]: [stream, at, shortId(commandId)] };
+  const { traceId, spanId, sampled } = trace as Record<string, unknown>;
+  if (typeof traceId !== "string" || typeof spanId !== "string") return kept;
+  if (!TRACE.test(traceId) || !SPAN.test(spanId)) return kept;
+  return {
+    ...rest,
+    [ENVELOPE]: [stream, at, shortId(commandId), shortHex(traceId + spanId), sampled ? 1 : 0],
+  };
+};
+
+const lengthen = (kept: Record<string, unknown>): Record<string, unknown> => {
+  const { [ENVELOPE]: short, ...rest } = kept;
+  if (!Array.isArray(short)) return kept;
+  const [stream, at, commandId, ids, sampled] = short as unknown as ShortEnvelope;
+  const envelope = { stream, at, commandId: longId(commandId) };
+  if (ids === undefined) return { ...rest, envelope };
+  const hex = longHex(ids);
+  const trace = { traceId: hex.slice(0, 32), spanId: hex.slice(32), sampled: sampled === 1 };
+  return { ...rest, envelope: { ...envelope, trace } };
+};
+
 /**
- * A row as it is stored: without the fields `base` gives. A row that would
- * not read back exactly as it is (a field in another order, one `base`
- * would add) is stored whole.
+ * A row as it is stored: without the fields `base` gives, and its envelope
+ * in a short form. A row that would not read back exactly as it is (a field
+ * in another order, one `base` would add) is stored whole.
  */
 export const packRow = <A>(row: A, base: (row: Record<string, unknown>) => RowBase): unknown => {
   if (!Predicate.isObject(row)) return row;
-  const packed = { [PACKED]: 1, ...leaveOut(row, base(row)) };
+  const packed = { [PACKED]: 2, ...shorten(leaveOut(row, base(row))) };
   return sameJson(unpackRow(packed, base), row) ? packed : row;
 };
 
@@ -109,8 +166,11 @@ export const unpackRow = <A>(
   stored: unknown,
   base: (row: Record<string, unknown>) => RowBase,
 ): A => {
-  if (!Predicate.isObject(stored) || stored[PACKED] !== 1) return stored as A;
-  const { [PACKED]: _, ...kept } = stored;
+  if (!Predicate.isObject(stored)) return stored as A;
+  const { [PACKED]: format, ...rest } = stored as Record<string, unknown>;
+  // 1: from before envelopes were shortened.
+  if (format !== 1 && format !== 2) return stored as A;
+  const kept = format === 2 ? lengthen(rest) : rest;
   return putBack(kept, base(kept)) as A;
 };
 
