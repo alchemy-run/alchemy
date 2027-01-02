@@ -96,6 +96,8 @@ export interface LaunchTemplateProps extends PlatformProps {
   enclaveOptions?: InstanceEnclaveOptions;
   /**
    * User-defined tags to apply to the launch template and launched instances.
+   * Adding, changing, or removing tags updates the tags on the existing
+   * launch template in place without replacing it.
    */
   tags?: Record<string, string>;
   /**
@@ -156,7 +158,8 @@ export interface LaunchTemplate extends Resource<
      */
     latestVersionNumber: number;
     /**
-     * Tags on the launch template.
+     * Tags on the launch template, including Alchemy's internal
+     * `alchemy::*` ownership tags.
      */
     tags: Record<string, string>;
     /**
@@ -526,10 +529,8 @@ export const LaunchTemplateProvider = () =>
           ),
         reconcile: Effect.fn(function* ({ id, news, output, bindings, session }) {
           const launchTemplateName = output?.launchTemplateName ?? (yield* toName(id, news));
-          const desiredTags = {
-            ...(yield* createInternalTags(id)),
-            ...news.tags,
-          };
+          const internalTags = yield* createInternalTags(id);
+          const desiredTags = { ...internalTags, ...news.tags };
           const runtime = yield* hosted.resolveHostedRuntime({
             id,
             news,
@@ -584,7 +585,7 @@ export const LaunchTemplateProvider = () =>
             return yield* toAttributes(template as ec2.LaunchTemplate, runtime);
           }
 
-          if (!hasTags(desiredTags, toTagRecord(existing.Tags))) {
+          if (!hasTags(internalTags, toTagRecord(existing.Tags))) {
             return yield* new LaunchTemplateConflict({
               message: `Launch template '${launchTemplateName}' already exists and is not managed by alchemy`,
             });
