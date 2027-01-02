@@ -76,19 +76,28 @@ describe(
           ]);
 
           const updatedEntries = {
-            ...unchanged,
+            // 50 puts and one deletion cross the UpdateKeys batch boundary.
+            ...Object.fromEntries(Object.keys(unchanged).map((key) => [key, "/new.html"])),
             "/": "/index.html",
             "/about": "/about-v2.html",
             "/contact": "/contact.html",
           };
 
           const requests: string[] = [];
+          const deletes: string[][] = [];
           const client = (yield* HttpClient.HttpClient).pipe(
             HttpClient.tap((response) =>
               Effect.sync(() => {
                 const { url, method } = response.request;
                 if (response.status < 300 && new URL(url).pathname.endsWith("/keys")) {
                   requests.push(method);
+                  const body = response.request.body;
+                  if (method === "POST" && body._tag === "Uint8Array") {
+                    const batch = JSON.parse(new TextDecoder().decode(body.body)) as {
+                      Deletes?: { Key: string }[];
+                    };
+                    deletes.push((batch.Deletes ?? []).map(({ Key }) => Key));
+                  }
                 }
               }),
             ),
@@ -121,7 +130,8 @@ describe(
 
           yield* stack.destroy();
           yield* assertKeyValueStoreDeleted(deployed.store.keyValueStoreName);
-          expect(requests).toEqual(["GET", "GET", "POST"]);
+          expect(requests).toEqual(["GET", "GET", "POST", "POST"]);
+          expect(deletes).toEqual([[], ["routes:/old"]]);
         }),
       { timeout: 120_000 },
     );
