@@ -2197,6 +2197,12 @@ describe(
     );
 
     const invalidOptions: Array<[string, Partial<Docker.ContainerProps>]> = [
+      ["waitForHealthy without start", { waitForHealthy: true, start: false }],
+      [
+        "waitForHealthy with a disabled healthcheck",
+        { waitForHealthy: true, healthcheck: { cmd: ["NONE"] } },
+      ],
+      ["waitForHealthy with a zero timeout", { waitForHealthy: 0 }],
       [
         "ports",
         {
@@ -2259,6 +2265,81 @@ describe(
         }),
       );
     }
+
+    test.provider(
+      "waitForHealthy gates both creation and a restart on the same container",
+      (stack) =>
+        Effect.gen(function* () {
+          const docker = yield* Docker.Docker;
+          const db = () =>
+            Docker.Container("ready", {
+              ...sleeper,
+              stopTimeout: "1 second",
+              healthcheck: { cmd: "true", interval: "2 seconds" },
+              waitForHealthy: true,
+            });
+          const first = yield* stack.deploy(db());
+          expect((yield* docker.container.inspect(first.id)).State.Health?.Status).toBe("healthy");
+          yield* docker.container.stop(first.id);
+          const restarted = yield* stack.deploy(db());
+          expect(restarted.id).toBe(first.id);
+          expect((yield* docker.container.inspect(first.id)).State.Health?.Status).toBe("healthy");
+          expect((yield* stack.plan(db())).resources.ready?.action).toBe("noop");
+        }),
+    );
+
+    test.provider("waitForHealthy leaves an existing unhealthy container in place", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        const db = (waitForHealthy: boolean) =>
+          Docker.Container("unready", {
+            ...sleeper,
+            stopTimeout: "1 second",
+            healthcheck: { cmd: "false", interval: "1 second", retries: 1 },
+            waitForHealthy,
+          });
+        const first = yield* stack.deploy(db(false));
+        const failure = yield* stack.deploy(db(true)).pipe(Effect.flip);
+        expect(String(failure) + JSON.stringify(failure)).toContain("is unhealthy");
+        expect((yield* docker.container.inspect(first.id)).State.Health?.Status).toBe("unhealthy");
+      }),
+    );
+
+    test.provider("waitForHealthy rejects images without a healthcheck", (stack) =>
+      Effect.gen(function* () {
+        const failure = yield* stack
+          .deploy(
+            Docker.Container("unchecked", {
+              ...sleeper,
+              stopTimeout: "1 second",
+              waitForHealthy: true,
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(String(failure) + JSON.stringify(failure)).toContain("has no healthcheck");
+      }),
+    );
+
+    test.provider("waitForHealthy removes a new container on timeout", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        const name = `alchemy-test-health-timeout-${stack.stage}`;
+        const failure = yield* stack
+          .deploy(
+            Docker.Container("timeout", {
+              ...sleeper,
+              name,
+              stopTimeout: "1 second",
+              healthcheck: { cmd: "true", interval: "1 minute" },
+              waitForHealthy: "1 second",
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(String(failure) + JSON.stringify(failure)).toContain("timed out");
+        const gone = yield* docker.container.inspect(name).pipe(Effect.flip);
+        expect(gone.reason._tag).toBe("NotFound");
+      }),
+    );
 
     test.provider("applies a healthcheck with unit-suffixed durations", (stack) =>
       Effect.gen(function* () {
