@@ -25,7 +25,8 @@ export const writeFileAtomic = (
 ): Effect.Effect<void, PlatformError> =>
   Effect.flatMap(Random.next, (random) => {
     const tmp = `${filePath}.${process.pid}.${random.toString(36).slice(2)}.tmp`;
-    return fs.writeFileString(tmp, contents).pipe(
+    // Created with `mode`, so a secret is never readable by others, even briefly.
+    return fs.writeFileString(tmp, contents, mode === undefined ? undefined : { mode }).pipe(
       Effect.flatMap(() => (mode === undefined ? Effect.void : fs.chmod(tmp, mode))),
       Effect.flatMap(() => fs.rename(tmp, filePath)),
       Effect.tapError(() => fs.remove(tmp).pipe(Effect.ignore)),

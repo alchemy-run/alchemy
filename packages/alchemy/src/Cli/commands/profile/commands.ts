@@ -14,6 +14,7 @@ import { resolveProfileName } from "../../../Auth/Resolve.ts";
 import * as Interaction from "../../../Interaction.ts";
 import { loadConfigProvider } from "../../../Util/ConfigProvider.ts";
 import { formatElapsed } from "../../Format.ts";
+import { profileCoordinatorCommands } from "../coordinator.ts";
 import { exitDeclined, failWithHelp, UserInputError } from "../errors.ts";
 import { config, envFile, profile, yes } from "../flags.ts";
 import { instrumentCommand } from "../instrument.ts";
@@ -420,5 +421,6 @@ export const profileCommand = Command.make(
     showCommand,
     currentCommand,
     deleteCommand,
+    ...profileCoordinatorCommands,
   ]),
 );

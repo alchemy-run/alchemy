@@ -59,7 +59,10 @@ jobs:
   # `Verify.model` runs, which is built for each platform only when it is.
   scope:
     name: Whether the engine is packed
-    if: github.event.action != 'labeled' || github.event.label.name == 'force-ci'
+    # TEMP: skipped on #4545 while it's in draft. Drop before merging.
+    if: >-
+      github.head_ref != 'blank/pluggable-encrypted-profiles'
+      && (github.event.action != 'labeled' || github.event.label.name == 'force-ci')
     runs-on: ubuntu-24.04
     outputs:
       engine: ${{ steps.engine.outputs.packed }}

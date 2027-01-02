@@ -2,13 +2,17 @@
 // @ts-check
 
 import { spawn } from "node:child_process";
+import * as fs from "node:fs";
 import * as NodeModule from "node:module";
+import path from "node:path";
 import { pathToFileURL } from "node:url";
-import * as SemVer from "effect/SemVer";
-import * as SemVerRange from "effect/SemVerRange";
-import path from "pathe";
+
+// Nothing above may come from a package: a global install hands off below
+// before any dependency loads, so a missing or mismatched `effect` beside it
+// can't stop it.
 
 const binDir = path.dirname(import.meta.filename);
+const packageDir = path.dirname(binDir);
 const entry = path.join(binDir, "alchemy.js");
 const args = process.argv.slice(2);
 
@@ -32,12 +36,91 @@ const launchedByBun = () => path.basename(process.env.npm_execpath ?? "").starts
 const canReplaceProcess = () =>
   process.platform !== "win32" && process.execve !== undefined && process.send === undefined;
 
-if (typeof globalThis.Bun !== "undefined") {
+const isCheckout = !(binDir.includes("/node_modules/") || binDir.includes("\\node_modules\\"));
+const handOffTo = isCheckout ? undefined : await resolveInstall();
+
+if (handOffTo !== undefined) {
+  replaceWith(process.execPath, [
+    ...process.execArgv,
+    path.join(handOffTo, "bin", "cli.js"),
+    ...args,
+  ]);
+} else if (typeof globalThis.Bun !== "undefined") {
   await runUnderBun();
 } else if (launchedByBun()) {
   handOffToBun();
 } else {
   await runUnderNode();
+}
+
+/**
+ * The alchemy install this command belongs to, when it isn't this one: the
+ * project's own (`node_modules/alchemy` from the working directory up), or,
+ * outside any project, the coordinator in `~/.alchemy/global`, set up on
+ * first use. A global `npm i -g alchemy` is only this launcher: it never
+ * runs the CLI itself. A checkout of alchemy never hands off.
+ *
+ * The project lookup is inlined, so a command in a project loads nothing
+ * more; `lib/Util/GlobalInstall.js` holds the rest.
+ */
+async function resolveInstall() {
+  const local = findLocalInstall(process.cwd());
+  if (local !== undefined) {
+    return realpath(local) === realpath(packageDir) ? undefined : local;
+  }
+  const { homeDir, resolveHandoff } = await import(
+    new URL("../lib/Util/GlobalInstall.js", import.meta.url).href
+  );
+  try {
+    return resolveHandoff(packageDir, process.cwd(), homeDir());
+  } catch (error) {
+    process.stderr.write(`alchemy: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  }
+}
+
+/**
+ * `node_modules/alchemy` from `dir` up, as Node would resolve `alchemy` there.
+ *
+ * @param {string} dir
+ */
+function findLocalInstall(dir) {
+  for (let current = dir; ;) {
+    const candidate = path.join(current, "node_modules", "alchemy");
+    if (fs.existsSync(path.join(candidate, "package.json"))) return candidate;
+    const parent = path.dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
+}
+
+/** @param {string} file */
+function realpath(file) {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return file;
+  }
+}
+
+/**
+ * Become `program`: replace this process where possible (same pid, fds and
+ * process group), otherwise run it as a child sharing this terminal.
+ *
+ * @param {string} program
+ * @param {ReadonlyArray<string>} programArgs
+ */
+function replaceWith(program, programArgs) {
+  try {
+    if (canReplaceProcess()) {
+      process.execve?.(program, [program, ...programArgs], process.env);
+    }
+    runAsChild(program, programArgs);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`alchemy: could not start ${program}: ${message}\n`);
+    process.exit(1);
+  }
 }
 
 /** Already running under bun: nothing to set up. */
@@ -54,18 +137,7 @@ async function runUnderBun() {
  */
 function handOffToBun() {
   const bun = /** @type {string} */ (process.env.npm_execpath);
-  const bunArgs = [entry, ...args];
-  try {
-    if (canReplaceProcess()) {
-      process.execve(bun, [bun, ...bunArgs], process.env);
-    } else {
-      runAsChild(bun, bunArgs);
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`alchemy: could not start ${bun}: ${message}\n`);
-    process.exit(1);
-  }
+  replaceWith(bun, [entry, ...args]);
 }
 
 /**
@@ -124,7 +196,6 @@ async function runUnderNode() {
   if ((separator === -1 ? args : args.slice(0, separator)).includes("--fast-distilled")) {
     process.env.ALCHEMY_FAST_DISTILLED = "1";
   }
-  const isCheckout = !(binDir.includes("/node_modules/") || binDir.includes("\\node_modules\\"));
   const register = isCheckout ? "register-dev-mode.js" : "register-oxc.js";
   await import(new URL(register, import.meta.url).href);
   await import(pathToFileURL(entry).href);
@@ -137,9 +208,10 @@ async function runUnderNode() {
  * launcher must run before any TypeScript can be loaded.
  */
 function supportsModuleHooks() {
-  return SemVerRange.matches(
-    SemVerRange.parseUnsafe(">=22.22.3 <23.0.0-0 || >=24.11.1 <25.0.0-0 || >=25.1.0"),
-    SemVer.parseUnsafe(process.versions.node),
-    { includePrerelease: true },
-  );
+  const [major = 0, minor = 0, patch = 0] = process.versions.node.split(".").map(Number);
+  const atLeast = (/** @type {number} */ m, /** @type {number} */ p) =>
+    minor > m || (minor === m && patch >= p);
+  if (major === 22) return atLeast(22, 3);
+  if (major === 24) return atLeast(11, 1);
+  return major > 25 || (major === 25 && atLeast(1, 0));
 }

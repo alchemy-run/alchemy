@@ -9,6 +9,7 @@ import {
   rootDir,
   ProfileStoreLive,
 } from "alchemy/Auth/Profile";
+import { getVault } from "alchemy/Auth/Vault";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -31,6 +32,16 @@ const testLayer = (home: string) =>
       ),
     ),
   );
+
+/** A profile document as the store holds it: sealed on disk, read through the vault. */
+const readDocument = (file: string) =>
+  Effect.gen(function* () {
+    const vault = yield* getVault;
+    const key = path.relative(yield* rootDir, file);
+    const document = yield* vault.read(key);
+    if (document._tag !== "Found") throw new Error(`${key}: ${document._tag}`);
+    return JSON.parse(document.text) as { readonly values: unknown; readonly metadata: unknown };
+  });
 
 /**
  * Point `ALCHEMY_HOME` at a scoped temp directory seeded from a fixture
@@ -106,28 +117,30 @@ it.live(
         // Each provider is now its own document. Compatible provider values
         // survive. Cloudflare OAuth is deliberately emptied because its old
         // grant is obsolete; stored API key credentials remain compatible.
-        const aws = JSON.parse(
-          yield* fs.readFileString(profileProviderFilePath(root, "default", "AWS")),
-        );
+        const aws = yield* readDocument(profileProviderFilePath(root, "default", "AWS"));
         expect(aws).toEqual({
           format: PROFILE_FORMAT,
           provider: "AWS",
           metadata: {},
           values: { method: "sso", ssoProfile: "dev" },
         });
-        const oauthCloudflare = JSON.parse(
-          yield* fs.readFileString(profileProviderFilePath(root, "default", "Cloudflare")),
+        const oauthCloudflare = yield* readDocument(
+          profileProviderFilePath(root, "default", "Cloudflare"),
         );
         expect(oauthCloudflare.values).toEqual({ method: "oauth" });
-        const storedCloudflare = JSON.parse(
-          yield* fs.readFileString(profileProviderFilePath(root, "work", "Cloudflare")),
+        const storedCloudflare = yield* readDocument(
+          profileProviderFilePath(root, "work", "Cloudflare"),
         );
         expect(storedCloudflare.values).toEqual(manifest.profiles.work?.providers.Cloudflare);
+        // On disk, every document is sealed: no plaintext copy is left.
         expect((yield* fs.readDirectory(path.join(home, "profiles/default"))).sort()).toEqual([
-          "aws.json",
-          "cloudflare.json",
-          "github.json",
+          "aws.sealed",
+          "cloudflare.sealed",
+          "github.sealed",
         ]);
+        expect(
+          yield* fs.readFileString(path.join(home, "profiles/work/cloudflare.sealed")),
+        ).not.toContain("v0-cf-global-api-key");
         expect(yield* fs.exists(profileProviderFilePath(root, "default", "Neon"))).toBe(false);
         expect(yield* fs.exists(path.join(home, "profiles.json"))).toBe(false);
 
@@ -211,7 +224,7 @@ it.live(
         expect(
           (yield* fs.readDirectory(home)).filter((entry) => entry.startsWith(".profiles-v0-")),
         ).toHaveLength(0);
-        expect(JSON.parse(yield* fs.readFileString(providerFile)).metadata).toEqual({
+        expect((yield* readDocument(providerFile)).metadata).toEqual({
           label: "production",
         });
       }),
