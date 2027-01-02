@@ -81,12 +81,17 @@ test.provider(
           options,
         );
 
-      const created = yield* deploy({
+      // OrganizationRuleset shares the bypass actor type with Ruleset.
+      const organizationBypassActors = [{ actorType: "DeployKey" }] satisfies NonNullable<
+        GitHub.OrganizationRulesetProps["bypassActors"]
+      >;
+      const initial = {
         name: "main protection",
         conditions: { include: ["refs/heads/main"] },
         bypassActors: [
           { actorType: "RepositoryRole", actorId: 5 },
           { actorType: "User", actorId: userId },
+          ...organizationBypassActors,
         ],
         nonFastForward: true,
         deletion: true,
@@ -105,7 +110,8 @@ test.provider(
           minEntriesToMergeWaitMinutes: 1,
           checkResponseTimeoutMinutes: 30,
         },
-      });
+      } satisfies Omit<GitHub.RulesetProps, "owner" | "repository">;
+      const created = yield* deploy(initial);
       yield* expectFound(
         GitHub.Ruleset.lookup({ owner, repository: repo, rulesetId: created.rulesetId }),
         created,
@@ -138,11 +144,40 @@ test.provider(
         min_entries_to_merge_wait_minutes: 1,
         check_response_timeout_minutes: 30,
       });
-      expect(fetched?.bypass_actors).toEqual([
+      const initialBypassActors = [
         { actor_type: "RepositoryRole", actor_id: 5, bypass_mode: "always" },
         { actor_type: "User", actor_id: userId, bypass_mode: "always" },
-      ]);
+        { actor_type: "DeployKey", actor_id: null, bypass_mode: "always" },
+      ];
+      expect(fetched?.bypass_actors).toEqual(initialBypassActors);
       expect(created.createdAt).toBe(fetched?.created_at);
+
+      // GitHub returns actor_id: null for DeployKey; a matching ruleset is not written again.
+      expect(fetched?.updated_at).toEqual(expect.any(String));
+      const redeployed = yield* deploy(initial, { force: true });
+      expect(redeployed.rulesetId).toBe(created.rulesetId);
+      const afterRedeploy = yield* getRuleset(repo, created.rulesetId);
+      expect(afterRedeploy?.updated_at).toBe(fetched?.updated_at);
+      expect(afterRedeploy?.bypass_actors).toEqual(initialBypassActors);
+
+      // Removing the DeployKey bypass outside the stack is drift that a forced redeploy restores.
+      const remainingBypassActors = (afterRedeploy?.bypass_actors ?? []).filter(
+        (actor) => actor.actor_type !== "DeployKey",
+      );
+      yield* gh(
+        Repos.updateRepoRuleset({
+          owner,
+          repo,
+          ruleset_id: created.rulesetId,
+          bypass_actors: remainingBypassActors,
+        }),
+      );
+      const drifted = yield* getRuleset(repo, created.rulesetId);
+      expect(drifted?.bypass_actors).toEqual(initialBypassActors.slice(0, 2));
+      const restored = yield* deploy(initial, { force: true });
+      expect(restored.rulesetId).toBe(created.rulesetId);
+      const afterRestore = yield* getRuleset(repo, created.rulesetId);
+      expect(afterRestore?.bypass_actors).toEqual(initialBypassActors);
 
       // Dropping both props resets them to GitHub's defaults: every merge
       // method is allowed again and the extra approval is required again.
@@ -159,6 +194,9 @@ test.provider(
       });
       expect(relaxed.rulesetId).toBe(created.rulesetId);
       const afterRelax = yield* getRuleset(repo, created.rulesetId);
+      expect(afterRelax?.bypass_actors).toEqual([
+        { actor_type: "RepositoryRole", actor_id: 5, bypass_mode: "always" },
+      ]);
       expect(afterRelax?.rules?.find((rule) => rule.type === "pull_request")?.parameters).toEqual({
         required_approving_review_count: 0,
         dismiss_stale_reviews_on_push: false,

@@ -7,17 +7,22 @@ import { deepEqual } from "alchemy/Diff";
 export interface RulesetBypassActor {
   /**
    * The type of actor that can bypass the ruleset.
+   * `"DeployKey"` allows the repository's deploy keys to bypass the ruleset.
    */
-  actorType: "RepositoryRole" | "Team" | "Integration" | "OrganizationAdmin" | "User";
+  actorType: Repos.RepositoryRulesetBypassActorActorType;
 
   /**
    * The ID of the actor (role ID, team ID, integration ID, or user ID).
    * RepositoryRole IDs are 2 for write, 4 for maintain, and 5 for admin.
+   * Required for `"RepositoryRole"`, `"Team"`, `"Integration"`, and `"User"`.
+   * Omit for `"DeployKey"` and `"OrganizationAdmin"`.
    */
   actorId?: number;
 
   /**
    * Whether the actor can always bypass or only through pull requests.
+   * `"pull_request"` applies only to branch rulesets and does not apply to
+   * `"DeployKey"`.
    * @default "always"
    */
   bypassMode?: "always" | "pull_request";
@@ -314,7 +319,7 @@ export const isOrgRule = (rule: SharedRule | Repos.RepositoryRuleMergeQueue): ru
 export const bypassActorsOf = (actors: RulesetBypassActor[] | undefined) =>
   (actors ?? []).map((actor) => ({
     actor_type: actor.actorType,
-    actor_id: actor.actorId,
+    actor_id: actor.actorType === "DeployKey" ? null : actor.actorId,
     bypass_mode: actor.bypassMode ?? "always",
   }));
 
@@ -342,6 +347,7 @@ export const rulesetDrifted = (
       rules: observed.rules ?? [],
     },
     desired,
+    { stripNullish: true },
   );
 
 /**
