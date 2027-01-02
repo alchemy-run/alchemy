@@ -115,7 +115,9 @@ export const createVolume = Effect.fn(function* (input: {
   region: string;
   disk: DiskSpec;
 }) {
-  const sizeGb = Math.max(input.disk.sizeGb, MIN_SIZE_GB);
+  // Fly rejects size_gb when forking from source_volume_id.
+  const sizeGb =
+    input.disk.sourceVolumeId !== undefined ? undefined : Math.max(input.disk.sizeGb, MIN_SIZE_GB);
   // The volumes this group held before the create: a storage host that fails
   // with an unknown outcome may still have made one.
   const before = new Set(
@@ -259,8 +261,9 @@ export const deleteVolume = Effect.fn(function* (appName: string, volumeId: stri
     .pipe(
       Effect.catchTag("NotFound", () => Effect.void),
       Effect.retry({
-        while: (e) => e._tag === "Conflict",
-        times: 8,
+        // Fly holds a transient HTTP 412 fork lock on the source volume after a cross-region fork.
+        while: (e) => e._tag === "Conflict" || e._tag === "VolumeBeingForked",
+        times: 16,
         schedule: backoff,
       }),
     );

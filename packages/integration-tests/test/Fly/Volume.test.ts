@@ -2,6 +2,7 @@ import * as Fly from "@alchemy.run/fly";
 import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -291,6 +292,120 @@ describe.concurrent("Volume", () => {
         expect(found?.count).toEqual(1);
 
         yield* stack.destroy();
+      }).pipe(logLevel),
+    {
+      tags: [
+        "provider:fly",
+        "provider:fly:app",
+        "provider:fly:machine",
+        "provider:fly:volume",
+        "live",
+      ],
+      timeout: 180_000,
+    },
+  );
+
+  test.provider(
+    "fork a volume into another region with sourceVolumeId",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const source = yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("ForkSite");
+            const box = yield* Fly.Machine("SourceBox", {
+              app,
+              region: "iad",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+              mounts: [{ path: "/data", sizeGb: 1 }],
+            });
+            return { app, box };
+          }),
+        );
+
+        const sourceVolumeId = source.box.mounts[0]!.volumeId;
+        const written = yield* machines
+          .execMachine({
+            app_name: source.app.appName,
+            machine_id: source.box.machineId,
+            command: ["sh", "-c", "printf forked-data > /data/fork.txt && sync"],
+            timeout: 10,
+          })
+          .pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("2 seconds"),
+              times: 8,
+              until: (result) => result.exit_code === 0,
+            }),
+          );
+        expect(written.exit_code).toBe(0);
+
+        const forked = yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("ForkSite");
+            const box = yield* Fly.Machine("SourceBox", {
+              app,
+              region: "iad",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+              mounts: [{ path: "/data", sizeGb: 1 }],
+            });
+            const replica = yield* Fly.Machine("ForkBox", {
+              app,
+              region: "fra",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+              mounts: [
+                {
+                  path: "/data",
+                  sizeGb: 1,
+                  sourceVolumeId: box.mounts.pipe(Output.map((mounts) => mounts[0]!.volumeId)),
+                },
+              ],
+            });
+            return { app, box, replica };
+          }),
+        );
+
+        const forkedVolumeId = forked.replica.mounts[0]!.volumeId;
+        expect(forked.replica.region).toEqual("fra");
+        expect(forkedVolumeId).not.toEqual(sourceVolumeId);
+        expect(forked.replica.mounts[0]?.sizeGb).toEqual(1);
+
+        const fetched = yield* machines.getVolumeById({
+          app_name: forked.app.appName,
+          volume_id: forkedVolumeId,
+        });
+        expect(fetched.id).toEqual(forkedVolumeId);
+        expect(fetched.region).toEqual("fra");
+        expect(fetched.size_gb).toEqual(1);
+        expect(fetched.attached_machine_id).toEqual(forked.replica.machineId);
+
+        const copied = yield* machines
+          .execMachine({
+            app_name: forked.app.appName,
+            machine_id: forked.replica.machineId,
+            command: ["cat", "/data/fork.txt"],
+            timeout: 10,
+          })
+          .pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("2 seconds"),
+              times: 8,
+              until: (result) => result.exit_code === 0,
+            }),
+          );
+        expect(copied.exit_code).toBe(0);
+        expect(copied.stdout).toEqual("forked-data");
+
+        yield* stack.destroy();
+
+        const sourceGone = yield* waitUntilVolumeGone(source.app.appName, sourceVolumeId);
+        expect(sourceGone).toEqual("gone");
+        const forkGone = yield* waitUntilVolumeGone(forked.app.appName, forkedVolumeId);
+        expect(forkGone).toEqual("gone");
       }).pipe(logLevel),
     {
       tags: [
