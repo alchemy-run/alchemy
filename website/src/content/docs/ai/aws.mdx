@@ -71,6 +71,12 @@ export const SmartLive = AIAWS.AnthropicModel(Smart, {
 });
 ```
 
+`AIAWS.OpenAIModel` does the same for OpenAI's:
+
+```typescript
+export const FastLive = AIAWS.OpenAIModel(Fast, { model: "us.openai.gpt-6-luna" });
+```
+
 See [Models](/aws/bedrock/models).
 
 ## The Harness

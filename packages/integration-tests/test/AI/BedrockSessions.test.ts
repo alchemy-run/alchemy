@@ -6,7 +6,7 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { converses } from "./converses.ts";
-import BedrockSessions from "./fixtures/claude-sessions/Bedrock.ts";
+import BedrockSessions from "./fixtures/model-sessions/Bedrock.ts";
 
 const providers = Layer.mergeAll(AWS.providers(), Cloudflare.providers());
 
@@ -29,12 +29,13 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 300_000 });
 
 for (const harness of ["pi", "opencode"] as const) {
   describe(
-    `Claude on Bedrock in a session on ${harness}`,
+    `A model on Bedrock in a session on ${harness}`,
     { tags: ["provider:aws", "provider:cloudflare", `provider:${harness}`, "live"] },
     () => {
       for (const [api, layer] of [
         ["anthropic", "AIAWS.AnthropicModel"],
         ["converse", "AIAWS.Model"],
+        ["openai", "AIAWS.OpenAIModel"],
       ] as const) {
         test(
           `on ${layer} it calls its tools over several turns, and reads what it sent before from the cache`,

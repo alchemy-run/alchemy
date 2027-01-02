@@ -17,7 +17,7 @@ import type {
   SandboxNetworkPolicy,
   SnapshotRestoreUnsupportedProps,
 } from "./Sandbox.ts";
-import type { DaytonaSandbox } from "./SandboxClient.ts";
+import type { DaytonaSandbox, SandboxEventsConnection } from "./SandboxClient.ts";
 import type { Snapshot } from "./Snapshot.ts";
 
 /** Options for {@link CreateSandbox}. */
@@ -43,9 +43,9 @@ export interface CreateSandboxOptions {
 }
 
 /** Sandbox events socket whose `.subscribe()` also enforces the binding's `prefix`. */
-export type ScopedSandboxEventsConnection = Omit<events.SandboxEventsConnection, "subscribe"> & {
+export type ScopedSandboxEventsConnection = Omit<SandboxEventsConnection, "subscribe"> & {
   readonly subscribe: (
-    ids: ReadonlyArray<string | events.SubscribeId>,
+    ids: ReadonlyArray<string | events.SubscribeRequestIdsItem>,
   ) => Effect.Effect<
     void,
     events.SandboxEventsError | sandboxes.GetSandboxError | NameOutsidePrefix
@@ -70,7 +70,7 @@ export type ScopedDaytonaSandbox = Omit<
   >;
   readonly watchEvents: () => Effect.Effect<
     ScopedSandboxEventsConnection,
-    events.SandboxEventsError | events.ConnectSandboxEventsError,
+    events.ConnectSandboxEventsError,
     RuntimeContext | Scope.Scope
   >;
 };
@@ -367,10 +367,7 @@ export interface CreateSandboxClient {
     options?: events.ConnectSandboxEventsOptions,
   ): Effect.Effect<
     ScopedSandboxEventsConnection,
-    | events.SandboxEventsError
-    | events.ConnectSandboxEventsError
-    | sandboxes.GetSandboxError
-    | NameOutsidePrefix,
+    events.ConnectSandboxEventsError | sandboxes.GetSandboxError | NameOutsidePrefix,
     RuntimeContext | Scope.Scope
   >;
   /** Delete a sandbox. Deleting a missing sandbox succeeds. */

@@ -83,6 +83,8 @@ export * from "./OpenAICreateFineTuning.ts";
 export * from "./OpenAICreateFineTuningHttp.ts";
 export * from "./OpenAICreateImageGeneration.ts";
 export * from "./OpenAICreateImageGenerationHttp.ts";
+export * from "./OpenAICreateResponse.ts";
+export * from "./OpenAICreateResponseHttp.ts";
 export * from "./OpenAICreateTranscription.ts";
 export * from "./OpenAICreateTranscriptionHttp.ts";
 export * from "./OpenAICreateTranslation.ts";

@@ -5,7 +5,7 @@ import type * as file from "@distilled.cloud/azure/storage-file";
  * Errors a file share client operation can fail with: the typed
  * `@distilled.cloud/azure/storage-file` errors, e.g. `ResourceNotFound`,
  * `ParentNotFound`, `DirectoryNotEmpty`, or
- * `SchemaRegistryStorageAccessDenied` (`AuthorizationPermissionMismatch`)
+ * `StorageAuthorizationFailure` (`AuthorizationPermissionMismatch`)
  * while a new role assignment propagates.
  */
 export type FileShareError =

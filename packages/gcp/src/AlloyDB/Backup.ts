@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -343,7 +344,7 @@ const toAttrs = (backup: alloydb.Backup, project: string) => {
     annotations: stringMapOf(backup.annotations),
     state: backup.state,
     type: normalizeType(backup.type),
-    sizeBytes: backup.sizeBytes,
+    sizeBytes: int64Strings(backup.sizeBytes),
     encryptionConfig: toEncryptionConfig(backup.encryptionConfig),
     databaseVersion: backup.databaseVersion,
     clusterUid: backup.clusterUid,

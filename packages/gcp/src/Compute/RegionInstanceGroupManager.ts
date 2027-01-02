@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -430,7 +431,7 @@ const toAttrs = (manager: compute.InstanceGroupManager, project: string) => {
     namedPorts: fromApiPorts(manager.namedPorts),
     versions: fromApiVersions(manager.versions),
     instanceGroup: manager.instanceGroup,
-    managerId: manager.id,
+    managerId: int64Strings(manager.id),
     selfLink: manager.selfLink,
     creationTimestamp: manager.creationTimestamp,
     isStable: manager.status?.isStable,

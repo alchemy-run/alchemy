@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -248,7 +249,7 @@ const toBackendServiceRef = (project: string, region: string, service: string): 
 const toAttrs = (proxy: compute.TargetTcpProxy, project: string) => {
   const parsed = parseDescription(proxy.description);
   return {
-    targetTcpProxyName: proxy.name ?? proxy.id ?? "",
+    targetTcpProxyName: proxy.name ?? int64Strings(proxy.id) ?? "",
     project,
     region: lastSegment(proxy.region).toLowerCase(),
     description: parsed.description,
@@ -257,7 +258,7 @@ const toAttrs = (proxy: compute.TargetTcpProxy, project: string) => {
     proxyBind: proxy.proxyBind === true,
     loadBalancingScheme: proxy.loadBalancingScheme,
     selfLink: proxy.selfLink,
-    targetTcpProxyId: proxy.id,
+    targetTcpProxyId: int64Strings(proxy.id),
     creationTimestamp: proxy.creationTimestamp,
     kind: proxy.kind,
   };

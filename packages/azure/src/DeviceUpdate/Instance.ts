@@ -240,11 +240,10 @@ const sameIds = (a: string[], b: string[]) =>
  * Device Update validates on create that its first-party service principal
  * can manage every listed hub (`IoT Hub Data Contributor`). A role
  * assignment made in the same deploy takes a while to propagate, during
- * which the PUT fails with `ResourceCreationValidateFailed` (typed as
- * `DatadogMonitorCreationValidateFailed`, which shares the ARM code).
+ * which the PUT fails with `ResourceCreationValidateFailed`.
  */
 const whileHubAccessPropagating = {
-  while: (e: { readonly _tag: string }) => e._tag === "DatadogMonitorCreationValidateFailed",
+  while: (e: { readonly _tag: string }) => e._tag === "ResourceCreationValidateFailed",
   schedule: Schedule.spaced("15 seconds"),
   times: 12,
 } as const;

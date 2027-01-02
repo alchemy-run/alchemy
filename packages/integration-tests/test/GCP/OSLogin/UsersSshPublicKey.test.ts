@@ -78,7 +78,7 @@ test.provider.skipIf(!user || !!process.env.FAST)(
       expect(fetched.name).toEqual(created.name);
       expect(fetched.fingerprint).toEqual(created.fingerprint);
       expect(fetched.key).toEqual(KEY1);
-      expect(fetched.expirationTimeUsec).toEqual(EXPIRY_A);
+      expect(String(fetched.expirationTimeUsec)).toEqual(EXPIRY_A);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
@@ -97,7 +97,7 @@ test.provider.skipIf(!user || !!process.env.FAST)(
       const fetchedUpdate = yield* oslogin.getUsersSshPublicKeys({
         name: updated.name,
       });
-      expect(fetchedUpdate.expirationTimeUsec).toEqual(EXPIRY_B);
+      expect(String(fetchedUpdate.expirationTimeUsec)).toEqual(EXPIRY_B);
       expect(fetchedUpdate.key).toEqual(KEY1);
 
       const replaced = yield* stack.deploy(

@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -295,7 +296,7 @@ const toPolicyName = (id: string, name: string | undefined, existing?: string) =
 const toAttrs = (policy: dns.Policy, project: string) => ({
   policyName: policy.name ?? "",
   project,
-  id: policy.id,
+  id: int64Strings(policy.id),
   description: parseDescription(policy.description).description,
   enableInboundForwarding: policy.enableInboundForwarding === true,
   enableLogging: policy.enableLogging === true,

@@ -64,9 +64,9 @@ test.provider(
         clusterName: redis.clusterName,
         databaseName: "default",
       });
-      expect(keys.primaryKey?.length).toBeGreaterThan(0);
+      expect(keys.primaryKey ? Redacted.value(keys.primaryKey).length : 0).toBeGreaterThan(0);
       expect(database.primaryKey ? Redacted.value(database.primaryKey) : undefined).toEqual(
-        keys.primaryKey,
+        keys.primaryKey ? Redacted.value(keys.primaryKey) : undefined,
       );
       const observed = yield* get();
       expect(observed.properties?.evictionPolicy).toEqual("NoEviction");

@@ -14,6 +14,7 @@ import * as ports from "@distilled.cloud/daytona/v2/ports";
 import * as previews from "@distilled.cloud/daytona/v2/previews";
 import * as processes from "@distilled.cloud/daytona/v2/processes";
 import type { DaytonaOpError } from "@distilled.cloud/daytona/v2/Protocol";
+import * as Pty from "@distilled.cloud/daytona/v2/Pty";
 import * as sandboxes from "@distilled.cloud/daytona/v2/sandboxes";
 import * as sessions from "@distilled.cloud/daytona/v2/sessions";
 import * as snapshots from "@distilled.cloud/daytona/v2/snapshots";
@@ -23,13 +24,14 @@ import * as toolboxVolumes from "@distilled.cloud/daytona/v2/toolbox_volumes";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
 import { reveal } from "alchemy/Util/Redaction";
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import type * as Layer from "effect/Layer";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
@@ -107,7 +109,7 @@ export type DaytonaError =
   | filesSvc.DeleteFileError
   | filesSvc.CreateFolderError
   | previews.CreateSandboxPreviewUrlError
-  | toolbox.ToolboxSocketError
+  | Pty.ToolboxSocketError
   | toolbox.ToolboxStreamError
   | HttpClientError.HttpClientError;
 
@@ -290,6 +292,25 @@ export interface SandboxPty extends Sandbox.Pty<DaytonaError, PtyOpenOptions | u
   ): Effect.Effect<PtyConnection, DaytonaError, RuntimeContext | Scope.Scope>;
 }
 
+/** An open sandbox events socket. */
+export interface SandboxEventsConnection {
+  /** The region whose socket this is. */
+  readonly region: string;
+  /** State frames as they arrive. Consume it once. */
+  readonly events: Stream.Stream<events.ServerFrame, events.SandboxEventsError>;
+  /** Follow more sandboxes. */
+  readonly subscribe: (
+    ids: ReadonlyArray<string | events.SubscribeRequestIdsItem>,
+  ) => Effect.Effect<void, events.SandboxEventsError>;
+  /** Stop following sandboxes. */
+  readonly unsubscribe: (
+    ids: ReadonlyArray<string>,
+  ) => Effect.Effect<void, events.SandboxEventsError>;
+  readonly ping: Effect.Effect<void, events.SandboxEventsError>;
+  /** Close the socket before its scope does. */
+  readonly close: Effect.Effect<void, events.SandboxEventsError>;
+}
+
 /** Streaming and WebSocket process methods exposed under `sandbox.processes`. */
 export interface SandboxProcessStreams {
   /**
@@ -312,10 +333,10 @@ export interface SandboxProcessStreams {
    * `pty.attach` wrap this.
    */
   attachPty(
-    request: toolbox.AttachPtyRequest,
+    request: Pty.ConnectPtyRequest,
   ): Effect.Effect<
-    toolbox.PtyAttachment,
-    toolbox.ToolboxSocketError | toolbox.ToolboxSetupError | InvalidInput,
+    Pty.PtyConnection["Service"],
+    Pty.ToolboxSocketError | toolbox.ToolboxSetupError | InvalidInput,
     RuntimeContext | Scope.Scope
   >;
 }
@@ -478,8 +499,8 @@ export interface DaytonaSandbox
    * ```
    */
   watchEvents(): Effect.Effect<
-    events.SandboxEventsConnection,
-    events.SandboxEventsError | events.ConnectSandboxEventsError,
+    SandboxEventsConnection,
+    events.ConnectSandboxEventsError,
     RuntimeContext | Scope.Scope
   >;
   /**
@@ -833,6 +854,27 @@ export type SandboxMethods = Omit<
   "sandboxId" | "name" | "regionId" | "toolboxProxyUrl"
 >;
 
+/** Open the sandbox events socket in the caller's scope. */
+export const connectSandboxEvents = (options?: events.ConnectSandboxEventsOptions) =>
+  Effect.map(Layer.build(events.connect(options)), (context): SandboxEventsConnection => ({
+    region: Context.get(context, events.SandboxEventsConnection).region,
+    events: events
+      .sandboxEvents()
+      .pipe(Stream.mapEffect(Effect.fromResult), Stream.provideContext(context)),
+    subscribe: (ids) =>
+      events
+        .subscribe({ ids: ids.map((id) => (typeof id === "string" ? { id } : id)) })
+        .pipe(Effect.provideContext(context)),
+    unsubscribe: (ids) =>
+      events.unsubscribe({ ids: [...ids] }).pipe(Effect.provideContext(context)),
+    ping: events.ping().pipe(Effect.provideContext(context)),
+    close: events.close().pipe(Effect.provideContext(context)),
+  }));
+
+/** Attach to a process's terminal in the caller's scope. */
+const attachPty = (request: Pty.ConnectPtyRequest) =>
+  Effect.map(Layer.build(Pty.connect(request)), Context.get(Pty.PtyConnection));
+
 const downloadBytes = (path: string) =>
   filesSvc
     .downloadFile({ path })
@@ -989,7 +1031,7 @@ const makeSandboxMethods = (
       runStream(toolbox.watchFiles({ path, recursive: options?.recursive })),
   };
 
-  const wrapPty = (processId: string, attachment: toolbox.PtyAttachment): PtyConnection => ({
+  const wrapPty = (processId: string, attachment: Pty.PtyConnection["Service"]): PtyConnection => ({
     id: processId,
     output: attachment.output,
     write: attachment.write,
@@ -1017,11 +1059,11 @@ const makeSandboxMethods = (
             keepLogs: "until_cleanup",
           }),
         );
-        const attachment = yield* runSocket(toolbox.attachPty({ id: created.id }));
+        const attachment = yield* runSocket(attachPty({ id: created.id }));
         return wrapPty(created.id, attachment);
       }),
     attach: (processId, options) =>
-      runSocket(toolbox.attachPty({ id: processId, cursor: options?.cursor })).pipe(
+      runSocket(attachPty({ id: processId, cursor: options?.cursor })).pipe(
         Effect.map((attachment) => wrapPty(processId, attachment)),
       ),
   };
@@ -1082,18 +1124,16 @@ const makeSandboxMethods = (
     watchEvents: () =>
       Effect.flatMap(identity, (sandbox) =>
         run(
-          events
-            .connectSandboxEvents({
-              initialSubscriptions: [{ id: sandbox.id }],
-            })
-            .pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal)),
+          connectSandboxEvents({ initialSubscriptions: [{ id: sandbox.id }] }).pipe(
+            Effect.provide(Socket.layerWebSocketConstructorGlobal),
+          ),
         ),
       ),
     previews: scopeModule(previews, fixed, run),
     processes: {
       ...scopeToolbox(processes),
       streamProcessLogs: (request) => runStream(toolbox.streamProcessLogs(request)),
-      attachPty: (request) => runSocket(toolbox.attachPty(request)),
+      attachPty: (request) => runSocket(attachPty(request)),
     },
     sessions: scopeToolbox(sessions),
     fs: {

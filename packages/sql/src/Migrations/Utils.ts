@@ -3,6 +3,23 @@ import type { MigrationDialect } from "./Format.ts";
 /** Matches drizzle-kit v1 migration directories: `YYYYMMDDHHMMSS_name`. */
 export const DRIZZLE_DIR_PATTERN = /^\d{14}_.+/;
 
+/** The one file a directory-layout migration runs, relative to the migrations directory. */
+const DIRECTORY_MIGRATION_FILE = /^\d{14}_[^\\/]+[\\/]migration\.sql$/;
+
+/**
+ * Keep the hashes of the files that run. One `<timestamp>_<name>/migration.sql`
+ * makes the whole directory the directory layout, where no other `.sql` file
+ * runs (a `down.sql` beside it, say); a flat directory runs every file.
+ *
+ * State written before mixed directories were refused also lists files that
+ * were skipped, so prior hashes go through this too: a file that never ran is
+ * not history, and moving it is not a rewrite.
+ */
+export const hashesOfRunFiles = (hashes: Record<string, string>): Record<string, string> => {
+  const run = Object.entries(hashes).filter(([file]) => DIRECTORY_MIGRATION_FILE.test(file));
+  return run.length > 0 ? Object.fromEntries(run) : hashes;
+};
+
 /**
  * Parse a 14-digit `YYYYMMDDHHMMSS` prefix into UTC millis (drizzle's
  * `formatToMillis`). Returns undefined when the name has no such prefix.

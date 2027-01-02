@@ -67,10 +67,7 @@ const azure = Layer.mergeAll(Azure.environmentFromAuthProvider(), Azure.fromAuth
 type Body = { ok: boolean; result?: any; tag?: string; error?: string };
 
 /** Typed tags Azure Files answers while a new role assignment propagates. */
-const ACCESS_PENDING = new Set([
-  "SchemaRegistryStorageAccessDenied",
-  "StorageAuthorizationFailure",
-]);
+const ACCESS_PENDING = new Set(["StorageAuthorizationFailure"]);
 
 const outputs = Effect.gen(function* () {
   const out = yield* stack;

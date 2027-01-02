@@ -115,7 +115,10 @@ export default CognitoTestFunction.make(
           });
           const signIn = yield* auth.initiateAuth({
             AuthFlow: "USER_PASSWORD_AUTH",
-            AuthParameters: { USERNAME: username, PASSWORD },
+            AuthParameters: {
+              USERNAME: Redacted.make(username),
+              PASSWORD: Redacted.make(PASSWORD),
+            },
           });
           const accessToken = signIn.AuthenticationResult?.AccessToken?.pipe(Redacted.value);
           const me = accessToken
@@ -203,7 +206,10 @@ export default CognitoTestFunction.make(
           const confirmed = yield* admin.adminGetUser({ Username: Redacted.make(username) });
           const signIn = yield* auth.initiateAuth({
             AuthFlow: "USER_PASSWORD_AUTH",
-            AuthParameters: { USERNAME: username, PASSWORD },
+            AuthParameters: {
+              USERNAME: Redacted.make(username),
+              PASSWORD: Redacted.make(PASSWORD),
+            },
           });
           yield* admin.adminDeleteUser({ Username: Redacted.make(username) });
           return yield* HttpServerResponse.json({
@@ -234,7 +240,10 @@ export default CognitoTestFunction.make(
           });
           const signIn = yield* auth.initiateAuth({
             AuthFlow: "USER_PASSWORD_AUTH",
-            AuthParameters: { USERNAME: username, PASSWORD },
+            AuthParameters: {
+              USERNAME: Redacted.make(username),
+              PASSWORD: Redacted.make(PASSWORD),
+            },
           });
           const firstToken = signIn.AuthenticationResult?.AccessToken?.pipe(Redacted.value)!;
           yield* auth.changePassword({
@@ -244,7 +253,10 @@ export default CognitoTestFunction.make(
           });
           const reAuth = yield* auth.initiateAuth({
             AuthFlow: "USER_PASSWORD_AUTH",
-            AuthParameters: { USERNAME: username, PASSWORD: NEW_PASSWORD },
+            AuthParameters: {
+              USERNAME: Redacted.make(username),
+              PASSWORD: Redacted.make(NEW_PASSWORD),
+            },
           });
           const accessToken = reAuth.AuthenticationResult?.AccessToken?.pipe(Redacted.value)!;
           yield* auth.updateUserAttributes({

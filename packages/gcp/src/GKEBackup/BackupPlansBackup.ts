@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -217,7 +218,7 @@ const toAttrs = (item: gkebackup.Backup, project: string, region: string) => {
     manual: item.manual,
     containsVolumeData: item.containsVolumeData,
     containsSecrets: item.containsSecrets,
-    sizeBytes: item.sizeBytes,
+    sizeBytes: int64Strings(item.sizeBytes),
     description: item.description,
     labels: userLabels(item.labels),
     state: item.state,

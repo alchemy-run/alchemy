@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -152,7 +153,7 @@ export type Reservation = Resource<
     /** Reservation edition (`STANDARD`, `ENTERPRISE`, …). */
     edition: string | undefined;
     /** Autoscale settings, including current extra slots. */
-    autoscale: bigqueryreservation.Autoscale | undefined;
+    autoscale: Int64Strings<bigqueryreservation.Autoscale> | undefined;
     /** Job concurrency target. */
     concurrency: string | undefined;
     /** Overall slot cap, if set. */
@@ -170,7 +171,7 @@ export type Reservation = Resource<
     /** Whether this is a multi-region auxiliary reservation. */
     multiRegionAuxiliary: boolean;
     /** Per-project scheduling policy. */
-    schedulingPolicy: bigqueryreservation.SchedulingPolicy | undefined;
+    schedulingPolicy: Int64Strings<bigqueryreservation.SchedulingPolicy> | undefined;
     /** DR replication status of the primary replica. */
     replicationStatus: bigqueryreservation.ReplicationStatus | undefined;
     /** RFC3339 creation timestamp. */
@@ -345,19 +346,19 @@ const toAttrs = (current: bigqueryreservation.Reservation, project: string) => {
     project: parsed.project || project,
     location: parsed.location,
     labels: userLabels(current.labels),
-    slotCapacity: current.slotCapacity,
+    slotCapacity: int64Strings(current.slotCapacity),
     ignoreIdleSlots: current.ignoreIdleSlots === true,
     edition: current.edition,
-    autoscale: current.autoscale,
-    concurrency: current.concurrency,
-    maxSlots: current.maxSlots,
+    autoscale: int64Strings(current.autoscale),
+    concurrency: int64Strings(current.concurrency),
+    maxSlots: int64Strings(current.maxSlots),
     scalingMode: current.scalingMode,
     reservationGroup: current.reservationGroup,
     secondaryLocation: current.secondaryLocation,
     primaryLocation: current.primaryLocation,
     originalPrimaryLocation: current.originalPrimaryLocation,
     multiRegionAuxiliary: current.multiRegionAuxiliary === true,
-    schedulingPolicy: current.schedulingPolicy,
+    schedulingPolicy: int64Strings(current.schedulingPolicy),
     replicationStatus: current.replicationStatus,
     creationTime: current.creationTime,
     updateTime: current.updateTime,
@@ -387,17 +388,21 @@ const listOwnedAt = (project: string, location: string) =>
     );
 
 const desiredAutoscale = (news: ReservationProps): bigqueryreservation.Autoscale | undefined =>
-  news.autoscale === undefined ? undefined : compact({ maxSlots: news.autoscale.maxSlots });
+  news.autoscale === undefined
+    ? undefined
+    : int64Input(compact({ maxSlots: news.autoscale.maxSlots }));
 
 const desiredSchedulingPolicy = (
   news: ReservationProps,
 ): bigqueryreservation.SchedulingPolicy | undefined =>
   news.schedulingPolicy === undefined
     ? undefined
-    : compact({
-        maxSlots: news.schedulingPolicy.maxSlots,
-        concurrency: news.schedulingPolicy.concurrency,
-      });
+    : int64Input(
+        compact({
+          maxSlots: news.schedulingPolicy.maxSlots,
+          concurrency: news.schedulingPolicy.concurrency,
+        }),
+      );
 
 const toBody = (
   news: ReservationProps,
@@ -408,20 +413,22 @@ const toBody = (
     ignoreIdleSlots: boolean;
   },
 ): bigqueryreservation.Reservation =>
-  compact({
-    slotCapacity: extras.slotCapacity,
-    ignoreIdleSlots: extras.ignoreIdleSlots,
-    edition: extras.edition,
-    labels,
-    autoscale: desiredAutoscale(news),
-    concurrency: news.concurrency,
-    maxSlots: news.maxSlots,
-    scalingMode: news.scalingMode,
-    reservationGroup: news.reservationGroup,
-    secondaryLocation: news.secondaryLocation,
-    multiRegionAuxiliary: news.multiRegionAuxiliary,
-    schedulingPolicy: desiredSchedulingPolicy(news),
-  });
+  int64Input(
+    compact({
+      slotCapacity: extras.slotCapacity,
+      ignoreIdleSlots: extras.ignoreIdleSlots,
+      edition: extras.edition,
+      labels,
+      autoscale: int64Strings(desiredAutoscale(news)),
+      concurrency: news.concurrency,
+      maxSlots: news.maxSlots,
+      scalingMode: news.scalingMode,
+      reservationGroup: news.reservationGroup,
+      secondaryLocation: news.secondaryLocation,
+      multiRegionAuxiliary: news.multiRegionAuxiliary,
+      schedulingPolicy: int64Strings(desiredSchedulingPolicy(news)),
+    }),
+  );
 
 export const ReservationProvider = () =>
   Provider.succeed(Reservation, {
@@ -524,15 +531,17 @@ export const ReservationProvider = () =>
       const observedLabels = tagRecord(current.labels);
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
-      const slotCapacityChanged = slotCapacityOf(current.slotCapacity) !== slotCapacity;
+      const slotCapacityChanged =
+        slotCapacityOf(int64Strings(current.slotCapacity)) !== slotCapacity;
       const ignoreIdleSlotsChanged = (current.ignoreIdleSlots === true) !== ignoreIdleSlots;
       const autoscaleChanged =
         news.autoscale !== undefined &&
-        (current.autoscale?.maxSlots ?? "") !== (news.autoscale.maxSlots ?? "");
+        (int64Strings(current.autoscale?.maxSlots) ?? "") !== (news.autoscale.maxSlots ?? "");
       const concurrencyChanged =
-        news.concurrency !== undefined && (current.concurrency ?? "") !== news.concurrency;
+        news.concurrency !== undefined &&
+        (int64Strings(current.concurrency) ?? "") !== news.concurrency;
       const maxSlotsChanged =
-        news.maxSlots !== undefined && (current.maxSlots ?? "") !== news.maxSlots;
+        news.maxSlots !== undefined && (int64Strings(current.maxSlots) ?? "") !== news.maxSlots;
       const scalingModeChanged =
         news.scalingMode !== undefined && (current.scalingMode ?? "") !== news.scalingMode;
       const reservationGroupChanged =
@@ -543,7 +552,8 @@ export const ReservationProvider = () =>
         (current.secondaryLocation ?? "") !== news.secondaryLocation;
       const schedulingPolicyChanged =
         news.schedulingPolicy !== undefined &&
-        jsonOf(current.schedulingPolicy) !== jsonOf(desiredSchedulingPolicy(news));
+        jsonOf(int64Strings(current.schedulingPolicy)) !==
+          jsonOf(int64Strings(desiredSchedulingPolicy(news)));
 
       const updateMask = [
         labelsChanged ? "labels" : undefined,

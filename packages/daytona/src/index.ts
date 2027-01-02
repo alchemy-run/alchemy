@@ -61,6 +61,7 @@ export type {
   PtyConnection,
   PtyOpenOptions,
   SandboxBulkFiles,
+  SandboxEventsConnection,
   SandboxFiles,
   SandboxPreviewPort,
   SandboxProcess,

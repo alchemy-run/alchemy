@@ -1,6 +1,7 @@
 import * as Azure from "@alchemy.run/azure";
 import type { Limit } from "@alchemy.run/test";
 import type { AzureOpError } from "@distilled.cloud/azure";
+import type { NetworkOperationInProgress } from "@distilled.cloud/azure/network";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -20,7 +21,9 @@ export const subscriptionId = Effect.map(
 );
 
 /** Poll an out-of-band GET until it reports a typed not-found. */
-export const untilGone = <A, R>(get: Effect.Effect<A, AzureOpError, R>) =>
+export const untilGone = <A, R>(
+  get: Effect.Effect<A, AzureOpError | NetworkOperationInProgress, R>,
+) =>
   get.pipe(
     Effect.as("found" as const),
     Effect.catchTag(["ResourceNotFound", "ResourceGroupNotFound", "NotFound"], () =>

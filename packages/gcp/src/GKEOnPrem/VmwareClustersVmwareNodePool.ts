@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -104,7 +105,7 @@ export type VmwareClustersVmwareNodePool = Resource<
     /** Location id. */
     location: string;
     /** Node configuration. */
-    config: gkeonprem.VmwareNodeConfig | undefined;
+    config: Int64Strings<gkeonprem.VmwareNodeConfig> | undefined;
     /** User display name with the Alchemy ownership prefix stripped. */
     displayName: string | undefined;
     /** Anthos version. */
@@ -199,7 +200,7 @@ const toAttrs = (item: gkeonprem.VmwareNodePool, project: string, region: string
     vmwareCluster: parsed.parent,
     project: parsed.project || project,
     location: parsed.location,
-    config: item.config,
+    config: int64Strings(item.config),
     displayName: ownership.text,
     onPremVersion: item.onPremVersion,
     nodePoolAutoscaling: item.nodePoolAutoscaling,
@@ -341,7 +342,7 @@ export const VmwareClustersVmwareNodePoolProvider = () =>
       const annotations = desiredAnnotations(ownership, news.labels, news.annotations);
       const displayName = encodeOwnership(ownership, news.displayName);
       const body: gkeonprem.VmwareNodePool = {
-        config: news.config,
+        config: int64Input(news.config),
         displayName,
         onPremVersion: news.onPremVersion,
         nodePoolAutoscaling: news.nodePoolAutoscaling,
@@ -371,7 +372,7 @@ export const VmwareClustersVmwareNodePoolProvider = () =>
       const mask = fieldMask([
         differs(current.annotations, annotations) && "annotations",
         !sameText(parseOwnership(current.displayName).text, news.displayName) && "displayName",
-        differs(current.config, news.config) && "config",
+        differs(int64Strings(current.config), news.config) && "config",
         differs(current.onPremVersion, news.onPremVersion) && "onPremVersion",
         differs(current.nodePoolAutoscaling, news.nodePoolAutoscaling) && "nodePoolAutoscaling",
       ]);

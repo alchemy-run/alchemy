@@ -7,6 +7,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -78,12 +79,16 @@ export default class HandleHost extends Daytona.Sandbox<HandleHost>()(
       );
 
     const waitStatus = (box: Daytona.ScopedDaytonaSandbox, status: string) =>
-      box.getSandbox({ wait: status, timeout_ms: 30_000 }).pipe(
+      box.getSandbox({ wait_exact: status, timeout_ms: 30_000 }).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("1 second"),
           until: (s) => s.status === status,
-          times: 6,
+          times: 20,
         }),
+        Effect.filterOrFail(
+          (s) => s.status === status,
+          (s) => new Error(`sandbox is ${s.status}, expected ${status}`),
+        ),
       );
 
     const scenarios: Record<
@@ -343,6 +348,43 @@ export default class HandleHost extends Daytona.Sandbox<HandleHost>()(
         };
       }),
 
+      // The binding's own event socket: subscribe, unsubscribe and ping on a live connection.
+      events: Effect.gen(function* () {
+        const box = yield* scopedBox("handle-events");
+        const conn = yield* boxes.connectEvents({ initialSubscriptions: [{ id: box.sandboxId }] });
+        const seen = yield* Ref.make<ReadonlyArray<string>>([]);
+        const reader = yield* conn.events.pipe(
+          Stream.runForEach((frame) => Ref.update(seen, (all) => [...all, frame.type])),
+          Effect.forkScoped,
+        );
+        const count = (type: string, atLeast: number) =>
+          Ref.get(seen).pipe(
+            Effect.map((all) => all.filter((t) => t === type).length),
+            Effect.repeat({
+              schedule: Schedule.spaced("250 millis"),
+              until: (n) => n >= atLeast,
+              times: 40,
+            }),
+          );
+        const snapshots = yield* count("snapshot", 1);
+        yield* conn.ping;
+        const pongs = yield* count("pong", 1);
+        yield* conn.unsubscribe([box.sandboxId]);
+        yield* conn.subscribe([box.sandboxId]);
+        const resubscribed = (yield* count("snapshot", snapshots + 1)) > snapshots;
+        const outsider = (yield* target.getSandbox()).id;
+        const outside = yield* conn.subscribe([outsider]).pipe(
+          Effect.as("subscribed"),
+          Effect.catchTag("Daytona.NameOutsidePrefix", (e) => Effect.succeed(e._tag)),
+        );
+        yield* conn.close;
+        const ended = yield* Fiber.await(reader).pipe(
+          Effect.map(Exit.isSuccess),
+          Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }),
+        );
+        return { snapshots, pongs, resubscribed, outside, ended };
+      }),
+
       // Stop/start, pause/resume and restart, observed through the sandbox's event socket.
       power: Effect.gen(function* () {
         const box = yield* scopedBox("handle-power");
@@ -364,7 +406,14 @@ export default class HandleHost extends Daytona.Sandbox<HandleHost>()(
         yield* waitStatus(box, "running");
         const marker = (yield* box.exec("cat /var/tmp/fx-marker")).stdout.trim();
 
-        yield* box.pauseSandbox();
+        // `getSandbox` can answer `running` a moment before pause stops refusing a booting sandbox.
+        yield* box.pauseSandbox().pipe(
+          Effect.retry({
+            while: (e) => e._tag === "Conflict",
+            schedule: Schedule.spaced("1 second"),
+            times: 20,
+          }),
+        );
         yield* waitStatus(box, "paused");
         yield* box.resumeSandbox();
         yield* waitStatus(box, "running");

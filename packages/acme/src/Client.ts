@@ -9,6 +9,7 @@
  */
 import * as Acme from "@distilled.cloud/acme";
 import * as acme from "@distilled.cloud/acme/acme";
+import type { ConfigError } from "@distilled.cloud/core/errors";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -57,7 +58,7 @@ export interface AccountCredentials {
  */
 export const accountLayer = (
   credentials: AccountCredentials,
-): Layer.Layer<Acme.Credentials | HttpClient.HttpClient> => {
+): Layer.Layer<Acme.Credentials | HttpClient.HttpClient, ConfigError> => {
   const creds = Acme.layer({
     directoryUrl: credentials.ca.directoryUrl,
     accountKey: credentials.accountKey,
@@ -400,6 +401,8 @@ export const revokeCertificate = (
     const config = yield* resolve;
     const jwk = yield* privateKeyToJwk(request.privateKey);
     return yield* revoke.pipe(
-      Effect.provide(Acme.layer({ directoryUrl: config.directoryUrl, accountKey: jwk })),
+      Effect.provide(
+        Acme.layer({ directoryUrl: config.directoryUrl, accountKey: jwk }).pipe(Layer.orDie),
+      ),
     );
   });

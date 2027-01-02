@@ -48,10 +48,11 @@ export const runCases = Effect.fn(function* (prefix: string) {
     "a sealed value opens",
     Effect.gen(function* () {
       yield* fresh("a");
-      const sealed = yield* vault.seal(Name, subject("a"), "Sam");
+      // A space is in no base64, so a box holds this only where it was not sealed.
+      const sealed = yield* vault.seal(Name, subject("a"), "Sam Lee");
       const opened = yield* vault.open(Name, sealed);
       return check(
-        Option.getOrNull(opened) === "Sam" && !sealed.box.includes("Sam"),
+        Option.getOrNull(opened) === "Sam Lee" && !sealed.box.includes("Sam Lee"),
         `opened ${JSON.stringify(opened)} from ${sealed.box}`,
       );
     }),

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { DeleteNotConfirmed } from "../Errors.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   isUserManagedAclEntity,
@@ -127,7 +128,7 @@ const toAttrs = (acl: storage.ObjectAccessControl, bucketName: string, object: s
   object: acl.object ?? object,
   entity: acl.entity ?? "",
   role: acl.role ?? "",
-  generation: acl.generation,
+  generation: int64Strings(acl.generation),
   id: acl.id,
   domain: acl.domain,
   email: acl.email,
@@ -142,7 +143,7 @@ const getByEntity = (bucketName: string, object: string, entity: string, generat
       bucket: bucketName,
       object,
       entity,
-      generation,
+      generation: int64Input(generation),
     })
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
@@ -285,7 +286,13 @@ export const ObjectAccessControlProvider = () =>
 
       if (current === undefined) {
         const created = yield* storage
-          .insertObjectAccessControls({ entity, role, bucket: bucketName, object, generation })
+          .insertObjectAccessControls({
+            entity,
+            role,
+            bucket: bucketName,
+            object,
+            generation: int64Input(generation),
+          })
           .pipe(
             Effect.catchTag("Conflict", () => getByEntity(bucketName, object, entity, generation)),
           );
@@ -306,7 +313,7 @@ export const ObjectAccessControlProvider = () =>
           bucket: bucketName,
           object,
           entity,
-          generation,
+          generation: int64Input(generation),
         });
       }
 
@@ -323,7 +330,7 @@ export const ObjectAccessControlProvider = () =>
           bucket: bucketName,
           object,
           entity,
-          generation: output.generation,
+          generation: int64Input(output.generation),
         })
         .pipe(
           Effect.as(true),

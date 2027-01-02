@@ -250,7 +250,7 @@ const getByNamespaced = (name: string) =>
 // A namespaced name holds the project id, so a parent given by project
 // number is searched by listing its keys.
 const findUnderParent = (parent: string, shortName: string) =>
-  resourcemanager.listTagKeys.items({ parent }).pipe(
+  resourcemanager.listTagKeys.pages({ parent }).pipe(
     Stream.flatMap((page) => Stream.fromIterable(page.tagKeys ?? [])),
     Stream.filter((key) => key.shortName === shortName),
     Stream.runHead,

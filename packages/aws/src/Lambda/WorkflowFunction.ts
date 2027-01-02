@@ -1,7 +1,6 @@
 import type { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as Lambda from "@distilled.cloud/aws/lambda";
 import type { InputProps } from "alchemy/Input";
-import * as Output from "alchemy/Output";
 import { readEnvString } from "alchemy/RuntimeContext";
 import { reveal } from "alchemy/Util/Redaction";
 import {
@@ -38,6 +37,7 @@ import {
   type DurableFunctionProps,
 } from "./DurableFunction.ts";
 import { Function } from "./Function.ts";
+import { durableExecutionStatements } from "./internal.ts";
 import { qualifierOf } from "./QualifiedArn.ts";
 
 type WorkflowNames<W> = W extends Workflow.Workflow<infer Name, any, any, any> ? Name : never;
@@ -216,27 +216,7 @@ export const DurableFunctionEngine = <
       const fn = yield* host;
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         yield* bind`AWS.Lambda.DurableFunctionEngine(${fn})`({
-          policyStatements: [
-            {
-              Effect: "Allow",
-              Action: ["lambda:InvokeFunction"],
-              Resource: [fn.functionArn, Output.interpolate`${fn.functionArn}:*`],
-            },
-            // Durable execution ARNs aren't function ARNs, so reading and
-            // signalling runs is granted account-wide, as the host's own is.
-            {
-              Effect: "Allow",
-              Action: [
-                "lambda:ListDurableExecutionsByFunction",
-                "lambda:GetDurableExecution",
-                "lambda:GetDurableExecutionHistory",
-                "lambda:StopDurableExecution",
-                "lambda:SendDurableExecutionCallbackSuccess",
-                "lambda:SendDurableExecutionCallbackFailure",
-              ],
-              Resource: ["*"],
-            },
-          ],
+          policyStatements: durableExecutionStatements(fn.functionArn),
         });
       }
       const functionName = yield* fn.functionName;

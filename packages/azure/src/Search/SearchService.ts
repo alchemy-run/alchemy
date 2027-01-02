@@ -450,11 +450,8 @@ const readKeys = Effect.fn(function* (
   const admin = yield* search.GetAdminKey(where);
   const query = yield* search.QueryKeysListBySearchService(where);
   return {
-    // The API returns this secret as a plain string.
-    primaryAdminKey: admin.primaryKey === undefined ? undefined : Redacted.make(admin.primaryKey),
-    // The API returns this secret as a plain string.
-    secondaryAdminKey:
-      admin.secondaryKey === undefined ? undefined : Redacted.make(admin.secondaryKey),
+    primaryAdminKey: admin.primaryKey,
+    secondaryAdminKey: admin.secondaryKey,
     // The API returns this secret as a plain string.
     queryKey:
       query.value?.[0]?.key === undefined ? undefined : Redacted.make(query.value?.[0]?.key),

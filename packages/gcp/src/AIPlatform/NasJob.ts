@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, type Int64Strings } from "../internal/Int64.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { isJobTerminal } from "./internal.ts";
@@ -46,7 +47,7 @@ export type NasJobProps = {
   /**
    * Neural Architecture Search specification.
    */
-  nasJobSpec: aiplatform.GoogleCloudAiplatformV1NasJobSpec;
+  nasJobSpec: Int64Strings<aiplatform.GoogleCloudAiplatformV1NasJobSpec>;
   /**
    * Enable restricted-image training for the tenant project.
    * @default false
@@ -252,7 +253,7 @@ export const NasJobProvider = () =>
           .createProjectsLocationsNasJobs({
             displayName,
             labels: desiredLabels,
-            nasJobSpec: news.nasJobSpec,
+            nasJobSpec: int64Input(news.nasJobSpec),
             enableRestrictedImageTraining: news.enableRestrictedImageTraining === true,
             encryptionSpec: news.encryptionSpec,
             parent: `projects/${env.project}/locations/${location}`,

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { stripInternalLabels } from "../Labels.ts";
 import { waitForOperation as waitForGcpOperation } from "../Operation.ts";
 
@@ -254,7 +255,7 @@ export const deleteChildResources = (workload: ApiWorkload) =>
     yield* Effect.forEach(
       projects,
       (resource) => {
-        const id = resource.resourceId;
+        const id = int64Strings(resource.resourceId);
         if (id === undefined || id.length === 0) return Effect.void;
         return resourcemanager
           .deleteProjects({ name: `projects/${id}` })
@@ -266,7 +267,7 @@ export const deleteChildResources = (workload: ApiWorkload) =>
     yield* Effect.forEach(
       folders,
       (resource) => {
-        const id = resource.resourceId;
+        const id = int64Strings(resource.resourceId);
         if (id === undefined || id.length === 0) return Effect.void;
         return resourcemanager
           .deleteFolders({ name: `folders/${id}` })

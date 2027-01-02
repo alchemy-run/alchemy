@@ -314,11 +314,22 @@ Assumed
 
 **Checked** is what a rule gets when it is neither proved nor broken: it held in every model the search reached. The search stops when nothing new is left to reach, or at `limit`, and the report says which. A checked rule says why it isn't proved and what would change that: see [Refine the model from its report](#refine-the-model-from-its-report).
 
-**It did not run** names code the engine could not run: a handler written with something it has no model for, or a field read of `null`, which throws. The report says nothing of that code, so the verification fails on it. A rule it could not run is named there too, and is never reported as checked. What the options leave out on purpose, such as what an operator runs, is listed under **Assumed** instead. **Assumed** is what a pass takes for granted. Read it once. It's where a rule that verifies can still be wrong in production.
+**It did not run** names code the engine could not run: a handler written with something it has no model for, a field read of `null`, which throws, or an event made of values its schema refuses, which throws too. The report says nothing of that code, so the verification fails on it. A rule it could not run is named there too, and is never reported as checked. What the options leave out on purpose, such as what an operator runs, is listed under **Assumed** instead. **Assumed** is what a pass takes for granted. Read it once. It's where a rule that verifies can still be wrong in production.
 
 ### What a proof covers
 
-A rule an aggregate declares of itself is proved from any state its rules allow, through every command. A decision is one more writer of each aggregate it records on, and what it declares under `transitions` is proved too. So is a rewrite: the engine finds which fields of the state it can change, and the aggregate's rules have to hold whatever those become. A compaction is a writer in the same way.
+A rule an aggregate declares of itself is proved from any state its rules allow, through every command. A decision is one more writer of each aggregate it records on, and what it declares under `transitions` is proved too. A compaction is a writer in the same way.
+
+So is a rewrite. The proof replays any history beside the one the rewrite leaves, one event at a time:
+
+```typescript title="packages/domain/src/Coffer.history.ts"
+export class DoubleDeposits extends Domain.Rewrite("DoubleDeposits", {
+  of: Coffer,
+  events: { Deposited: (event) => new Deposited({ amount: event.amount * 2 }) },
+}) {}
+```
+
+After every event the doubled balance is at least the recorded one, and the recorded one was never below zero. So `NeverOverdrawn` is proved.
 
 A relation is proved across every command and decision that records on an aggregate it names, and across every rewrite and compaction where an operator can run one.
 
@@ -448,7 +459,7 @@ A proof starts from any state the proved rules allow, and most of those never ha
 ```text
   ✓ Clock.NeverSeven: checked, not proved: one step does not keep it
       ▸ fails from  count = 5, by Tick with id = "", where it records Ticked
-        that state is not reached: the search reached every model its values make (249), and it is none of them
+        that state is not reached: the search reached every model its values make (128), and it is none of them
         in the search, count was 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20
         no inferred rule rules it out: these hold, and allow it: (clock) => clock.count >= 0
         to prove it: declare a rule of Clock that rules that state out
@@ -493,33 +504,44 @@ The report names the command, the field and the check. See [Keep whole numbers e
 ### Write code a proof follows
 
 ```text
-  ✓ Tag.NeverLong: checked, not proved: the proof does not follow some of the code
-      the proof is not followed through the rule: line 43, `.length` is something only a search runs
-        to prove it: how long a text is is not followed: compare the text itself, or keep the count in the state as a whole number
+  ✓ Tag.NeverLong: checked, not proved: a proof cannot follow some of the code
+      the proof stops in the rule: Stride.model.ts:43: `/`
+        to prove it: dividing is not followed, since it rounds: keep the number undivided and multiply the other side
 ```
 
-A search still runs that code, so the rule is checked. Rewrite the line it names, or accept checked for a rule that needs it. Code the engine doesn't run at all is listed under **It did not run**, with what to write where the engine knows:
+A search still runs that code, so the rule is checked. Rewrite the line it names, or accept checked for a rule that needs it. A line in `decide` or `evolve` stops every rule of its aggregate. The first says why, and the rest name the first:
+
+```text
+  ✓ Purse.NeverPastALimit: checked, not proved: a proof cannot follow some of the code
+      the same code stops it as Purse.NeverOverdrawn: change that first (Purse.model.ts:17)
+```
+
+Code the engine doesn't run at all is listed under **It did not run**, with what to write instead:
 
 ```text
 It did not run
   - Letter.aggregate.ts:12: the operator **
       instead: multiply it out, a * a
+  - Box.aggregate.ts:14: new Took({ n: 5 }) throws: `n` is 5, and its schema allows only a whole number from 1 to 4
+      your code throws there too, so fix it: refuse the input before it is made, or have its schema allow it
 ```
+
+The second is a bug in the model, not a limit of the engine: the real constructor throws on that input too.
 
 ### Reach what the model says can happen
 
 ```text
   – Bells.ABellIsRungFiveHundredTimes: not reached
-      the search reached every model its values make (18), and none makes it
+      the search reached every model its values make (9), and none makes it
       tried Ring with id = "bell-1" | "bell-2", times = 1 | 1000
-        to reach it: name the values that make it with `values`, or a schema's `examples`: or the model can never get there, and the rule is wrong
+        to reach it: name the values that make it with `values`, or a schema's `examples`: or the model can never get there, and Bells.ABellIsRungFiveHundredTimes is wrong
 ```
 
 The search sent `times` as 1 and 1000, and the rule needs 500. Name it with `values: { times: [500] }`. Where no value could make it, the `sometimes` rule has found a command the model always refuses.
 
 ### Read the report as data
 
-`Verify.report` returns the same as data, so an agent doesn't parse text. A proved rule that leaned on something has `inferred`, and a rule that is checked or unreached has `why`:
+`Verify.report` returns the same as data, so an agent doesn't parse text. A proved rule that leaned on something has `inferred`, and every other rule that isn't `proved` or `reached` has `why`:
 
 ```typescript title="packages/domain/test/Bank.verify.test.ts"
 const report = yield* Verify.report(Bank, { apis: [CustomerApi, SupportApi] });
@@ -541,15 +563,18 @@ for (const rule of report.rules) {
 
 | `reason` | What it means | What to do |
 | --- | --- | --- |
-| `not-inductive` | One step breaks the rule from `state`, which the proved rules allow | `reached: false`: declare a rule that excludes `state`. `reached` left out: search further first |
+| `broken` | `by` took `state` to `after`, and the rule is false of `after` | Do what `fixes` says first, or fix the rule |
+| `not-inductive` | One step breaks the rule from `state`, which the proved rules allow | `reached: false`: declare a rule that excludes `state`. `reached` left out: search further first. `reached: true`: send `input` from there in a test |
 | `unbounded-whole-number` | With `strict: true`, a command can take a whole number past what JavaScript holds exactly | Add the `bound` fix's `check` to the field |
 | `not-followed` | The proof doesn't follow the code at `at` | Write what the `rewrite` fix says, or accept checked |
+| `order-matters` | What a view holds goes by which of two instances' events comes first | Fold each instance into a field or a key of its own |
+| `not-run` | The engine couldn't run the rule | Rewrite the line at `at` |
 | `starts-false` | The rule is false of `initial` | Change `initial`, or say the rule only of the states it's for |
 | `schema-not-kept` | A step isn't shown to leave a state the schema allows | Refuse the input in `decide`, or bound it |
 | `solver-gave-up` | The solver gave no answer | Say the rule more simply, or accept checked |
 | `unreached` | Nothing the search sent makes a `sometimes` rule true | Name values, or fix the rule |
 
-`inferred[].from` is `guess` or `kind` for a rule the engine tried, whose text pastes as it is, and `solver` for one to refine. `report.notRun` lists code the engine didn't run with its file, line and what to write instead.
+`inferred[].from` is `guess` or `kind` for a rule the engine tried, whose text pastes as it is, and `solver` for one to refine. `report.notRun` lists code the engine didn't run with its file, line and what to do. Its `kind` says whose fault it is: `throws` is your code's, `unsupported` is the engine's, and `left-out` is something `Verify` wasn't given.
 
 ## Keep a rule proved
 
@@ -701,15 +726,35 @@ export class Tickets extends Domain.Model("Tickets", {
 It reads fine, and every story about it passes. Verification fails:
 
 ```text
-Tickets: 1 rules
+Tickets: 1 rule
 
   ✗ Tickets.OneTicketPerSeat: broken by
       BookSeat {"_tag":"BookSeat","id":"seat-1"}
         ↳ Issue
         ↳ Issue, handling its event again
+      ▸ which leaves
+          Seat seat-1: {"booked":true}
+          Ticket ticket-1: {"seat":"seat-1"}
+          Ticket ticket-2: {"seat":"seat-1"}
+        Tickets.OneTicketPerSeat is false of that (Tickets.model.ts:77)
+        to fix it: Issue can be given one event twice: have what it sends the second time be refused, or come to the same
+        or: if the business allows this, Tickets.OneTicketPerSeat says too much: change it (Tickets.model.ts:77)
 ```
 
-A platform delivers an event to a policy at least once. The second time, `Issue` asks for another number and sends its command to another ticket. The fix is an id that comes from the event, not from outside: `new IssueTicket({ id: source.id, seat: source.id })`.
+Read it from the bottom of the sequence. `▸` is what the last step left, then comes the rule that is false of it, then what to change. A platform delivers an event to a policy at least once. The second time, `Issue` asks for another number and sends its command to another ticket. The fix is an id that comes from the event, not from outside: `new IssueTicket({ id: source.id, seat: source.id })`.
+
+Where a command breaks an aggregate's own rule, the report says what the instance held before it and after:
+
+```text
+  ✗ Purse.NeverOverdrawn: broken by
+      Add {"_tag":"Add","amount":1,"id":"purse-1"}
+      Spend {"_tag":"Spend","amount":100,"id":"purse-1"}
+      ▸ Spend, where it records Spent, left purse-1  balance = -99
+        it was  balance = 1
+        Purse.NeverOverdrawn is false of that (Purse.model.ts:23): (purse) => purse.balance >= 0
+        to fix it: have Purse refuse Spend in `decide` where it would leave that (Purse.model.ts:17), or have what it records leave another state
+        or: if the business allows this, Purse.NeverOverdrawn says too much: change it (Purse.model.ts:23)
+```
 
 ## External systems answer anything
 
@@ -721,7 +766,6 @@ This shop holds an order the risk service calls risky, and a rule says no order 
   ✗ Shop.NoOrderIsHeld: broken by
       Place {"_tag":"Place","id":"order-1","total":100}
         ↳ Review
-        ↳ Review, handling its event again
 ```
 
 The policy holds an order whose score is past 1. That number is in the handler and in no schema, and the search found it by running the handler. If the vendor only answers between 0 and 1, say so in the schema, and no answer past it is tried.
@@ -730,9 +774,9 @@ The policy holds an order whose score is past 1. That number is in the handler a
 
 A model that is right when every event is handled once, in the order you wrote the policies, can be wrong on a real platform. A search runs what a platform can do.
 
-A caller's command lands between any two things a reaction does. Reactions that wait at the same time run in every order.
+A caller's command lands between any two things a reaction does.
 
-An event is delivered to a policy a second time, where that can come to something else. The commands a policy sends get ids from the event, so an instance that took one does nothing the second time. What can change is an external system's answer, and a command that was refused the first time and is decided again.
+An event can be delivered to a policy a second time, where that can come to something else. The commands a policy sends get ids from the event, so an instance that took one does nothing the second time. What can change is what the policy reads, an external system's answer, and a command that was refused the first time and is decided again.
 
 A saga can stop after a step ran and before what it gave was kept. It then runs the step again. A step's commands get ids from the step, so they are safe, and what an external system answers the second time is not:
 
@@ -755,6 +799,73 @@ Verify.model(Bank, {
   faults: { redeliver: false, rerun: false },
 });
 ```
+
+## Two things happen at once
+
+A policy handles the events of one key one at a time, and two keys at once. This one takes a room for whoever asks, if the room is free. It has no `key`, so each visitor is a key of its own:
+
+```typescript title="Admission.policy.ts"
+export class Admission extends Domain.Policy("Admission", {
+  from: Visitor,
+  on: [Asked],
+}) {}
+
+export const AdmissionLive = Admission.toLayer(
+  Effect.gen(function* () {
+    const rooms = yield* Room;
+    return Effect.fn(function* ({ event }) {
+      const room = yield* rooms.get(event.room);
+      if (room.taken === 0) yield* rooms.send(new Take({ id: event.room }));
+    });
+  }),
+);
+```
+
+Reading and sending are two moments, and anything can land between them. Two visitors who ask for one room both read that it's free:
+
+```text
+  ✗ Hotel.ARoomIsTakenOnce: broken by
+      Ask {"_tag":"Ask","id":"visitor-1","room":"room-1"}
+        ↳ Admission reads Room
+      Ask {"_tag":"Ask","id":"visitor-2","room":"room-1"}
+        ↳ Admission reads Room
+        ↳ Admission
+        ↳ Admission
+```
+
+Key the policy by the room, and the second visitor waits until the first has been dealt with:
+
+```diff lang="typescript" title="Admission.policy.ts"
+ export class Admission extends Domain.Policy("Admission", {
+   from: Visitor,
++  key: Schema.String,
++  keyOf: { Asked: ({ event }) => event.room },
+   on: [Asked],
+ }) {}
+```
+
+A key orders one policy. Two policies with the same key still run at the same time, and so do two sagas. When a rule must hold whoever sends the command, keep it in the aggregate: `Room` can refuse a second `Take`.
+
+## Events arrive in another order
+
+A view gets each instance's events in the order they were recorded. It can get two instances' events in either order. Here one decision closes a shop and raises its alarm, and a sign shows the last thing it heard:
+
+```text
+  ✗ Evacuation.ClosedIsWhatTheSignSays: broken by
+      EvacuateShop {"_tag":"EvacuateShop","id":"shop-1"}
+        ⇄ Sign hears of Closed before Raised
+```
+
+Give each source its own field, so the order makes no difference, and rules that read the view can be proved:
+
+```typescript title="Board.view.ts"
+evolve: {
+  Closed: (board) => ({ ...board, open: false }),
+  Raised: (board) => ({ ...board, raised: true }),
+},
+```
+
+A search tries every order of the last three events. It doesn't in a model where a policy or a saga reads a view or reacts to one: the report says so under **Assumed**.
 
 ## What an operator runs
 
@@ -1310,6 +1421,60 @@ evolve: {
 },
 ```
 
+### Lists in a state
+
+Look an item up by its key, take it out, change it, count it or add it up. The rule is proved for a list of any length:
+
+```typescript title="src/Bill.aggregate.ts"
+decide: {
+  ChargeTo: (bill, cmd) =>
+    bill.charges.some((charge) => charge.key === cmd.key)
+      ? new BillRefused()
+      : [new Charged({ key: cmd.key, amount: cmd.amount })],
+  Waive: (bill, cmd) => {
+    const found = bill.charges.find((charge) => charge.key === cmd.key);
+    return found ? [new Waived({ key: found.key, amount: found.amount })] : new BillRefused();
+  },
+},
+evolve: {
+  Charged: (bill, e) => ({
+    charges: [...bill.charges, { key: e.key, amount: e.amount }],
+    total: bill.total + e.amount,
+  }),
+  Waived: (bill, e) => ({
+    charges: bill.charges.filter((charge) => charge.key !== e.key),
+    total: bill.total - e.amount,
+  }),
+},
+```
+
+A total the state keeps is proved to be the sum of its list once you also say no key is there twice. Without that rule, waiving one charge could take out two:
+
+```typescript title="src/Bill.aggregate.ts"
+invariants: {
+  NoKeyTwice: (bill) =>
+    bill.charges.every((one) => bill.charges.filter((other) => other.key === one.key).length === 1),
+  TheTotalIsTheSum: (bill) =>
+    bill.total === bill.charges.reduce((sum, charge) => sum + charge.amount, 0),
+},
+```
+
+A loop is proved too, where each turn adds to a number, sets a flag, pushes to a list, or returns:
+
+```typescript title="src/Room.aggregate.ts"
+SetOutSeats: (room, cmd) => {
+  if (room.open || cmd.rows.length === 0) return new RoomRefused();
+  const seats: Array<{ row: string; by: string | null; price: number }> = [];
+  for (const { row, price } of cmd.rows) {
+    if (cmd.rows.filter((other) => other.row === row).length > 1) return new RoomRefused();
+    seats.push({ row, by: null, price });
+  }
+  return [new SeatsSetOut({ seats })];
+},
+```
+
+Each item can hold texts, booleans, whole numbers, `null` and structs of those. A list inside an item, or a turn that depends on the one before it, is left to the search.
+
 ### Effect's library
 
 `Option`, `Result`, `Number.clamp` and `Predicate.isTagged` are read in a proof:
@@ -1491,7 +1656,7 @@ state.vans[van.id] === true; // a record read by a key
 journal.Log.some((entry) => entry.id === note.id); // a join, on a rewrite's step
 Number.between(a, { minimum: 0, maximum: 9 }); // a library function a proof does not read
 `${t.ratio}`; // a number with a fraction written into text
-for (const line of state.lines) total += line.price; // a loop over a list from the state
+for (const line of state.lines) if ((total += line.price) > 100) return false; // a turn that reads what earlier turns added
 ```
 
 And these aren't run at all, so the rule isn't verified:
@@ -1684,7 +1849,7 @@ relations: {
 
 Relations are proved together: each proof takes every relation to hold before the step. One that fails is taken out and the rest are proved again without it, so a proof never rests on a rule that isn't proved itself.
 
-Arithmetic on numbers that may not be whole isn't proved. A solver counts exactly and JavaScript rounds, so `0.1 + 0.2 === 0.3` is true to one and false to the other. Code that adds, subtracts or multiplies such numbers is reported as not supported. Keep money in whole cents, which is exact.
+Little is proved of arithmetic on numbers that may not be whole. A solver counts exactly and JavaScript rounds, so `0.1 + 0.2 === 0.3` is true to one and false to the other. A proof takes only the sign of such a sum, difference or product, and its exact value where that is a whole number. A rule that needs more stays **Checked**. Keep money in whole cents, which is exact.
 
 `eventually` is checked on the sequences that run their course. It is proved for all of them where the rule says one thing of each instance and one instance stands for every one. That is so where the model has no saga, decision or view and no policy sends or schedules a command for another instance than the one whose event it reacted to: one instance by itself is run until it has nothing new to do. It is also so where only an instance's own reactions write to it: one instance is run among any others, as an invariant is.
 

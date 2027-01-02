@@ -5,6 +5,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import { lastSegment, orgParent, resolveOrgId, sameJson, toPhysicalId } from "./operations.ts";
 
@@ -184,13 +185,13 @@ const toAttrs = (
     state: plan.state,
     consumptionPricingType: plan.consumptionPricingType,
     revenueShareType: plan.revenueShareType,
-    startTime: plan.startTime,
-    endTime: plan.endTime,
-    setupFee: plan.setupFee,
-    fixedRecurringFee: plan.fixedRecurringFee,
+    startTime: int64Strings(plan.startTime),
+    endTime: int64Strings(plan.endTime),
+    setupFee: int64Strings(plan.setupFee),
+    fixedRecurringFee: int64Strings(plan.fixedRecurringFee),
     fixedFeeFrequency: plan.fixedFeeFrequency,
-    createdAt: plan.createdAt,
-    lastModifiedAt: plan.lastModifiedAt,
+    createdAt: int64Strings(plan.createdAt),
+    lastModifiedAt: int64Strings(plan.lastModifiedAt),
   };
 };
 
@@ -252,10 +253,10 @@ export const ApiproductsRateplanProvider = () =>
         state: news.state ?? "DRAFT",
         consumptionPricingType: news.consumptionPricingType,
         revenueShareType: news.revenueShareType,
-        startTime: news.startTime,
-        endTime: news.endTime,
-        setupFee: news.setupFee,
-        fixedRecurringFee: news.fixedRecurringFee,
+        startTime: int64Input(news.startTime),
+        endTime: int64Input(news.endTime),
+        setupFee: int64Input(news.setupFee),
+        fixedRecurringFee: int64Input(news.fixedRecurringFee),
         fixedFeeFrequency: news.fixedFeeFrequency,
       };
 
@@ -282,11 +283,11 @@ export const ApiproductsRateplanProvider = () =>
         (current.state ?? "") !== (body.state ?? "") ||
         (current.consumptionPricingType ?? "") !== (news.consumptionPricingType ?? "") ||
         (current.revenueShareType ?? "") !== (news.revenueShareType ?? "") ||
-        (current.startTime ?? "") !== (news.startTime ?? "") ||
-        (current.endTime ?? "") !== (news.endTime ?? "") ||
+        (int64Strings(current.startTime) ?? "") !== (news.startTime ?? "") ||
+        (int64Strings(current.endTime) ?? "") !== (news.endTime ?? "") ||
         (current.fixedFeeFrequency ?? 0) !== (news.fixedFeeFrequency ?? 0) ||
-        !sameJson(current.setupFee ?? {}, news.setupFee ?? {}) ||
-        !sameJson(current.fixedRecurringFee ?? {}, news.fixedRecurringFee ?? {});
+        !sameJson(int64Strings(current.setupFee ?? {}), news.setupFee ?? {}) ||
+        !sameJson(int64Strings(current.fixedRecurringFee ?? {}), news.fixedRecurringFee ?? {});
 
       if (needsUpdate) {
         current = yield* apigee.updateOrganizationsApiproductsRateplans({

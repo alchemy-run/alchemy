@@ -61,18 +61,24 @@ run() {
   local part=$1 shard=${2:-}
   local profiles
   profiles=$(mktemp -d)
+  # Every run of the engine adds what it counted to one of a few files: a file for each would
+  # be two megabytes for each of tens of thousands of runs.
+  local into="$profiles/%8m.profraw"
   # The build that counts is slower, and a test that fails on it is a test that fails.
+  # What it counts is one table that all its threads write to, and they wait on each other to:
+  # with eight a search takes four times as long as with one.
+  export RAYON_NUM_THREADS=1
   case "$part" in
     domain)
       (cd "$root/packages/domain" &&
-        LLVM_PROFILE_FILE="$profiles/%p-%m.profraw" SYMBOLIC_BINARY="$engine" \
+        LLVM_PROFILE_FILE="$into" SYMBOLIC_BINARY="$engine" \
           pnpm exec vitest run --testTimeout 600000 ${shard:+--shard=$shard})
       ;;
     bank)
       # Its tests name their own time, which a slow machine can pass with every file at once:
       # one file at a time, each test has the whole machine.
       (cd "$root/examples/cloudflare-domain/packages/domain" &&
-        LLVM_PROFILE_FILE="$profiles/%p-%m.profraw" SYMBOLIC_BINARY="$engine" \
+        LLVM_PROFILE_FILE="$into" SYMBOLIC_BINARY="$engine" \
           pnpm exec vitest run --testTimeout 600000 --no-file-parallelism)
       ;;
     *)

@@ -869,37 +869,35 @@ export const ApplicationProvider = () =>
           (body.domain === undefined || body.domain === observed.domain
             ? observed.destinations
             : undefined);
-        const updated = yield* (
-          zeroTrustUnstable
-            .updateAccessApplicationForAccount({
-              ...preservedSettings(observed),
-              accountId,
-              appId: observed.id,
-              domain: body.domain ?? observed.domain,
-              type: news.type,
-              name: resolvedName,
-              ...definedOnly({
-                sessionDuration: body.sessionDuration,
-                allowedIdps:
-                  body.allowedIdps === undefined ? undefined : Array.from(body.allowedIdps),
-                autoRedirectToIdentity: body.autoRedirectToIdentity,
-                appLauncherVisible: body.appLauncherVisible,
-                tags: body.tags === undefined ? undefined : Array.from(body.tags),
-                policies: toRequestPolicies(
-                  attachObservedPolicyIds(body.policies, observed.policies),
-                ),
-                destinations: destinations === undefined ? undefined : Array.from(destinations),
-                // Merge a partial managed OAuth configuration over the live one.
-                oauthConfiguration: toRequestOAuthConfiguration(
-                  mergeOAuthConfiguration(observed.oauthConfiguration, body.oauthConfiguration),
-                ),
-              }),
-              ...mergeSettings(observed, settingsOf(body)),
-            })
-            // A just-added policy reference may still be propagating, or the
-            // call may be throttled (403) — ride out both.
-            .pipe(retryTransientAccessError)
-        );
+        const updated = yield* zeroTrustUnstable
+          .updateAccessApplicationForAccount({
+            ...preservedSettings(observed),
+            accountId,
+            appId: observed.id,
+            domain: body.domain ?? observed.domain,
+            type: news.type,
+            name: resolvedName,
+            ...definedOnly({
+              sessionDuration: body.sessionDuration,
+              allowedIdps:
+                body.allowedIdps === undefined ? undefined : Array.from(body.allowedIdps),
+              autoRedirectToIdentity: body.autoRedirectToIdentity,
+              appLauncherVisible: body.appLauncherVisible,
+              tags: body.tags === undefined ? undefined : Array.from(body.tags),
+              policies: toRequestPolicies(
+                attachObservedPolicyIds(body.policies, observed.policies),
+              ),
+              destinations: destinations === undefined ? undefined : Array.from(destinations),
+              // Merge a partial managed OAuth configuration over the live one.
+              oauthConfiguration: toRequestOAuthConfiguration(
+                mergeOAuthConfiguration(observed.oauthConfiguration, body.oauthConfiguration),
+              ),
+            }),
+            ...mergeSettings(observed, settingsOf(body)),
+          })
+          // A just-added policy reference may still be propagating, or the
+          // call may be throttled (403) — ride out both.
+          .pipe(retryTransientAccessError);
         observed = narrowApp(updated as Parameters<typeof narrowApp>[0]);
       }
 

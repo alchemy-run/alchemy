@@ -16,7 +16,7 @@ import type { ContactChannel } from "./ContactChannel.ts";
  * ```typescript
  * const activateContactChannel = yield* AWS.SSMContacts.ActivateContactChannel(email);
  *
- * yield* activateContactChannel({ ActivationCode: "466136" });
+ * yield* activateContactChannel({ ActivationCode: Redacted.make("466136") });
  * ```
  *
  * @binding

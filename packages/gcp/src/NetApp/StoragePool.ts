@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -314,8 +315,8 @@ const toAttrs = (item: netapp.StoragePool, project: string, region: string) => {
     location: parsed.location,
     network: item.network,
     serviceLevel: item.serviceLevel,
-    capacityGib: item.capacityGib,
-    volumeCapacityGib: item.volumeCapacityGib,
+    capacityGib: int64Strings(item.capacityGib),
+    volumeCapacityGib: int64Strings(item.volumeCapacityGib),
     volumeCount: item.volumeCount,
     zone: item.zone,
     replicaZone: item.replicaZone,
@@ -327,13 +328,13 @@ const toAttrs = (item: netapp.StoragePool, project: string, region: string) => {
     mode: item.mode,
     qosType: item.qosType,
     customPerformanceEnabled: item.customPerformanceEnabled,
-    totalThroughputMibps: item.totalThroughputMibps,
-    totalIops: item.totalIops,
-    hotTierSizeGib: item.hotTierSizeGib,
+    totalThroughputMibps: int64Strings(item.totalThroughputMibps),
+    totalIops: int64Strings(item.totalIops),
+    hotTierSizeGib: int64Strings(item.hotTierSizeGib),
     enableHotTierAutoResize: item.enableHotTierAutoResize,
     availableThroughputMibps: item.availableThroughputMibps,
-    coldTierSizeUsedGib: item.coldTierSizeUsedGib,
-    hotTierSizeUsedGib: item.hotTierSizeUsedGib,
+    coldTierSizeUsedGib: int64Strings(item.coldTierSizeUsedGib),
+    hotTierSizeUsedGib: int64Strings(item.hotTierSizeUsedGib),
     encryptionType: item.encryptionType,
     scaleType: item.scaleType,
     description: item.description,
@@ -480,7 +481,7 @@ export const StoragePoolProvider = () =>
           .createProjectsLocationsStoragePools({
             network,
             serviceLevel,
-            capacityGib,
+            capacityGib: int64Input(capacityGib),
             zone: news.zone,
             replicaZone: news.replicaZone,
             kmsConfig,
@@ -491,9 +492,9 @@ export const StoragePoolProvider = () =>
             mode: news.mode,
             qosType: news.qosType,
             customPerformanceEnabled: news.customPerformanceEnabled,
-            totalThroughputMibps: gibOf(news.totalThroughputMibps),
-            totalIops: gibOf(news.totalIops),
-            hotTierSizeGib: gibOf(news.hotTierSizeGib),
+            totalThroughputMibps: int64Input(gibOf(news.totalThroughputMibps)),
+            totalIops: int64Input(gibOf(news.totalIops)),
+            hotTierSizeGib: int64Input(gibOf(news.hotTierSizeGib)),
             enableHotTierAutoResize: news.enableHotTierAutoResize,
             scaleType: news.scaleType,
             description: news.description,
@@ -525,18 +526,19 @@ export const StoragePoolProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         (current.description ?? "") !== (news.description ?? "") && "description",
-        (current.capacityGib ?? "") !== (capacityGib ?? "") && "capacityGib",
+        (int64Strings(current.capacityGib) ?? "") !== (capacityGib ?? "") && "capacityGib",
         (current.activeDirectory ?? "") !== (desiredAd ?? "") && "activeDirectory",
         (current.allowAutoTiering ?? false) !==
           (news.allowAutoTiering ?? current.allowAutoTiering ?? false) && "allowAutoTiering",
         (current.qosType ?? "") !== (news.qosType ?? current.qosType ?? "") && "qosType",
-        (current.totalThroughputMibps ?? "") !==
-          (gibOf(news.totalThroughputMibps) ?? current.totalThroughputMibps ?? "") &&
+        (int64Strings(current.totalThroughputMibps) ?? "") !==
+          (gibOf(news.totalThroughputMibps) ?? int64Strings(current.totalThroughputMibps) ?? "") &&
           "totalThroughputMibps",
-        (current.totalIops ?? "") !== (gibOf(news.totalIops) ?? current.totalIops ?? "") &&
-          "totalIops",
-        (current.hotTierSizeGib ?? "") !==
-          (gibOf(news.hotTierSizeGib) ?? current.hotTierSizeGib ?? "") && "hotTierSizeGib",
+        (int64Strings(current.totalIops) ?? "") !==
+          (gibOf(news.totalIops) ?? int64Strings(current.totalIops) ?? "") && "totalIops",
+        (int64Strings(current.hotTierSizeGib) ?? "") !==
+          (gibOf(news.hotTierSizeGib) ?? int64Strings(current.hotTierSizeGib) ?? "") &&
+          "hotTierSizeGib",
         (current.enableHotTierAutoResize ?? true) !==
           (news.enableHotTierAutoResize ?? current.enableHotTierAutoResize ?? true) &&
           "enableHotTierAutoResize",
@@ -546,13 +548,17 @@ export const StoragePoolProvider = () =>
         const operation = yield* netapp.patchProjectsLocationsStoragePools({
           labels: desiredLabels,
           description: news.description,
-          capacityGib,
+          capacityGib: int64Input(capacityGib),
           activeDirectory: desiredAd,
           allowAutoTiering: news.allowAutoTiering ?? current.allowAutoTiering,
           qosType: news.qosType ?? current.qosType,
-          totalThroughputMibps: gibOf(news.totalThroughputMibps) ?? current.totalThroughputMibps,
-          totalIops: gibOf(news.totalIops) ?? current.totalIops,
-          hotTierSizeGib: gibOf(news.hotTierSizeGib) ?? current.hotTierSizeGib,
+          totalThroughputMibps: int64Input(
+            gibOf(news.totalThroughputMibps) ?? int64Strings(current.totalThroughputMibps),
+          ),
+          totalIops: int64Input(gibOf(news.totalIops) ?? int64Strings(current.totalIops)),
+          hotTierSizeGib: int64Input(
+            gibOf(news.hotTierSizeGib) ?? int64Strings(current.hotTierSizeGib),
+          ),
           enableHotTierAutoResize: news.enableHotTierAutoResize ?? current.enableHotTierAutoResize,
           name: current.name ?? name,
           updateMask: mask,

@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -175,8 +176,8 @@ const toAttrs = (
     status: group.status,
     attributes,
     appGroupId: group.appGroupId,
-    createdAt: group.createdAt,
-    lastModifiedAt: group.lastModifiedAt,
+    createdAt: int64Strings(group.createdAt),
+    lastModifiedAt: int64Strings(group.lastModifiedAt),
   };
 };
 

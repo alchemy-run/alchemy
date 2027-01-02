@@ -4,10 +4,12 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { createInternalTags, diffTags, hasAlchemyTags, tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface LocalBackupVaultProps {
@@ -127,14 +129,7 @@ export const LocalBackupVaultProvider = () =>
 
       const readTags = (arn: string) =>
         backup.listTags({ ResourceArn: arn }).pipe(
-          Effect.map(
-            (response) =>
-              Object.fromEntries(
-                Object.entries(response.Tags ?? {}).filter(
-                  (entry): entry is [string, string] => entry[1] !== undefined,
-                ),
-              ) as Record<string, string>,
-          ),
+          Effect.map((response) => revealTagValues(response.Tags)),
           Effect.catchTag("ResourceNotFoundException", () =>
             Effect.succeed({} as Record<string, string>),
           ),
@@ -191,7 +186,7 @@ export const LocalBackupVaultProvider = () =>
                 BackupVaultName: name,
                 ApplianceArn: news.applianceArn,
                 EncryptionKeyArn: news.encryptionKeyArn,
-                BackupVaultTags: { ...news.tags, ...internalTags },
+                BackupVaultTags: redactTagValues({ ...news.tags, ...internalTags }),
               })
               .pipe(
                 Effect.catchTag("AlreadyExistsException", () =>
@@ -213,11 +208,14 @@ export const LocalBackupVaultProvider = () =>
           if (upsert.length > 0) {
             yield* backup.tagResource({
               ResourceArn: backupVaultArn,
-              Tags: Object.fromEntries(upsert.map((tag) => [tag.Key, tag.Value])),
+              Tags: redactTagValues(tagRecord(upsert)),
             });
           }
           if (removed.length > 0) {
-            yield* backup.untagResource({ ResourceArn: backupVaultArn, TagKeyList: removed });
+            yield* backup.untagResource({
+              ResourceArn: backupVaultArn,
+              TagKeyList: removed.map((key) => Redacted.make(key)),
+            });
           }
 
           yield* session.note(backupVaultArn);

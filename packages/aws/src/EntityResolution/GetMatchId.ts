@@ -18,7 +18,7 @@ import type { MatchingWorkflow } from "./MatchingWorkflow.ts";
  *
  * // runtime
  * const { matchId, matchRule } = yield* getMatchId({
- *   record: { id: "1", email: "jane@example.com" },
+ *   record: { id: Redacted.make("1"), email: Redacted.make("jane@example.com") },
  * });
  * ```
  *

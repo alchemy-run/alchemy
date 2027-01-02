@@ -9,9 +9,10 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
-import { syncManagedIntegrationsTags, toTagRecord } from "./internal.ts";
+import { syncManagedIntegrationsTags } from "./internal.ts";
 
 export class IoTManagedIntegrationsDestinationUnexpectedResponse extends Data.TaggedError(
   "IoTManagedIntegrationsDestinationUnexpectedResponse",
@@ -163,7 +164,7 @@ export const DestinationProvider = () =>
           deliveryDestinationType: destination.DeliveryDestinationType,
           roleArn: destination.RoleArn,
           description: destination.Description,
-          tags: toTagRecord(destination.Tags),
+          tags: revealTagValues(destination.Tags),
         };
       });
 
@@ -206,7 +207,7 @@ export const DestinationProvider = () =>
                 DeliveryDestinationType: desiredType,
                 RoleArn: news.roleArn,
                 Description: news.description,
-                Tags: desiredTags,
+                Tags: redactTagValues(desiredTags),
               })
               .pipe(Effect.catchTag("ConflictException", () => Effect.void));
             destination = yield* observe(name);
@@ -236,7 +237,7 @@ export const DestinationProvider = () =>
           // Sync tags — diff against OBSERVED cloud tags.
           yield* syncManagedIntegrationsTags(
             yield* destinationArn(name),
-            toTagRecord(destination.Tags),
+            revealTagValues(destination.Tags),
             desiredTags,
           );
 

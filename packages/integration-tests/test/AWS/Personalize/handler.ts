@@ -161,7 +161,7 @@ export default PersonalizeTestFunction.make(
             userId: Redacted.make("alchemy-user-1"),
             eventList: [
               {
-                eventType: "click",
+                eventType: Redacted.make("click"),
                 itemId: Redacted.make("alchemy-item-1"),
                 sentAt: new Date(),
               },

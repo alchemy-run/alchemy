@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -365,17 +366,17 @@ const toAttrs = (
     partitionCount: events?.partitionCount,
     retentionTimeInDays: events?.retentionTimeInDays,
     principalId: hub.identity?.principalId,
-    primaryKey: key ? Redacted.make(key) : undefined,
+    primaryKey: key,
     primaryConnectionString:
       key && hostName
         ? Redacted.make(
-            `HostName=${hostName};SharedAccessKeyName=iothubowner;SharedAccessKey=${key}`,
+            `HostName=${hostName};SharedAccessKeyName=iothubowner;SharedAccessKey=${Redacted.value(key)}`,
           )
         : undefined,
     eventHubConnectionString:
       key && events?.endpoint && events.path
         ? Redacted.make(
-            `Endpoint=${events.endpoint};SharedAccessKeyName=iothubowner;SharedAccessKey=${key};EntityPath=${events.path}`,
+            `Endpoint=${events.endpoint};SharedAccessKeyName=iothubowner;SharedAccessKey=${Redacted.value(key)};EntityPath=${events.path}`,
           )
         : undefined,
     tags: userTags(hub.tags),
@@ -448,8 +449,14 @@ const desiredPolicies = (
         return {
           keyName: policy.keyName,
           rights: policy.rights,
-          primaryKey: policy.primaryKey ?? current?.primaryKey,
-          secondaryKey: policy.secondaryKey ?? current?.secondaryKey,
+          primaryKey:
+            policy.primaryKey !== undefined
+              ? Redacted.make(policy.primaryKey)
+              : current?.primaryKey,
+          secondaryKey:
+            policy.secondaryKey !== undefined
+              ? Redacted.make(policy.secondaryKey)
+              : current?.secondaryKey,
         };
       });
 
@@ -464,8 +471,8 @@ const policiesMatch = (
       return (
         current !== undefined &&
         lower(current.rights) === lower(policy.rights) &&
-        (policy.primaryKey === undefined || policy.primaryKey === current.primaryKey) &&
-        (policy.secondaryKey === undefined || policy.secondaryKey === current.secondaryKey)
+        (policy.primaryKey === undefined || policy.primaryKey === reveal(current.primaryKey)) &&
+        (policy.secondaryKey === undefined || policy.secondaryKey === reveal(current.secondaryKey))
       );
     }));
 
@@ -567,7 +574,8 @@ export const IotHubProvider = () =>
           properties: {
             ...desired,
             ...createOnly(news),
-            authorizationPolicies: news.authorizationPolicies,
+            authorizationPolicies:
+              news.authorizationPolicies && desiredPolicies(news.authorizationPolicies, []),
             eventHubEndpoints: {
               events: {
                 partitionCount: news.partitionCount,

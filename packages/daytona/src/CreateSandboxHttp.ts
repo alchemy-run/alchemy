@@ -1,4 +1,4 @@
-import * as events from "@distilled.cloud/daytona/v2/Events";
+import type * as events from "@distilled.cloud/daytona/v2/Events";
 import * as sandboxes from "@distilled.cloud/daytona/v2/sandboxes";
 import { type BaseRuntimeContext, RuntimeContext, sanitizeKey } from "alchemy/RuntimeContext";
 import { sha256Object } from "alchemy/Util/sha256";
@@ -29,7 +29,11 @@ import { volumeIdOf } from "./internal/Volumes.ts";
 import { type StateFailed, StateTimeout, toSeconds, waitForStatus } from "./internal/Wait.ts";
 import type { VolumeMount } from "./MountVolume.ts";
 import { GpuSandboxImageRequired, SnapshotRestoreUnsupportedProps } from "./Sandbox.ts";
-import { makeSandboxClient } from "./SandboxClient.ts";
+import {
+  connectSandboxEvents,
+  makeSandboxClient,
+  type SandboxEventsConnection,
+} from "./SandboxClient.ts";
 import type { Snapshot } from "./Snapshot.ts";
 
 const resolveVolumes = (mounts: ReadonlyArray<VolumeMount> | undefined) =>
@@ -214,7 +218,7 @@ export const CreateSandboxHttp = Layer.effect(
           return found;
         });
 
-      const checkEventTargets = (ids: ReadonlyArray<string | events.SubscribeId>) =>
+      const checkEventTargets = (ids: ReadonlyArray<string | events.SubscribeRequestIdsItem>) =>
         Effect.gen(function* () {
           if (prefix === undefined) return;
           if (ids.length === 0) {
@@ -230,7 +234,7 @@ export const CreateSandboxHttp = Layer.effect(
         });
 
       const wrapEventsConnection = (
-        connection: events.SandboxEventsConnection,
+        connection: SandboxEventsConnection,
         runtimeContext: BaseRuntimeContext,
       ): ScopedSandboxEventsConnection =>
         prefix === undefined
@@ -733,9 +737,9 @@ export const CreateSandboxHttp = Layer.effect(
               yield* checkEventTargets(subs);
             }
             const connection = yield* authorize(
-              events
-                .connectSandboxEvents(eventOptions)
-                .pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal)),
+              connectSandboxEvents(eventOptions).pipe(
+                Effect.provide(Socket.layerWebSocketConstructorGlobal),
+              ),
             );
             return wrapEventsConnection(connection, runtimeContext);
           }),

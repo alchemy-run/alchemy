@@ -306,8 +306,8 @@ it.effect(
           JSON.parse(fs.readFileSync(written, "utf8")),
         );
       }
-      // Some have more ways through them than a proof follows, and say so.
-      expect(judged.reduce((sum, [, , , , ways]) => sum + ways, 0)).toBeGreaterThan(0);
+      // None has more ways through it than a proof follows.
+      expect(judged.reduce((sum, [, , , , ways]) => sum + ways, 0)).toBe(0);
       const all = Object.values(stands).join("");
       // Enough are proved for a proof to have been held to something, and enough are false.
       expect(all.split("p").length - 1).toBeGreaterThan(MODELS * 3);

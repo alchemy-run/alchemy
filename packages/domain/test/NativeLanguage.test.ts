@@ -231,7 +231,7 @@ it.effect(
         const report = yield* Native.check(Folios, { source, apis: [FoliosApi], proofs });
         expect(report.unread ?? []).toEqual([]);
         expect(report.rules.map((rule) => [rule.name, rule.standing])).toEqual([
-          ["Folio.HoldsOnlyWhatItsSchemaSays", "checked"],
+          ["Folio.HoldsOnlyWhatItsSchemaSays", proofs ? "proved" : "checked"],
         ]);
       }
     }).pipe(Effect.provide(NodeServices.layer)),

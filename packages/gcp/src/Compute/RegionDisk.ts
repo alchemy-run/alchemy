@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -294,13 +295,13 @@ const toName = (id: string, name: string | undefined, existing?: string) =>
 const toAttrs = (disk: compute.Disk, project: string) => {
   const region = (lastSegment(disk.region) ?? "").toLowerCase();
   return {
-    diskName: disk.name ?? disk.id ?? "",
-    diskId: disk.id,
+    diskName: disk.name ?? int64Strings(disk.id) ?? "",
+    diskId: int64Strings(disk.id),
     project,
     region,
     replicaZones: normalizeReplicaZones(region, disk.replicaZones),
     type: lastSegment(disk.type) ?? DEFAULT_TYPE,
-    sizeGb: parseSizeGb(disk.sizeGb),
+    sizeGb: parseSizeGb(int64Strings(disk.sizeGb)),
     status: disk.status,
     labels: userLabels(disk.labels),
     description: disk.description,
@@ -482,7 +483,7 @@ export const RegionDiskProvider = () =>
         const inserted = yield* compute
           .insertRegionDisks({
             name: diskName,
-            sizeGb: String(sizeGb),
+            sizeGb: int64Input(String(sizeGb)),
             type: diskTypeUrl(env.project, region, diskType),
             replicaZones: replicaZoneUrls(env.project, replicaZones),
             description: news.description,
@@ -491,16 +492,21 @@ export const RegionDiskProvider = () =>
             sourceSnapshot: news.sourceSnapshot,
             sourceDisk: news.sourceDisk,
             architecture: news.architecture,
-            physicalBlockSizeBytes:
+            physicalBlockSizeBytes: int64Input(
               news.physicalBlockSizeBytes !== undefined
-                ? String(news.physicalBlockSizeBytes)
+                ? int64Input(String(news.physicalBlockSizeBytes))
                 : undefined,
-            provisionedIops:
-              news.provisionedIops !== undefined ? String(news.provisionedIops) : undefined,
-            provisionedThroughput:
+            ),
+            provisionedIops: int64Input(
+              news.provisionedIops !== undefined
+                ? int64Input(String(news.provisionedIops))
+                : undefined,
+            ),
+            provisionedThroughput: int64Input(
               news.provisionedThroughput !== undefined
-                ? String(news.provisionedThroughput)
+                ? int64Input(String(news.provisionedThroughput))
                 : undefined,
+            ),
             enableConfidentialCompute: news.enableConfidentialCompute,
             project: env.project,
             region,
@@ -518,10 +524,10 @@ export const RegionDiskProvider = () =>
         return yield* new RegionDiskNotResolved({ diskName, region });
       }
 
-      const observedSize = parseSizeGb(current.sizeGb);
+      const observedSize = parseSizeGb(int64Strings(current.sizeGb));
       if (sizeGb > observedSize) {
         const resized = yield* compute.resizeRegionDisks({
-          sizeGb: String(sizeGb),
+          sizeGb: int64Input(String(sizeGb)),
           project: env.project,
           region,
           disk: diskName,
@@ -555,20 +561,24 @@ export const RegionDiskProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const iopsChanged =
         news.provisionedIops !== undefined &&
-        String(news.provisionedIops) !== (current.provisionedIops ?? "");
+        String(news.provisionedIops) !== (int64Strings(current.provisionedIops) ?? "");
       const throughputChanged =
         news.provisionedThroughput !== undefined &&
-        String(news.provisionedThroughput) !== (current.provisionedThroughput ?? "");
+        String(news.provisionedThroughput) !== (int64Strings(current.provisionedThroughput) ?? "");
 
       if (descriptionChanged || iopsChanged || throughputChanged) {
         const updated = yield* compute.updateRegionDisks({
           description: news.description,
-          provisionedIops:
-            news.provisionedIops !== undefined ? String(news.provisionedIops) : undefined,
-          provisionedThroughput:
-            news.provisionedThroughput !== undefined
-              ? String(news.provisionedThroughput)
+          provisionedIops: int64Input(
+            news.provisionedIops !== undefined
+              ? int64Input(String(news.provisionedIops))
               : undefined,
+          ),
+          provisionedThroughput: int64Input(
+            news.provisionedThroughput !== undefined
+              ? int64Input(String(news.provisionedThroughput))
+              : undefined,
+          ),
           project: env.project,
           region,
           disk: diskName,

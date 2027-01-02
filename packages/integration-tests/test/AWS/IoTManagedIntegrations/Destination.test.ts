@@ -9,6 +9,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as mi from "@distilled.cloud/aws/iot-managed-integrations";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -109,7 +110,7 @@ test.provider.skipIf(!process.env.AWS_TEST_IOT_MI)(
         Name: destination.destinationName,
       });
       expect(observed.DeliveryDestinationArn).toBe(destination.deliveryDestinationArn);
-      expect(observed.Tags?.fixture).toBe("iot-mi-destination");
+      expect(observed.Tags?.fixture?.pipe(Redacted.value)).toBe("iot-mi-destination");
 
       // Update the description in place.
       const { destination: updated } = yield* stack.deploy(makeStack("phase two"));

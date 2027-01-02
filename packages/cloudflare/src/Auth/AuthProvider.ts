@@ -75,7 +75,7 @@ const withOAuthCredentials = <A, E, R>(
       CfCredentialsModule.fromOAuth({
         load: Effect.succeed({ accessToken: Redacted.make(accessToken) }),
         refresh: () => Effect.die("refresh not expected during account selection"),
-      }),
+      }).pipe(Layer.orDie),
       FetchHttpClient.layer,
     ),
   );

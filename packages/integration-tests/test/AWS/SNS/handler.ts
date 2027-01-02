@@ -376,7 +376,7 @@ export const SNSApiFunctionLive = SNSApiFunction.make(
           };
           const response = yield* verifySandboxNumber({
             PhoneNumber: Redacted.make(body.phoneNumber),
-            OneTimePassword: body.otp,
+            OneTimePassword: Redacted.make(body.otp),
           }).pipe(Effect.catch((error) => Effect.succeed(formatError(error))));
           return yield* HttpServerResponse.json(response);
         }
@@ -412,7 +412,7 @@ export const SNSApiFunctionLive = SNSApiFunction.make(
         if (request.method === "POST" && pathname === "/confirm-subscription") {
           const body = (yield* request.json) as { token: string };
           const response = yield* confirmSubscription({
-            Token: body.token,
+            Token: Redacted.make(body.token),
           }).pipe(Effect.catch((error) => Effect.succeed(formatError(error))));
           return yield* HttpServerResponse.json(response);
         }

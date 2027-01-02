@@ -314,7 +314,7 @@ describe.sequential(
               expect(missing.status).toBe(operation.endsWith("Tagging") ? 403 : 404);
               expect(yield* missing.json).toEqual({
                 tag: operation.endsWith("Tagging")
-                  ? "AccessDeniedException"
+                  ? "AccessDenied"
                   : operation === "HeadObject"
                     ? "NotFound"
                     : "NoSuchVersion",
@@ -342,7 +342,7 @@ describe.sequential(
                 });
               } else {
                 expect(yield* selected.json).toEqual({
-                  tag: operation.endsWith("Tagging") ? "AccessDeniedException" : "MethodNotAllowed",
+                  tag: operation.endsWith("Tagging") ? "AccessDenied" : "MethodNotAllowed",
                 });
               }
               expect(yield* inventory(v.Bucket, v.Key)).toEqual(before);
@@ -639,7 +639,7 @@ describe.sequential(
               source: deniedSource,
             });
             expect(denied.status).toBe(403);
-            expect(yield* denied.json).toMatchObject({ tag: "AccessDeniedException" });
+            expect(yield* denied.json).toMatchObject({ tag: "AccessDenied" });
             const absent = yield* S3.headObject({
               Bucket: buckets.CopyObject.bucketName,
               Key: "denied-copy.txt",

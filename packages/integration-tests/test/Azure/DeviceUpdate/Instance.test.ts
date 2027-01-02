@@ -71,7 +71,7 @@ const program = (props: { principalId: string; tags: Record<string, string> }) =
 // Standard Device Update account (~$0.27/hour) + S1 IoT hub (~$0.034/hour):
 // about $0.20 per run, but the instance stays `Creating` for well over 10
 // minutes (observed >20 minutes), so the test allows up to an hour.
-// Skipped: failed in the last live run. DatadogMonitorCreationValidateFailed: The resource
+// Skipped: failed in the last live run. ResourceCreationValidateFailed: The resource
 // validation failed.
 test.provider.skip(
   "create, update, and delete a device update instance",

@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { waitForOperation as waitForGcpOperation } from "../Operation.ts";
 import type { Providers } from "../Providers.ts";
@@ -262,7 +263,7 @@ const toAttrs = (policy: redis.AclPolicy, project: string, region: string) => {
     rules: userRulesOf(policy.rules),
     state: policy.state,
     etag: policy.etag,
-    version: policy.version,
+    version: int64Strings(policy.version),
   };
 };
 

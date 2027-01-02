@@ -139,9 +139,33 @@ On OpenAI, use `AIOpenAI.Model` from `@alchemy.run/ai/OpenAI`, with `@effect/ai-
 export const FastLive = AIOpenAI.Model(Fast, { model: "gpt-5.4-mini" });
 ```
 
+OpenAI's models on a cloud take the same `parameters` as `AIOpenAI.Model`, and sign in as that cloud's Claude does. On Amazon Bedrock:
+
+```typescript
+export const FastLive = AIAWS.OpenAIModel(Fast, { model: "us.openai.gpt-6-luna" });
+```
+
+Through a Cloudflare AI Gateway, with the same choice of who pays:
+
+```typescript
+export const FastLive = AICloudflare.OpenAIModel(Fast, { model: "gpt-6-luna", gateway: Gateway });
+```
+
+On Vertex AI, once Google has given the project access to them:
+
+```typescript
+export const FastLive = AIGCP.OpenAIModel(Fast, { model: "gpt-6-luna" });
+```
+
+On Azure, with the model deployed by `Azure.CognitiveServices.Deployment`:
+
+```typescript
+export const FastLive = AIAzure.OpenAIModel(Fast, { model: "gpt-6-luna", account: OpenAI });
+```
+
 `AI.DefaultModel(Smart)` is required by every process. A mentioned model can be chosen at `start`, per message (`{ model: Fast }`), or by a session when it starts another.
 
-More: [Back it with an LLM](https://alchemy.run/ai/models#back-it-with-an-llm), [Use Anthropic](https://alchemy.run/ai/models#use-anthropic), [Use Claude through Cloudflare AI Gateway](https://alchemy.run/ai/models#use-claude-through-cloudflare-ai-gateway), [Prompt caching](https://alchemy.run/ai/models#prompt-caching), [Use OpenAI](https://alchemy.run/ai/models#use-openai), [Set the default model](https://alchemy.run/ai/models#set-the-default-model).
+More: [Back it with an LLM](https://alchemy.run/ai/models#back-it-with-an-llm), [Use Anthropic](https://alchemy.run/ai/models#use-anthropic), [Use Claude through Cloudflare AI Gateway](https://alchemy.run/ai/models#use-claude-through-cloudflare-ai-gateway), [Prompt caching](https://alchemy.run/ai/models#prompt-caching), [Use OpenAI](https://alchemy.run/ai/models#use-openai), [Use OpenAI on Amazon Bedrock](https://alchemy.run/ai/models#use-openai-on-amazon-bedrock), [Use OpenAI through Cloudflare AI Gateway](https://alchemy.run/ai/models#use-openai-through-cloudflare-ai-gateway), [Set the default model](https://alchemy.run/ai/models#set-the-default-model).
 
 ## State a session keeps
 

@@ -81,7 +81,7 @@ test.provider.skipIf(!process.env.AWS_TEST_IOT_MI)(
         Identifier: locker.credentialLockerId,
       });
       expect(observed.Arn).toBe(locker.credentialLockerArn);
-      expect(observed.Tags?.fixture).toBe("iot-mi-credential-locker");
+      expect(observed.Tags?.fixture?.pipe(Redacted.value)).toBe("iot-mi-credential-locker");
 
       // Update tags in place (no replacement — same name).
       const { locker: updated } = yield* stack.deploy(
@@ -96,7 +96,7 @@ test.provider.skipIf(!process.env.AWS_TEST_IOT_MI)(
       const retagged = yield* mi.getCredentialLocker({
         Identifier: locker.credentialLockerId,
       });
-      expect(retagged.Tags?.phase).toBe("two");
+      expect(retagged.Tags?.phase?.pipe(Redacted.value)).toBe("two");
 
       // Replacement: an explicit name change replaces the locker.
       const { locker: replaced } = yield* stack.deploy(

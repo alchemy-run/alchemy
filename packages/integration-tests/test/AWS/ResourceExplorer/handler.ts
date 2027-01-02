@@ -53,7 +53,7 @@ export default ResourceExplorerTestFunction.make(
         if (request.method === "GET" && pathname === "/resources") {
           const filter = url.searchParams.get("filter");
           const result = yield* listResources({
-            Filters: filter !== null ? { FilterString: filter } : undefined,
+            Filters: filter !== null ? { FilterString: Redacted.make(filter) } : undefined,
             MaxResults: 25,
           });
           return yield* HttpServerResponse.json({

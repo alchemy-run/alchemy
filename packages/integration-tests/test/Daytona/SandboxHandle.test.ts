@@ -194,6 +194,22 @@ describe("Daytona sandbox handle", { tags: ["provider:daytona", "live"] }, () =>
   );
 
   test(
+    "connectEvents subscribes, unsubscribes, pings and closes, and refuses a sandbox outside the prefix",
+    Effect.gen(function* () {
+      const { url } = yield* deployed;
+      const result = yield* runScenario(url, "events");
+      expect(result).toMatchObject({
+        pongs: 1,
+        resubscribed: true,
+        outside: "Daytona.NameOutsidePrefix",
+        ended: true,
+      });
+      expect(result.snapshots).toBeGreaterThanOrEqual(1);
+    }),
+    { timeout: 180_000, retry: 0 },
+  );
+
+  test(
     "stop/start, pause/resume and restart, observed through watchEvents",
     Effect.gen(function* () {
       const { url } = yield* deployed;
@@ -205,7 +221,8 @@ describe("Daytona sandbox handle", { tags: ["provider:daytona", "live"] }, () =>
         afterRestart: "restarted",
       });
       const statuses = result.statuses as ReadonlyArray<string>;
-      expect(statuses[0]).toBe("running");
+      // The first snapshot is provisional and can still say `pending`.
+      expect(statuses.slice(0, statuses.indexOf("stopped"))).toContain("running");
       expect(statuses).toContain("stopped");
       expect(statuses).toContain("paused");
       expect(statuses.indexOf("paused")).toBeGreaterThan(statuses.indexOf("stopped"));

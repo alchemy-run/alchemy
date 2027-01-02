@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as backup from "@distilled.cloud/aws/backup";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails } from "../../lookup.ts";
 import { PendingAppliance } from "../BackupExternal/fixtures.ts";
 
@@ -90,14 +91,14 @@ test.provider.skipIf(!activatedApplianceArn)(
       expect(observed?.VaultType).toBe("LOCAL_BACKUP_VAULT");
       expect(observed?.EncryptionKeyArn).toBe(created.keyArn);
       const createdTags = yield* backup.listTags({ ResourceArn: created.arn });
-      expect(createdTags.Tags?.env).toBe("test");
-      expect(createdTags.Tags?.["alchemy::id"]).toBe("LifecycleVault");
+      expect(createdTags.Tags?.env?.pipe(Redacted.value)).toBe("test");
+      expect(createdTags.Tags?.["alchemy::id"]?.pipe(Redacted.value)).toBe("LifecycleVault");
 
       // Tags change in place — same vault.
       const retagged = yield* deploy({ env: "test", team: "storage" });
       expect(retagged.arn).toBe(created.arn);
       const retaggedTags = yield* backup.listTags({ ResourceArn: created.arn });
-      expect(retaggedTags.Tags?.team).toBe("storage");
+      expect(retaggedTags.Tags?.team?.pipe(Redacted.value)).toBe("storage");
 
       yield* stack.destroy();
       expect(yield* getVault(created.name)).toBeUndefined();

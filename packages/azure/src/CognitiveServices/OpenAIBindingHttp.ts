@@ -25,6 +25,7 @@ export const OpenAIDataAction = {
   embeddings: `${OPENAI}/deployments/embeddings/action`,
   audio: `${OPENAI}/deployments/audio/action`,
   imageGenerations: `${OPENAI}/images/generations/action`,
+  writeResponses: `${OPENAI}/responses/write`,
   readModels: `${OPENAI}/models/read`,
   readFiles: `${OPENAI}/files/read`,
   writeFiles: `${OPENAI}/files/write`,
@@ -60,6 +61,7 @@ export const OpenAIRole = {
   Embedding: { role: "Embedding", dataActions: [A.embeddings] },
   Audio: { role: "Audio", dataActions: [A.audio] },
   ImageGeneration: { role: "ImageGeneration", dataActions: [A.imageGenerations] },
+  ResponseWrite: { role: "ResponseWrite", dataActions: [A.writeResponses] },
   ModelRead: { role: "ModelRead", dataActions: [A.readModels] },
   FileRead: { role: "FileRead", dataActions: [A.readFiles] },
   FileWrite: { role: "FileWrite", dataActions: [A.writeFiles] },
@@ -74,7 +76,7 @@ export const OpenAIRole = {
 } as const satisfies Record<string, OpenAIGrant>;
 
 /** Assign `grants` on the account to the host, creating the custom roles they name. */
-const GrantOpenAIRoles = Effect.gen(function* () {
+export const GrantOpenAIRoles = Effect.gen(function* () {
   const bind = yield* AzureBindings.Bind;
   // Roles are deploy-time resources: a host bundle never declares them.
   const AzureRoleDefinition = globalThis.__ALCHEMY_RUNTIME__ ? undefined : yield* RoleDefinition;
@@ -98,7 +100,7 @@ const GrantOpenAIRoles = Effect.gen(function* () {
  * resolved per call at runtime. Entra ID tokens only work on the custom
  * subdomain, which `Azure.CognitiveServices.Account` sets by default.
  */
-const openAIHostOf = (account: Account) =>
+export const openAIHostOf = (account: Account) =>
   Output.interpolate`${account.customSubDomainName}.openai.azure.com`;
 
 /**

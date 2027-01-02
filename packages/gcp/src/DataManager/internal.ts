@@ -2,6 +2,7 @@ import * as datamanager from "@distilled.cloud/gcp/datamanager_v1";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 
 export const DEFAULT_ACCOUNT_TYPE = "GOOGLE_ADS";
 export const DEFAULT_MEMBERSHIP_STATUS = "OPEN";
@@ -290,10 +291,10 @@ export const ingestedFromRow = (
       : undefined,
     pairIdInfo: info.pairIdInfo
       ? {
-          publisherId: info.pairIdInfo.publisherId,
+          publisherId: int64Strings(info.pairIdInfo.publisherId),
           matchRatePercentage: info.pairIdInfo.matchRatePercentage,
           publisherName: info.pairIdInfo.publisherName,
-          advertiserIdentifierCount: info.pairIdInfo.advertiserIdentifierCount,
+          advertiserIdentifierCount: int64Strings(info.pairIdInfo.advertiserIdentifierCount),
           cleanRoomIdentifier: info.pairIdInfo.cleanRoomIdentifier,
         }
       : undefined,
@@ -310,7 +311,7 @@ export const toIngestedBody = (
   uploadKeyTypes: info?.uploadKeyTypes ?? DEFAULT_UPLOAD_KEY_TYPES,
   partnerAudienceInfo: info?.partnerAudienceInfo,
   mobileIdInfo: info?.mobileIdInfo,
-  pairIdInfo: info?.pairIdInfo,
+  pairIdInfo: int64Input(info?.pairIdInfo),
   contactIdInfo: info?.contactIdInfo,
   userIdInfo: info?.userIdInfo,
 });

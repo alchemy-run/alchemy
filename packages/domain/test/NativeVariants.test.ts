@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as Native from "@alchemy.run/domain/Native";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -27,6 +28,13 @@ const written =
   (process.env.VARIANTS === undefined
     ? new URL("./fixtures/variants.json", import.meta.url)
     : undefined);
+/**
+ * How many are checked at once. An engine takes every processor by itself, and more of them
+ * leave none for the tests beside this one: only where each is held to one thread, as
+ * `coverage.sh` does, is there room for as many as there are processors.
+ */
+const AT_ONCE =
+  process.env.RAYON_NUM_THREADS === "1" ? Math.max(4, os.availableParallelism() - 2) : 4;
 /** How far a search of one goes. */
 const LIMIT = 20_000;
 /**
@@ -117,19 +125,19 @@ it.effect(
               const loaded = yield* Effect.promise(() => load(path.pathname));
               if (at === 0 && (loaded?.models.length ?? 0) === 0) return out;
               for (const [model, value, apis] of loaded?.models ?? []) {
-                const check = (proofs: boolean, passes?: ReadonlyArray<string>) =>
+                const check = (proofs: boolean) =>
                   Native.check(value as never, {
                     source: path,
                     apis: apis as never,
-                    // A way of proving tried alone is searched for nothing: what it proves
-                    // is held against the search already had.
-                    limit: passes === undefined ? LIMIT : 1,
+                    limit: LIMIT,
                     proofs,
                     // Whole numbers are taken as exact: most fixtures take any whole number,
                     // and no way of proving would be tried on them otherwise. What is not
                     // proved without that is held to in NativeCorpus, which does not say this.
                     exact: true,
-                    ...(passes === undefined ? {} : { passes }),
+                    // Each way of proving is tried by itself in the same run: what it proves
+                    // is held against the search.
+                    ...(proofs ? { alone: ALONE } : {}),
                   }).pipe(
                     Effect.catchTag("NativeError", (error) =>
                       Effect.succeed({ failed: error.reason } as const),
@@ -164,18 +172,16 @@ it.effect(
                 // do together, and nothing a search breaks.
                 const alone: Array<string> = [];
                 for (const pass of ALONE) {
-                  const only = yield* check(true, [pass]);
-                  if ("failed" in only) continue;
+                  const only = new Set(proof.alone?.[pass]);
                   let stood = "";
-                  for (const rule of only.rules) {
-                    const held = rule.standing === "proved";
+                  for (const rule of proof.rules) {
+                    const held = only.has(rule.name);
                     stood += held ? "p" : ".";
                     if (held && found.get(rule.name)?.standing === "broken")
                       disagree.push(
                         `${key} ${rule.name}: proved by \`${pass}\` alone, and a search breaks it`,
                       );
                   }
-                  disagree.push(...(only.refuted ?? []).map((text) => `${key} (${pass}): ${text}`));
                   if (stood.includes("p")) alone.push(`${pass} ${stood}`);
                 }
                 // A search cut short stops wherever its workers had got to: of one that did
@@ -197,7 +203,7 @@ it.effect(
             }
             return out;
           }),
-        { concurrency: 4 },
+        { concurrency: AT_ONCE },
       );
       for (const [key, stood, disagree] of judged.flat()) {
         stands[key] = stood;
@@ -218,7 +224,6 @@ it.effect(
       expect(proved).toBeGreaterThan(300);
       expect(broken).toBeGreaterThan(300);
     }).pipe(Effect.provide(NodeServices.layer)),
-  // A rule that joins lists by id is followed through every command, where it was given up
-  // on before: under coverage on a slow runner this takes past half an hour.
-  2_700_000,
+  // Some minutes under coverage on a slow runner: past this, something got much slower.
+  1_500_000,
 );

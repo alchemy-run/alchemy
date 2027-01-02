@@ -348,12 +348,12 @@ describe.sequential(
           expect(put.status).toBe(200);
 
           // Out-of-band: the object is in the bucket.
-          const object = yield* storage.getObjects({
+          const object = yield* storage.getObjectsMetadata({
             bucket: outputs.bucketName,
             object: name,
           });
           expect(object.contentType).toBe("text/plain");
-          expect(object.size).toBe(String(body.length));
+          expect(object.size).toBe(BigInt(body.length));
 
           const direct = yield* send(HttpClientRequest.get(`${baseUrl}/files/${name}`));
           expect(direct.status).toBe(200);

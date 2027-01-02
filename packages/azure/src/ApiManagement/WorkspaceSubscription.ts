@@ -2,9 +2,7 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { sameValue } from "alchemy/Util/equal";
-import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, sameName } from "./Common.ts";
@@ -149,9 +147,8 @@ export const WorkspaceSubscriptionProvider = () =>
             displayName: news.displayName ?? key.subscriptionName,
             state: news.state ?? "active",
             allowTracing: news.allowTracing,
-            // The API takes the keys as plain strings.
-            primaryKey: reveal(news.primaryKey),
-            secondaryKey: reveal(news.secondaryKey),
+            primaryKey: news.primaryKey,
+            secondaryKey: news.secondaryKey,
           },
         }),
       remove: (subscriptionId, key) =>
@@ -190,8 +187,8 @@ export const WorkspaceSubscriptionProvider = () =>
         apim.ListWorkspaceSubscriptionSecrets(where(subscriptionId, key)).pipe(
           Effect.map((secrets) => ({
             ...attrs,
-            primaryKey: secrets.primaryKey ? Redacted.make(secrets.primaryKey) : undefined,
-            secondaryKey: secrets.secondaryKey ? Redacted.make(secrets.secondaryKey) : undefined,
+            primaryKey: secrets.primaryKey,
+            secondaryKey: secrets.secondaryKey,
           })),
         ),
     }),

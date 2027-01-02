@@ -2,6 +2,7 @@ import type * as storage from "@distilled.cloud/gcp/storage_v1";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
+import type { Int64Strings } from "../internal/Int64.ts";
 import type { Bucket } from "./Bucket.ts";
 import type { ObjectNotFound, ObjectRequestFailed, PutObjectContent } from "./ObjectMedia.ts";
 
@@ -12,7 +13,11 @@ export interface WriteBucketClient {
     name: string,
     body: string | Uint8Array,
     options?: Omit<PutObjectContent, "name" | "body">,
-  ): Effect.Effect<storage.Storage_Object, ObjectNotFound | ObjectRequestFailed, RuntimeContext>;
+  ): Effect.Effect<
+    Int64Strings<storage.Storage_Object>,
+    ObjectNotFound | ObjectRequestFailed,
+    RuntimeContext
+  >;
   /** Delete an object. Deleting a missing object succeeds. */
   delete(object: string): Effect.Effect<void, storage.DeleteObjectsError, RuntimeContext>;
 }

@@ -5,7 +5,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -200,7 +200,7 @@ export const CertificateProvider = () =>
           ...where,
           name,
           properties: {
-            base64Value: reveal(news.base64Value) as string,
+            base64Value: Redacted.make(reveal(news.base64Value) as string),
             thumbprint: news.thumbprint,
             isExportable: news.isExportable ?? false,
             description: news.description,

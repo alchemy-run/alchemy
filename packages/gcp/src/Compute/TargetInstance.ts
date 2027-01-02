@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -288,7 +289,7 @@ const resolveZone = (news: { zone?: string; instance?: string }, fallback?: stri
 const toAttrs = (target: compute.TargetInstance, project: string) => {
   const parsed = parseDescription(target.description);
   return {
-    targetInstanceName: target.name ?? target.id ?? "",
+    targetInstanceName: target.name ?? int64Strings(target.id) ?? "",
     project,
     zone: lastSegment(target.zone) || zoneFromUrl(target.selfLink) || "",
     description: parsed.description,
@@ -297,7 +298,7 @@ const toAttrs = (target: compute.TargetInstance, project: string) => {
     natPolicy: target.natPolicy,
     securityPolicy: target.securityPolicy,
     selfLink: target.selfLink,
-    targetInstanceId: target.id,
+    targetInstanceId: int64Strings(target.id),
     creationTimestamp: target.creationTimestamp,
     kind: target.kind,
   };

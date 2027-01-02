@@ -903,7 +903,10 @@ const queue = Effect.fn(function* <Row>(
             }
           }
           for (const [lane, rows] of waiting) {
-            if (busy.size >= LANES) break;
+            // A lane may have failed while the list above ran. Its failed rows
+            // are no longer waiting, so sending its next ones would skip them:
+            // the target takes the newer rows, then ignores the retry as old.
+            if (failure !== undefined || busy.size >= LANES) break;
             if (rows.length > 0 && !busy.has(lane)) yield* send(lane);
           }
         }
@@ -2096,11 +2099,12 @@ const aggregateObject = Effect.fn(function* (
               sent: [],
             });
             yield* state.storage.put("meta", { ...(yield* currentMeta), held: true });
+            // In the same commit: an instance is never held with nothing to wake it.
+            yield* rewriteWaker
+              .schedule("rewrite", { after: "10 seconds", payload: {} })
+              .pipe(Effect.orDie);
           }),
         );
-        yield* rewriteWaker
-          .schedule("rewrite", { after: "10 seconds", payload: {} })
-          .pipe(Effect.orDie);
         return undefined;
       }),
     );
@@ -2203,11 +2207,12 @@ const aggregateObject = Effect.fn(function* (
             const removed = (yield* state.storage.get<number>("removed")) ?? 0;
             yield* state.storage.put("removed", Math.max(removed, through));
             yield* persist(id, before, rolled);
+            // In the same commit: events are never left to hand over with nothing to do it.
+            yield* compactionWaker
+              .schedule("compact", { after: "10 seconds", payload: {} })
+              .pipe(Effect.orDie);
           }),
         );
-        yield* compactionWaker
-          .schedule("compact", { after: "10 seconds", payload: {} })
-          .pipe(Effect.orDie);
         return done(rolled.version, left);
       }),
     );
@@ -2367,12 +2372,13 @@ const aggregateObject = Effect.fn(function* (
                 at: yield* Clock.currentTimeMillis,
               });
               yield* state.storage.put("meta", { ...current, held: true });
+              // Should this call die, the wake-up finishes the plan from storage.
+              // In the same commit: the instance is never held with nothing to wake it.
+              yield* wake(id);
               return undefined;
             }),
           );
           if (checked !== undefined) return checked;
-          // Should this call die, the wake-up finishes the plan from storage.
-          yield* wake(id);
           return { _tag: "Held" } as const;
         }),
       ).pipe(provided),
@@ -2454,6 +2460,27 @@ const aggregateObject = Effect.fn(function* (
     if ((yield* intentOf)?.txId === txId) return "Pending" as const;
     return (yield* state.storage.get<Recorded>(outcomeKey(txId)))?.outcome ?? "Aborted";
   });
+  /** Ask the primary what became of the attempt an intent belongs to. */
+  const askPrimary = (intent: Intent) => {
+    const primary = peer(intent.primary);
+    return primary === undefined
+      ? Effect.fail(new TwoPhase.Unreachable({ cause: `${intent.primary.aggregate} isn't hosted` }))
+      : callOnce<TwoPhase.Outcome | "Pending">(
+          primary.txOutcome(intent.primary.id, intent.txId),
+        ).pipe(Effect.catchCause((cause) => Effect.fail(new TwoPhase.Unreachable({ cause }))));
+  };
+  /** Act on the primary's answer: `true` when the instance is free. */
+  const conclude = Effect.fn(function* (
+    id: string,
+    intent: Intent,
+    outcome: TwoPhase.Outcome | "Pending",
+  ) {
+    if (outcome === "Pending") return false;
+    yield* exclusively(
+      outcome === "Aborted" ? dropIntent(intent.txId) : applyIntent(id, intent.txId),
+    );
+    return true;
+  });
   /**
    * Settle the intent this instance holds, if it can be. The primary
    * carries its plan on, once its driver has had its time. Any other
@@ -2475,18 +2502,28 @@ const aggregateObject = Effect.fn(function* (
       yield* TwoPhase.finish(yield* driveOf(id), intent);
       return true;
     }
-    const primary = peer(intent.primary);
-    if (primary === undefined) return false;
-    const outcome = yield* callOnce<TwoPhase.Outcome | "Pending">(
-      primary.txOutcome(intent.primary.id, intent.txId),
-    ).pipe(Effect.catchCause(() => Effect.succeed("Pending" as const)));
-    if (outcome === "Pending") return false;
-    if (outcome === "Aborted") {
-      yield* exclusively(dropIntent(intent.txId));
-      return true;
-    }
-    yield* exclusively(applyIntent(id, intent.txId));
-    return true;
+    const outcome = yield* askPrimary(intent).pipe(
+      Effect.catchTag("Unreachable", () => Effect.succeed("Pending" as const)),
+    );
+    return yield* conclude(id, intent, outcome);
+  });
+  /**
+   * Take in a decision that committed before this instance was told, so
+   * nobody who saw it on another instance reads this one as it was before.
+   * One that hasn't committed is not waited for: what is here still stands.
+   * Calls the primary, so it runs outside `exclusively`.
+   */
+  const caughtUp = Effect.fn(function* (id: string) {
+    if (!(yield* storedMeta).held) return;
+    const intent = yield* intentOf;
+    // The primary itself commits in one step: until then it has nothing to take in.
+    if (intent === undefined || isPlan(intent)) return;
+    const outcome = yield* askPrimary(intent).pipe(
+      Effect.retry(PEER_RETRY),
+      // Whether it committed can't be known: as for a command, that is not guessed at.
+      Effect.catchTag("Unreachable", () => Effect.die(new InstanceHeld())),
+    );
+    yield* conclude(id, intent, outcome);
   });
   /**
    * Run `effect` exclusively once no decision holds the instance: one whose
@@ -2606,15 +2643,21 @@ const aggregateObject = Effect.fn(function* (
         }
         const token = yield* random.uuidV4();
         const at = "at" in due ? due.at : (yield* Clock.currentTimeMillis) + due.afterMillis;
-        yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });
-        yield* state.storage.put(`scheduled:${name}`, token);
-        // An instance that has only scheduled a command holds data too: it keeps its
-        // key and is listed in the directory, like one that has committed.
-        yield* listAfterCommit(runtime.jobs, id);
-        yield* timers.schedule(name, {
-          at,
-          payload: { id, command, meta, token, name },
-        });
+        // One commit: an arming recorded without its timer would never run, as
+        // whoever arms it again finds the record and changes nothing.
+        yield* state.storage.transaction(
+          Effect.gen(function* () {
+            yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });
+            yield* state.storage.put(`scheduled:${name}`, token);
+            // An instance that has only scheduled a command holds data too: it keeps its
+            // key and is listed in the directory, like one that has committed.
+            yield* listAfterCommit(runtime.jobs, id);
+            yield* timers.schedule(name, {
+              at,
+              payload: { id, command, meta, token, name },
+            });
+          }),
+        );
         return { at };
       },
       exclusively,
@@ -2648,13 +2691,21 @@ const aggregateObject = Effect.fn(function* (
     ),
     importEvents: (id: string, events: ReadonlyArray<Json>, meta: ImportMeta) =>
       whenFree(id, importEvents(id, events, meta)).pipe(reportDefects),
-    state: () => reportDefects(currentMeta),
+    // Code of an earlier deploy asks without the id: it is answered with what is stored.
+    state: (id?: string) =>
+      (id === undefined ? currentMeta : Effect.andThen(caughtUp(id), currentMeta)).pipe(
+        reportDefects,
+      ),
     receipt: (id: string, lookup: ReceiptLookup) =>
       receiptOf(lookup.commandId).pipe(
         Effect.flatMap((stored) => receiptResult(stored, lookup, (found) => resent(id, found))),
         reportDefects,
       ),
-    after: (after: number) => reportDefects(eventsAfter(after)),
+    after: (after: number, id?: string) =>
+      (id === undefined
+        ? eventsAfter(after)
+        : Effect.andThen(caughtUp(id), eventsAfter(after))
+      ).pipe(reportDefects),
     eventsAt: (seqs: ReadonlyArray<number>) => reportDefects(eventsAt(seqs)),
     rewrite: (id: string, input: RewriteInput) => reportDefects(rewrite(id, input)),
     rewriteStatus: (rewriteId: string) => reportDefects(rewriteStatus(rewriteId)),
@@ -2710,12 +2761,13 @@ const aggregateObject = Effect.fn(function* (
                 at: yield* Clock.currentTimeMillis,
               });
               yield* state.storage.put("meta", { ...current, held: true });
+              // Should the outcome never arrive, it wakes and asks the primary.
+              // In the same commit, as on the primary.
+              yield* wake(id);
               return undefined;
             }),
           );
           if (checked !== undefined) return checked;
-          // Should the outcome never arrive, it wakes and asks the primary.
-          yield* wake(id);
           return { _tag: "Prepared" };
         }),
       );
@@ -4588,12 +4640,12 @@ export const makePlatform = <R>(
                     announce.pipe(
                       Effect.andThen(
                         unwrapDefects<{ state: Json; version: number }>(
-                          namespace.getByName(id).state(),
+                          namespace.getByName(id).state(id),
                         ),
                       ),
                     ),
                   events: (id) =>
-                    unwrapDefects<ReadonlyArray<StoredEvent>>(namespace.getByName(id).after(0)),
+                    unwrapDefects<ReadonlyArray<StoredEvent>>(namespace.getByName(id).after(0, id)),
                   rewrite: (id, input) =>
                     announce.pipe(
                       Effect.andThen(
@@ -4613,7 +4665,7 @@ export const makePlatform = <R>(
                   changes: (id) =>
                     Stream.fromEffectSchedule(
                       unwrapDefects<{ state: Json; version: number }>(
-                        namespace.getByName(id).state(),
+                        namespace.getByName(id).state(id),
                       ),
                       POLL,
                     ).pipe(Stream.changesWith((a, b) => a.version === b.version)),
@@ -4622,7 +4674,7 @@ export const makePlatform = <R>(
                       from,
                       (cursor) =>
                         unwrapDefects<ReadonlyArray<StoredEvent>>(
-                          namespace.getByName(id).after(cursor),
+                          namespace.getByName(id).after(cursor, id),
                         ),
                       (event) => event.envelope.seq,
                     ),

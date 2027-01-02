@@ -73,7 +73,7 @@ test.provider(
         name: created.name,
       });
       expect(fetchedUpdate.displayName).toContain("warehouse scanners v2");
-      expect(fetchedUpdate.bandwidthLimit?.limitMbps).toEqual("120");
+      expect(fetchedUpdate.bandwidthLimit?.limitMbps).toEqual(120n);
 
       yield* stack.destroy();
 

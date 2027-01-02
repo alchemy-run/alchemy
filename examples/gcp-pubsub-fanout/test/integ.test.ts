@@ -83,7 +83,7 @@ describe("gcp-pubsub-fanout", () => {
 
   /** The outbox object for an event, or `undefined` while it is missing. */
   const emailFor = (bucket: string, eventId: string) =>
-    storage.getObjects({ bucket, object: emailObjectFor(eventId) }).pipe(
+    storage.getObjectsMetadata({ bucket, object: emailObjectFor(eventId) }).pipe(
       Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
       Effect.provide(GcpHttp),
     );

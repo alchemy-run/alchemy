@@ -18,8 +18,10 @@ import * as Stream from "effect/Stream";
 import OpenAIFunction, {
   BATCH_JSONL,
   BatchDeployment,
+  CHAT,
   ChatDeployment,
   EmbedDeployment,
+  MISSING_DEPLOYMENT,
   OpenAIAccount,
 } from "./fixtures/openai-function.ts";
 
@@ -212,6 +214,25 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
         expectOk(body);
         expect(body.result.status).toEqual(404);
         expect(body.result.body).toContain("DeploymentNotFound");
+      }),
+      { timeout: 420_000 },
+    );
+  });
+
+  describe("CognitiveServices.OpenAICreateResponse", () => {
+    test(
+      "answers with OpenAI's own response, and a missing deployment is a 404",
+      Effect.gen(function* () {
+        const body = yield* call(`/response?model=${CHAT}`);
+        expectOk(body);
+        expect(body.result.status).toEqual(200);
+        expect(JSON.parse(body.result.body)).toMatchObject({ object: "response", store: false });
+        expect(body.result.body.toLowerCase()).toContain("pong");
+
+        const missing = yield* call(`/response?model=${MISSING_DEPLOYMENT}`);
+        expectOk(missing);
+        expect(missing.result.status).toEqual(404);
+        expect(missing.result.body).toContain("DeploymentNotFound");
       }),
       { timeout: 420_000 },
     );
@@ -645,6 +666,7 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
             "deployments/audio/action",
             "images/generations/action",
             "models/read",
+            "responses/write",
             "files/read",
             "files/write",
             "files/delete",

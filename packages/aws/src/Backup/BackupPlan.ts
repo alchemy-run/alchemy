@@ -3,12 +3,14 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { createInternalTags, diffTags, hasAlchemyTags, tagRecord } from "alchemy/Tags";
 import { toWireDays, toWireMinutes } from "alchemy/Util/Duration";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -274,7 +276,7 @@ const toRuleInput = (rule: BackupPlanRule): backup.BackupRuleInput => ({
   StartWindowMinutes: toWireMinutes(rule.startWindow),
   CompletionWindowMinutes: toWireMinutes(rule.completionWindow),
   EnableContinuousBackup: rule.enableContinuousBackup,
-  RecoveryPointTags: rule.recoveryPointTags,
+  RecoveryPointTags: rule.recoveryPointTags && redactTagValues(rule.recoveryPointTags),
   Lifecycle: rule.lifecycle
     ? {
         MoveToColdStorageAfterDays: toWireDays(rule.lifecycle.moveToColdStorageAfter),
@@ -354,12 +356,10 @@ export const BackupPlanProvider = () =>
             versionId: found.VersionId ?? output.versionId,
           };
           const tags = yield* backup.listTags({ ResourceArn: found.BackupPlanArn }).pipe(
-            Effect.map((r) => r.Tags ?? {}),
-            Effect.orElseSucceed(() => ({}) as Record<string, string | undefined>),
+            Effect.map((r) => revealTagValues(r.Tags)),
+            Effect.orElseSucceed((): Record<string, string> => ({})),
           );
-          return (yield* hasAlchemyTags(id, tags as Record<string, string>))
-            ? attrs
-            : Unowned(attrs);
+          return (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
         }),
         reconcile: Effect.fn(function* ({ id, news = {}, output, session }) {
           const name = output?.backupPlanName ?? (yield* createName(id, news));
@@ -384,7 +384,7 @@ export const BackupPlanProvider = () =>
             // ENSURE — create.
             const created = yield* backup.createBackupPlan({
               BackupPlan: backupPlanInput,
-              BackupPlanTags: { ...internalTags, ...news.tags },
+              BackupPlanTags: redactTagValues({ ...internalTags, ...news.tags }),
             });
             backupPlanId = created.BackupPlanId!;
             backupPlanArn = created.BackupPlanArn!;
@@ -403,23 +403,23 @@ export const BackupPlanProvider = () =>
 
           // SYNC tags — diff against observed cloud tags.
           const currentTags = yield* backup.listTags({ ResourceArn: backupPlanArn }).pipe(
-            Effect.map((r) => r.Tags ?? {}),
-            Effect.orElseSucceed(() => ({}) as Record<string, string | undefined>),
+            Effect.map((r) => revealTagValues(r.Tags)),
+            Effect.orElseSucceed((): Record<string, string> => ({})),
           );
-          const { upsert, removed } = diffTags(currentTags as Record<string, string>, {
+          const { upsert, removed } = diffTags(currentTags, {
             ...news.tags,
             ...internalTags,
           });
           if (upsert.length > 0) {
             yield* backup.tagResource({
               ResourceArn: backupPlanArn,
-              Tags: Object.fromEntries(upsert.map((t) => [t.Key, t.Value])),
+              Tags: redactTagValues(tagRecord(upsert)),
             });
           }
           if (removed.length > 0) {
             yield* backup.untagResource({
               ResourceArn: backupPlanArn,
-              TagKeyList: removed,
+              TagKeyList: removed.map((key) => Redacted.make(key)),
             });
           }
 

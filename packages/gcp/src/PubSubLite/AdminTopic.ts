@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -134,9 +135,9 @@ export type AdminTopic = Resource<
     /** Zone or region id. */
     location: string;
     /** Partition configuration currently applied. */
-    partitionConfig: pubsublite.PartitionConfig | undefined;
+    partitionConfig: Int64Strings<pubsublite.PartitionConfig> | undefined;
     /** Retention configuration currently applied. */
-    retentionConfig: pubsublite.RetentionConfig | undefined;
+    retentionConfig: Int64Strings<pubsublite.RetentionConfig> | undefined;
     /** Reservation configuration currently applied. */
     reservationConfig: pubsublite.ReservationConfig | undefined;
   },
@@ -267,8 +268,8 @@ const toAttrs = (topic: pubsublite.Topic, project: string): AdminTopic["Attribut
     topicId: parsed.id,
     project: parsed.project || project,
     location: parsed.location || DEFAULT_ZONE,
-    partitionConfig: topic.partitionConfig,
-    retentionConfig: topic.retentionConfig,
+    partitionConfig: int64Strings(topic.partitionConfig),
+    retentionConfig: int64Strings(topic.retentionConfig),
     reservationConfig: topic.reservationConfig,
   };
 };
@@ -279,11 +280,13 @@ export const AdminTopicProvider = () =>
 
     diff: Effect.fn(function* ({ news, olds, output }) {
       if (!isResolved(news)) return undefined;
-      const previousCount = countOf(olds?.partitionConfig?.count ?? output?.partitionConfig?.count);
+      const previousCount = countOf(
+        olds?.partitionConfig?.count ?? int64Strings(output?.partitionConfig?.count),
+      );
       const nextCount = countOf(
         news.partitionConfig?.count ??
           olds?.partitionConfig?.count ??
-          output?.partitionConfig?.count,
+          int64Strings(output?.partitionConfig?.count),
       );
       return replaceOnIdentity({
         previousId: olds?.topicId ?? output?.topicId,

@@ -10,6 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -182,8 +183,8 @@ const toAttrs = (
     environmentId: parsed.environmentId || environmentId,
     labels: userLabels(archive.labels),
     operation: archive.operation,
-    createdAt: archive.createdAt,
-    updatedAt: archive.updatedAt,
+    createdAt: int64Strings(archive.createdAt),
+    updatedAt: int64Strings(archive.updatedAt),
   };
 };
 

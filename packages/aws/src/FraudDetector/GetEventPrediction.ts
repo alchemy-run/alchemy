@@ -37,7 +37,7 @@ export interface GetEventPredictionRequest extends Omit<
  *       eventId: "order-123",
  *       eventTypeName: "purchase",
  *       eventTimestamp: new Date().toISOString(),
- *       entities: [{ entityType: "customer", entityId: "cust-1" }],
+ *       entities: [{ entityType: Redacted.make("customer"), entityId: Redacted.make("cust-1") }],
  *       eventVariables: { email: "fraud@example.com", ip: "1.2.3.4" },
  *     });
  *     const outcomes = ruleResults?.flatMap((r) => r.outcomes ?? []);

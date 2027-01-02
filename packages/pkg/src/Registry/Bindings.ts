@@ -19,11 +19,17 @@ import * as Schema from "effect/Schema";
  */
 export const Policy = Schema.Struct({
   /**
-   * Repositories allowed to publish, as `owner/name`. A publication may
-   * contain any package; every package gets the commit, short commit,
-   * `branch:` and `pr:` tags of the run that produced it.
+   * Repositories allowed to publish, as `owner/name`. Every package gets
+   * the commit, short commit, `branch:` and `pr:` tags of the run that
+   * produced it.
    */
   repos: Schema.Array(Schema.String),
+  /**
+   * Package names each repository may publish, as exact names or
+   * `@scope/*`. Tags are shared by every repository, so a repository
+   * without an entry can repoint any package's tags.
+   */
+  packages: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   /**
    * How long a publication lives: from the push for branch publications,
    * from close or merge for pull request publications. Publishing the same

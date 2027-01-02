@@ -9,6 +9,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as mi from "@distilled.cloud/aws/iot-managed-integrations";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -120,7 +121,9 @@ test.provider.skipIf(!process.env.AWS_TEST_IOT_MI)(
         EventType: "DEVICE_LIFE_CYCLE",
       });
       expect(observed.DestinationName).toBe(destinationA.destinationName);
-      expect(observed.Tags?.fixture).toBe("iot-mi-notification-configuration");
+      expect(observed.Tags?.fixture?.pipe(Redacted.value)).toBe(
+        "iot-mi-notification-configuration",
+      );
 
       // Retarget the configuration at destination B in place (no replace —
       // the event type is unchanged).

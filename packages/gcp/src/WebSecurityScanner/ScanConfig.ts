@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   getScanConfig,
@@ -335,8 +336,8 @@ const toLatestRun = (
     startTime: run.startTime,
     endTime: run.endTime,
     progressPercent: run.progressPercent,
-    urlsCrawledCount: run.urlsCrawledCount,
-    urlsTestedCount: run.urlsTestedCount,
+    urlsCrawledCount: int64Strings(run.urlsCrawledCount),
+    urlsTestedCount: int64Strings(run.urlsTestedCount),
     hasVulnerabilities: run.hasVulnerabilities,
   };
 };

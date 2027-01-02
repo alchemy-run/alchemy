@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -16,7 +17,7 @@ import { waitZoneOperation } from "./operations.ts";
 
 const DEFAULT_ZONE = "us-central1-a";
 
-export type InstanceGroupManagerResizeRequestDuration = compute.Duration;
+export type InstanceGroupManagerResizeRequestDuration = Int64Strings<compute.Duration>;
 
 export type InstanceGroupManagerResizeRequestProps = {
   /**
@@ -242,15 +243,15 @@ const toAttrs = (
 ): InstanceGroupManagerResizeRequest["Attributes"] => {
   const parsed = parseDescription(request.description);
   return {
-    resizeRequestName: request.name ?? request.id ?? "",
+    resizeRequestName: request.name ?? int64Strings(request.id) ?? "",
     project,
     zone: zoneOf(request.zone),
     instanceGroupManager: lastSegment(instanceGroupManager),
     resizeBy: request.resizeBy,
     description: parsed.description,
-    requestedRunDuration: request.requestedRunDuration,
+    requestedRunDuration: int64Strings(request.requestedRunDuration),
     state: request.state,
-    resizeRequestId: request.id,
+    resizeRequestId: int64Strings(request.id),
     selfLink: request.selfLink,
     creationTimestamp: request.creationTimestamp,
   };
@@ -429,7 +430,7 @@ export const InstanceGroupManagerResizeRequestProvider = () =>
             name: resizeRequestName,
             description,
             resizeBy: news.resizeBy,
-            requestedRunDuration: news.requestedRunDuration,
+            requestedRunDuration: int64Input(news.requestedRunDuration),
             project: env.project,
             zone,
             instanceGroupManager,

@@ -20,7 +20,7 @@ import { AzureEnvironment } from "../Environment.ts";
 import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { changedKeys, lower, siteWhere } from "./common.ts";
+import { changedKeys, lower, redactSettings, revealSettings, siteWhere } from "./common.ts";
 import { getSite, type SiteConfig, type SiteIdentity } from "./Site.ts";
 
 export interface WebAppSlotProps {
@@ -350,10 +350,10 @@ export const WebAppSlotProvider = () =>
 
       // Sync app settings (`config/appsettings`, full replace).
       const settings = yield* web.ListWebAppApplicationSettingsSlot(where);
-      if (!settingsMatch(appSettings, settings.properties)) {
+      if (!settingsMatch(appSettings, revealSettings(settings.properties))) {
         yield* web.UpdateWebAppApplicationSettingsSlot({
           ...where,
-          properties: appSettings,
+          properties: redactSettings(appSettings),
         });
       }
 

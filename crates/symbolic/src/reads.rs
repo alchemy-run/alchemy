@@ -276,7 +276,7 @@ impl Reading<'_> {
                     }
                 }
             }
-            Expr::New(_, args) => {
+            Expr::New(_, args, _) => {
                 for arg in args {
                     self.expr(arg);
                 }
@@ -511,7 +511,7 @@ impl Through {
                     }
                 }
             }
-            Expr::New(_, args) => {
+            Expr::New(_, args, _) => {
                 for arg in args {
                     self.expr(arg);
                 }

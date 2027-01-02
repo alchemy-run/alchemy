@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -264,8 +265,8 @@ const toAttrs = (cluster: kafka.ConnectCluster, project: string) => {
     kafkaCluster: cluster.kafkaCluster ?? "",
     labels: userLabels(cluster.labels),
     state: cluster.state,
-    vcpuCount: cluster.capacityConfig?.vcpuCount,
-    memoryBytes: cluster.capacityConfig?.memoryBytes,
+    vcpuCount: int64Strings(cluster.capacityConfig?.vcpuCount),
+    memoryBytes: int64Strings(cluster.capacityConfig?.memoryBytes),
     primarySubnet: cluster.gcpConfig?.accessConfig?.networkConfigs?.[0]?.primarySubnet,
     config: stringMapOf(cluster.config),
     createTime: cluster.createTime,
@@ -358,7 +359,7 @@ export const ConnectClusterProvider = () =>
           .createProjectsLocationsConnectClusters({
             kafkaCluster,
             gcpConfig,
-            capacityConfig: capacity,
+            capacityConfig: int64Input(capacity),
             config: news.config,
             labels: desiredLabels,
             parent: locationParent(env.project, location),
@@ -384,8 +385,8 @@ export const ConnectClusterProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const capacityChanged =
-        (current.capacityConfig?.vcpuCount ?? "") !== (capacity.vcpuCount ?? "") ||
-        (current.capacityConfig?.memoryBytes ?? "") !== (capacity.memoryBytes ?? "");
+        (int64Strings(current.capacityConfig?.vcpuCount) ?? "") !== (capacity.vcpuCount ?? "") ||
+        (int64Strings(current.capacityConfig?.memoryBytes) ?? "") !== (capacity.memoryBytes ?? "");
       const configChanged =
         fingerprint(stringMapOf(current.config)) !== fingerprint(stringMapOf(news.config));
       const secretsChanged =
@@ -395,7 +396,7 @@ export const ConnectClusterProvider = () =>
       if (labelsChanged || capacityChanged || configChanged || secretsChanged) {
         const op = yield* kafka.patchProjectsLocationsConnectClusters({
           labels: desiredLabels,
-          capacityConfig: capacity,
+          capacityConfig: int64Input(capacity),
           config: news.config,
           gcpConfig,
           name,

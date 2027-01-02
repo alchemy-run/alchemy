@@ -1,10 +1,10 @@
 {
   "Array": {
-    "units": 643,
-    "run": 466
+    "units": 646,
+    "run": 469
   },
   "BigDecimal": {
-    "units": 264,
+    "units": 265,
     "run": 257
   },
   "BigInt": {
@@ -20,7 +20,7 @@
     "run": 33
   },
   "Cause": {
-    "units": 164,
+    "units": 169,
     "run": 123
   },
   "Chunk": {
@@ -32,23 +32,23 @@
     "run": 9
   },
   "Context": {
-    "units": 65,
+    "units": 70,
     "run": 8
   },
   "Data": {
-    "units": 36,
+    "units": 37,
     "run": 15
   },
   "DateTime": {
-    "units": 87,
-    "run": 16
+    "units": 99,
+    "run": 25
   },
   "Duration": {
-    "units": 404,
-    "run": 384
+    "units": 408,
+    "run": 388
   },
   "Equal": {
-    "units": 35,
+    "units": 38,
     "run": 0
   },
   "Equivalence": {
@@ -72,7 +72,7 @@
     "run": 2
   },
   "HashMap": {
-    "units": 10,
+    "units": 13,
     "run": 0
   },
   "HashSet": {
@@ -84,12 +84,12 @@
     "run": 30
   },
   "Match": {
-    "units": 39,
+    "units": 40,
     "run": 23
   },
   "Number": {
-    "units": 177,
-    "run": 132
+    "units": 179,
+    "run": 134
   },
   "Option": {
     "units": 201,
@@ -112,7 +112,7 @@
     "run": 62
   },
   "Record": {
-    "units": 108,
+    "units": 110,
     "run": 32
   },
   "Redacted": {
@@ -128,7 +128,7 @@
     "run": 129
   },
   "String": {
-    "units": 260,
+    "units": 263,
     "run": 219
   },
   "Struct": {

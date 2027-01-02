@@ -1,4 +1,5 @@
 import type { AzureOpContext, AzureOpError } from "@distilled.cloud/azure";
+import type { ApiManagementServiceNotFound } from "@distilled.cloud/azure/apimanagement";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
@@ -32,7 +33,7 @@ export interface EntityKey {
 /** Engine services needed to generate an entity name (`createEntityName`). */
 type EntityNameServices = ResourceContext | Stack | Stage;
 
-type Op<A> = Effect.Effect<A, AzureOpError, AzureOpContext>;
+type Op<A> = Effect.Effect<A, AzureOpError | ApiManagementServiceNotFound, AzureOpContext>;
 
 /**
  * Description of one API Management child entity (an API's tag link, a

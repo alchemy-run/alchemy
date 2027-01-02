@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -51,7 +52,7 @@ export type OccurrenceProps = {
   /**
    * Build provenance details.
    */
-  build?: containeranalysis.BuildOccurrence;
+  build?: Int64Strings<containeranalysis.BuildOccurrence>;
   /**
    * Discovery details.
    */
@@ -83,7 +84,7 @@ export type OccurrenceProps = {
   /**
    * DSSE attestation details.
    */
-  dsseAttestation?: containeranalysis.DSSEAttestationOccurrence;
+  dsseAttestation?: Int64Strings<containeranalysis.DSSEAttestationOccurrence>;
   /**
    * SBOM reference details.
    */
@@ -95,7 +96,7 @@ export type OccurrenceProps = {
   /**
    * AI skill analysis details.
    */
-  aiSkillAnalysis?: containeranalysis.AISkillAnalysisOccurrence;
+  aiSkillAnalysis?: Int64Strings<containeranalysis.AISkillAnalysisOccurrence>;
 };
 
 export type Occurrence = Resource<
@@ -121,7 +122,7 @@ export type Occurrence = Resource<
     /** Attestation details. */
     attestation: containeranalysis.AttestationOccurrence | undefined;
     /** Build provenance details. */
-    build: containeranalysis.BuildOccurrence | undefined;
+    build: Int64Strings<containeranalysis.BuildOccurrence> | undefined;
     /** Discovery details. */
     discovery: containeranalysis.DiscoveryOccurrence | undefined;
     /** Image basis details. */
@@ -137,13 +138,13 @@ export type Occurrence = Resource<
     /** Upgrade details. */
     upgrade: containeranalysis.UpgradeOccurrence | undefined;
     /** DSSE attestation details. */
-    dsseAttestation: containeranalysis.DSSEAttestationOccurrence | undefined;
+    dsseAttestation: Int64Strings<containeranalysis.DSSEAttestationOccurrence> | undefined;
     /** SBOM reference details. */
     sbomReference: containeranalysis.SBOMReferenceOccurrence | undefined;
     /** Secret details. */
     secret: containeranalysis.SecretOccurrence | undefined;
     /** AI skill analysis details. */
-    aiSkillAnalysis: containeranalysis.AISkillAnalysisOccurrence | undefined;
+    aiSkillAnalysis: Int64Strings<containeranalysis.AISkillAnalysisOccurrence> | undefined;
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
     /** RFC3339 last-update timestamp. */
@@ -217,7 +218,7 @@ const toPublicAttrs = (
     kind: attrs.kind,
     envelope: attrs.envelope,
     attestation: attrs.attestation,
-    build: attrs.build,
+    build: int64Strings(attrs.build),
     discovery: attrs.discovery,
     image: attrs.image,
     package: attrs.package,
@@ -225,10 +226,10 @@ const toPublicAttrs = (
     compliance: attrs.compliance,
     deployment: attrs.deployment,
     upgrade: attrs.upgrade,
-    dsseAttestation: attrs.dsseAttestation,
+    dsseAttestation: int64Strings(attrs.dsseAttestation),
     sbomReference: attrs.sbomReference,
     secret: attrs.secret,
-    aiSkillAnalysis: attrs.aiSkillAnalysis,
+    aiSkillAnalysis: int64Strings(attrs.aiSkillAnalysis),
     createTime: attrs.createTime,
     updateTime: attrs.updateTime,
   };
@@ -276,7 +277,7 @@ export const OccurrenceProvider = () =>
         kind: owned.kind,
         envelope: owned.envelope,
         attestation: owned.attestation,
-        build: owned.build,
+        build: int64Strings(owned.build),
         discovery: owned.discovery,
         image: owned.image,
         package: owned.package,
@@ -284,10 +285,10 @@ export const OccurrenceProvider = () =>
         compliance: owned.compliance,
         deployment: owned.deployment,
         upgrade: owned.upgrade,
-        dsseAttestation: owned.dsseAttestation,
+        dsseAttestation: int64Strings(owned.dsseAttestation),
         sbomReference: owned.sbomReference,
         secret: owned.secret,
-        aiSkillAnalysis: owned.aiSkillAnalysis,
+        aiSkillAnalysis: int64Strings(owned.aiSkillAnalysis),
         createTime: owned.createTime,
         updateTime: owned.updateTime,
       };
@@ -311,7 +312,7 @@ export const OccurrenceProvider = () =>
         parent,
         project: env.project,
         location: undefined,
-        news,
+        news: int64Input(news),
         ops: {
           get: getByName,
           create: (request) =>

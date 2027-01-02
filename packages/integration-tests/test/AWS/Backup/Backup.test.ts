@@ -8,6 +8,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as backup from "@distilled.cloud/aws/backup";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -129,7 +130,7 @@ test.provider(
       const vaultTags = yield* backup.listTags({
         ResourceArn: deployed.vaultArn,
       });
-      expect(vaultTags.Tags?.env).toBe("test");
+      expect(vaultTags.Tags?.env?.pipe(Redacted.value)).toBe("test");
 
       // The PolicyDocument-valued access policy round-trips: the document
       // AWS stored is canonically equal to the one we deployed.
@@ -235,7 +236,7 @@ test.provider(
       const tagsAfterRedeploy = yield* backup.listTags({
         ResourceArn: deployed.vaultArn,
       });
-      expect(tagsAfterRedeploy.Tags?.phase).toBe("two");
+      expect(tagsAfterRedeploy.Tags?.phase?.pipe(Redacted.value)).toBe("two");
 
       // Destroy — provider recursively deletes and everything is gone.
       yield* stack.destroy();

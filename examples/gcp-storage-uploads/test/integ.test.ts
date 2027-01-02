@@ -219,7 +219,7 @@ describe("gcp-storage-uploads", () => {
 
         // And the generation it indexed is the live object's.
         const object = yield* storage
-          .getObjects({ bucket: bucketName, object: `uploads/${file.name}` })
+          .getObjectsMetadata({ bucket: bucketName, object: `uploads/${file.name}` })
           .pipe(Effect.provide(GcpHttp));
         expect(String(object.generation)).toEqual(record.generation);
       }
@@ -240,7 +240,7 @@ describe("gcp-storage-uploads", () => {
       expect(
         yield* gone(
           storage
-            .getObjects({
+            .getObjectsMetadata({
               bucket: bucketName,
               object: `uploads/${deleted!.name}`,
             })

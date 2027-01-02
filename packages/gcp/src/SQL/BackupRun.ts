@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { recoverIfInstanceMissing, waitForSqlOperation } from "./operations.ts";
@@ -157,7 +158,7 @@ const toUserDescription = (id: string, description: string | undefined, existing
   });
 
 const toAttrs = (run: sqladmin.BackupRun, project: string, instance: string) => ({
-  backupRunId: idOf(run.id),
+  backupRunId: idOf(int64Strings(run.id)),
   instance: instanceIdOf(run.instance ?? instance),
   project,
   description: parseDescription(run.description).description,
@@ -172,7 +173,7 @@ const toAttrs = (run: sqladmin.BackupRun, project: string, instance: string) => 
   databaseVersion: run.databaseVersion,
   backupKind: run.backupKind,
   timeZone: run.timeZone,
-  maxChargeableBytes: run.maxChargeableBytes,
+  maxChargeableBytes: int64Strings(run.maxChargeableBytes),
 });
 
 const getById = (project: string, instance: string, backupRunId: string) =>
@@ -182,7 +183,7 @@ const getById = (project: string, instance: string, backupRunId: string) =>
         .getBackupRuns({
           project,
           instance,
-          id: backupRunId,
+          id: int64Input(backupRunId),
         })
         .pipe(
           Effect.catchTag("NotFound", () => Effect.undefined),
@@ -288,7 +289,8 @@ const waitUntilGone = (project: string, instance: string, backupRunId: string) =
     }),
   );
 
-const idFromOperation = (operation: sqladmin.Operation) => idOf(operation.backupContext?.backupId);
+const idFromOperation = (operation: sqladmin.Operation) =>
+  idOf(int64Strings(operation.backupContext?.backupId));
 
 export const BackupRunProvider = () =>
   Provider.succeed(BackupRun, {
@@ -404,7 +406,7 @@ export const BackupRunProvider = () =>
         }
       }
 
-      const backupRunId = idOf(current.id);
+      const backupRunId = idOf(int64Strings(current.id));
       if (backupRunId.length === 0) {
         return yield* new BackupRunNotResolved({
           instance,
@@ -428,7 +430,7 @@ export const BackupRunProvider = () =>
         .deleteBackupRuns({
           project,
           instance,
-          id: backupRunId,
+          id: int64Input(backupRunId),
         })
         .pipe(
           Effect.flatMap((operation) => waitForOperation(project, operation, { notFoundOk: true })),

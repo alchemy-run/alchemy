@@ -276,7 +276,7 @@ export const DomainNameProvider = () =>
               domainName: news.domainName,
               certificateName: news.certificateName,
               certificateBody: news.certificateBody,
-              certificatePrivateKey: reveal(news.certificatePrivateKey),
+              certificatePrivateKey: news.certificatePrivateKey,
               certificateChain: news.certificateChain,
               certificateArn: news.certificateArn,
               regionalCertificateName: news.regionalCertificateName,

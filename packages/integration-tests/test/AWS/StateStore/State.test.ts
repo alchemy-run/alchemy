@@ -94,7 +94,7 @@ test.provider(
       });
       const deniedWrite = write.pipe(
         Effect.as(false),
-        Effect.catchTag("AccessDeniedException", () => Effect.succeed(true)),
+        Effect.catchTag("AccessDenied", () => Effect.succeed(true)),
       );
       yield* Effect.gen(function* () {
         yield* s3.putBucketPolicy({
@@ -129,7 +129,7 @@ test.provider(
       );
       yield* write.pipe(
         Effect.retry({
-          while: (error) => error._tag === "AccessDeniedException",
+          while: (error) => error._tag === "AccessDenied",
           schedule: Schedule.spaced("1 second"),
           times: 8,
         }),
@@ -325,7 +325,7 @@ test.provider(
           })
           .pipe(
             Effect.as(false),
-            Effect.catchTag("AccessDeniedException", () => Effect.succeed(true)),
+            Effect.catchTag("AccessDenied", () => Effect.succeed(true)),
           );
         yield* s3.putBucketPolicy({
           Bucket: target.bucketName,

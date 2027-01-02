@@ -8,6 +8,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -130,11 +131,14 @@ const desiredBody = (
   labels: desiredLabels,
   version,
   jobs: news.jobs ?? defaultWorkflowJobs(),
-  placement:
+  placement: int64Input(
     news.placement ??
-    defaultWorkflowPlacement(
-      rfc1035(`${templateId}-c`, MAX_MANAGED_CLUSTER_PREFIX_LENGTH, "cluster"),
-    ),
+      int64Strings(
+        defaultWorkflowPlacement(
+          rfc1035(`${templateId}-c`, MAX_MANAGED_CLUSTER_PREFIX_LENGTH, "cluster"),
+        ),
+      ),
+  ),
   dagTimeout: news.dagTimeout,
   parameters: news.parameters,
   encryptionConfig: news.kmsKey ? { kmsKey: news.kmsKey } : undefined,
@@ -164,7 +168,8 @@ const listRegion = (project: string, region: string) =>
 
 const templateChanged = (current: dataproc.WorkflowTemplate, desired: dataproc.WorkflowTemplate) =>
   stablePrunedJson(current.jobs) !== stablePrunedJson(desired.jobs) ||
-  stablePrunedJson(current.placement) !== stablePrunedJson(desired.placement) ||
+  stablePrunedJson(int64Strings(current.placement)) !==
+    stablePrunedJson(int64Strings(desired.placement)) ||
   (current.dagTimeout ?? "") !== (desired.dagTimeout ?? "") ||
   stablePrunedJson(current.parameters) !== stablePrunedJson(desired.parameters) ||
   (current.encryptionConfig?.kmsKey ?? "") !== (desired.encryptionConfig?.kmsKey ?? "");

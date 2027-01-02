@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -168,7 +169,7 @@ const toAttrs = (
     reservationId: parsed.id,
     project: parsed.project || project,
     location: parsed.location,
-    throughputCapacity: reservation.throughputCapacity,
+    throughputCapacity: int64Strings(reservation.throughputCapacity),
   };
 };
 
@@ -236,7 +237,7 @@ export const AdminReservationProvider = () =>
       if (current === undefined) {
         const created = yield* pubsublite
           .createAdminProjectsLocationsReservations({
-            throughputCapacity,
+            throughputCapacity: int64Input(throughputCapacity),
             parent: parentOf(env.project, location),
             reservationId,
           })
@@ -250,11 +251,12 @@ export const AdminReservationProvider = () =>
 
       const observedName = current.name ?? name;
       const mask = fieldMask([
-        !sameText(current.throughputCapacity, throughputCapacity) && "throughputCapacity",
+        !sameText(int64Strings(current.throughputCapacity), throughputCapacity) &&
+          "throughputCapacity",
       ]);
       if (mask.length > 0) {
         current = yield* pubsublite.patchAdminProjectsLocationsReservations({
-          throughputCapacity,
+          throughputCapacity: int64Input(throughputCapacity),
           name: observedName,
           updateMask: mask,
         });

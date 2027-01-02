@@ -37,8 +37,31 @@ const sha256 = (content: string) =>
  * Read a drizzle-v1-layout directory (`{ts}_{name}/migration.sql`) into
  * records keyed the way drizzle keys them: `name` = the directory name,
  * sorted by name (drizzle's own sort), hash = sha256 of `migration.sql`.
+ *
+ * Fails, naming them, when the directory holds `.sql` files outside those
+ * migrations: this layout never runs them, and a flat `0003_fix.sql` has no
+ * place in timestamp order. Other files inside a migration's own directory
+ * (Prisma's `down.sql`) are left alone.
  */
 export const readDrizzleDirRecords = (dir: string) =>
+  readDrizzleDir(dir).pipe(
+    Effect.flatMap(({ records, stray }) =>
+      stray.length === 0
+        ? Effect.succeed(records)
+        : Effect.fail(
+            new MigrationError({
+              message:
+                `${dir} mixes migration layouts: it has <timestamp>_<name>/migration.sql ` +
+                `directories, so these files would never run: ${stray.join(", ")}. ` +
+                `Move each one that should run to <timestamp>_<name>/migration.sql, with a ` +
+                `14-digit timestamp later than every applied migration, and the rest out of ` +
+                `the directory.`,
+            }),
+          ),
+    ),
+  );
+
+const readDrizzleDir = (dir: string) =>
   mapPlatformError(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -48,9 +71,14 @@ export const readDrizzleDirRecords = (dir: string) =>
       for (const entry of entries) {
         if (!DRIZZLE_DIR_PATTERN.test(entry)) continue;
         const sqlPath = path.join(dir, entry, "migration.sql");
-        if (yield* fs.exists(sqlPath)) names.push(entry);
+        // Looking inside a timestamped flat file fails (ENOTDIR); it isn't a migration directory.
+        if (yield* fs.exists(sqlPath).pipe(Effect.orElseSucceed(() => false))) names.push(entry);
       }
       names.sort((a, b) => a.localeCompare(b));
+      const migrations = new Set(names);
+      const stray = (yield* fs.readDirectory(dir, { recursive: true }))
+        .filter((file) => file.endsWith(".sql") && !migrations.has(file.split(/[\\/]/)[0]))
+        .sort((a, b) => a.localeCompare(b));
       const records: MigrationRecord[] = [];
       for (const name of names) {
         const sql = yield* fs.readFileString(path.join(dir, name, "migration.sql"));
@@ -62,7 +90,7 @@ export const readDrizzleDirRecords = (dir: string) =>
           statements: splitSqlStatements(sql),
         });
       }
-      return records;
+      return { records, stray };
     }),
     `Failed to read drizzle migrations from ${dir}`,
   );

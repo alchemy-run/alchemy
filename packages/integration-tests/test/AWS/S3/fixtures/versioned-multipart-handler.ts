@@ -128,8 +128,8 @@ export default S3VersionedMultipartFunction.make(
             )(body);
             return yield* copy(input).pipe(
               Effect.flatMap(HttpServerResponse.json),
-              Effect.catchTag("AccessDeniedException", () =>
-                HttpServerResponse.json({ tag: "AccessDeniedException" }, { status: 403 }),
+              Effect.catchTag("AccessDenied", () =>
+                HttpServerResponse.json({ tag: "AccessDenied" }, { status: 403 }),
               ),
               Effect.catchTag(["NoSuchUpload", "NoSuchVersion", "NoSuchKey"], (error) =>
                 HttpServerResponse.json({ tag: error._tag }, { status: 404 }),
