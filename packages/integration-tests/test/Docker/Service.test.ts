@@ -71,6 +71,22 @@ describe(
     );
 
     test.provider(
+      "destroys a stack whose service was already removed",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* ensureDockerSwarm;
+          const service = yield* stack.deploy(
+            Docker.Service("removed-service", { image: "nginx:alpine", replicas: 1 }),
+          );
+          const docker = yield* Docker.Docker;
+          yield* docker.service.remove(service.id);
+
+          yield* stack.destroy();
+        }),
+      { timeout: 240_000 },
+    );
+
+    test.provider(
       "scales a service in place when replicas change",
       (stack) =>
         Effect.gen(function* () {
