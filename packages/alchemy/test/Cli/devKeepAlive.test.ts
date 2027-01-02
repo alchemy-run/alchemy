@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as Cause from "effect/Cause";
@@ -74,3 +75,20 @@ describe("devKeepAlive", { tags: ["unit", "local"] }, () => {
       ),
     ).resolves.toBe(true));
 });
+
+test(
+  "single-pass dev exits with a failure when the stack cannot load",
+  () => {
+    const cli = fileURLToPath(new URL("../../bin/cli.js", import.meta.url));
+    const entry = fileURLToPath(new URL("./fixtures/import-stack-throws.ts", import.meta.url));
+    const result = spawnSync(process.execPath, [cli, "dev", entry, "--stage", "dev_once"], {
+      env: { ...process.env, ALCHEMY_DEV_ONCE: "1", DO_NOT_TRACK: "1" },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.stdout + result.stderr).toContain("import-stack-throws.ts");
+    expect(result.status).toBe(1);
+  },
+  { tags: ["unit", "local"], timeout: 15_000 },
+);
