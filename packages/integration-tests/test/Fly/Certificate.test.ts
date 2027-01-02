@@ -5,6 +5,7 @@ import * as machines from "@distilled.cloud/fly-io/machines";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
@@ -201,7 +202,7 @@ const waitUntilCertGone = (appName: string, hostname: string) =>
     Effect.as("found" as const),
     Effect.catchTag("NotFound", () => Effect.succeed("gone" as const)),
     Effect.repeat({
-      schedule: Schedule.spaced("1 second"),
+      schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("1 second")]),
       until: (status) => status === "gone",
       times: 10,
     }),
@@ -396,6 +397,12 @@ describe.concurrent("Certificate", () => {
         expect(found).toBeDefined();
         expect(found?.source).toEqual("custom");
 
+        // Remove out-of-band so destroy exercises the NotFound-on-delete fast path.
+        yield* machines.deleteAppCertificate({
+          app_name: deployed.app.appName,
+          hostname: CUSTOM_HOSTNAME,
+        });
+
         yield* stack.destroy();
 
         const certGone = yield* waitUntilCertGone(deployed.app.appName, CUSTOM_HOSTNAME);
@@ -536,7 +543,13 @@ describe.concurrent("Certificate", () => {
           expect(live.certificates?.some((entry) => entry.source === "custom")).toBe(true);
 
           yield* stack.destroy();
-        }).pipe(Effect.ensuring(deleteIfPresent(app.appName, CUSTOM_HOSTNAME).pipe(Effect.ignore)));
+        }).pipe(
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit)
+              ? deleteIfPresent(app.appName, CUSTOM_HOSTNAME).pipe(Effect.ignore)
+              : Effect.void,
+          ),
+        );
 
         const certGone = yield* waitUntilCertGone(app.appName, CUSTOM_HOSTNAME);
         expect(certGone).toEqual("gone");

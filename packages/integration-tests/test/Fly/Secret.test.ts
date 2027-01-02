@@ -33,7 +33,7 @@ const waitUntilGone = (appName: string, secretName: string) =>
       Effect.as("found" as const),
       Effect.catchTag("NotFound", () => Effect.succeed("gone" as const)),
       Effect.repeat({
-        schedule: Schedule.spaced("1 second"),
+        schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("1 second")]),
         until: (status) => status === "gone",
         times: 10,
       }),
@@ -235,6 +235,10 @@ describe.concurrent("Secret", () => {
         );
         expect(found).toBeDefined();
         expect(found?.digest).toEqual(deployed.secret.digest);
+
+        // Delete the parent App out-of-band so destroy hits a real NotFound on
+        // deleteSecret (Fly's DELETE on a missing secret in a live App returns 200).
+        yield* Fly.deleteApp(deployed.app.appName);
 
         yield* stack.destroy();
 

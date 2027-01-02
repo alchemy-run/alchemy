@@ -297,14 +297,26 @@ const toAttrs = (
 const writtenVersion = (response: { version?: number; Version?: number }) =>
   response.version ?? response.Version;
 
-const getByName = (appName: string, secretName: string) =>
+const getByName = (appName: string, secretName: string, minVersion?: number) =>
   machines
     .getSecret({
       app_name: appName,
       secret_name: secretName,
       show_secrets: false,
+      ...(minVersion !== undefined ? { min_version: String(minVersion) } : {}),
     })
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+
+const waitUntilGone = (appName: string, secretName: string, minVersion?: number) =>
+  getByName(appName, secretName, minVersion).pipe(
+    Effect.map((secret) => secret === undefined),
+    Effect.repeat({
+      schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("1 second")]),
+      until: (gone) => gone,
+      times: 10,
+    }),
+    Effect.asVoid,
+  );
 
 const listSecrets = (appName: string) =>
   machines
@@ -441,7 +453,7 @@ export const SecretProvider = () =>
           version = writtenVersion(created.success);
           createdThisRun = true;
         }
-        current = yield* getByName(appName, name);
+        current = yield* getByName(appName, name, version);
       }
 
       if (current === undefined) {
@@ -457,7 +469,7 @@ export const SecretProvider = () =>
           values: { [name]: props.value },
         });
         version = writtenVersion(updated) ?? version;
-        current = (yield* getByName(appName, name)) ?? current;
+        current = (yield* getByName(appName, name, version)) ?? current;
       }
 
       return toAttrs(appName, current, name, version);
@@ -465,19 +477,13 @@ export const SecretProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       if (output.appName.length === 0 || output.name.length === 0) return;
-      yield* machines
+      const deleted = yield* machines
         .deleteSecret({
           app_name: output.appName,
           secret_name: output.name,
         })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
-      yield* getByName(output.appName, output.name).pipe(
-        Effect.map((secret) => secret === undefined),
-        Effect.repeat({
-          schedule: Schedule.spaced("1 second"),
-          until: (gone) => gone,
-          times: 8,
-        }),
-      );
+        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+      if (deleted === undefined) return;
+      yield* waitUntilGone(output.appName, output.name, writtenVersion(deleted));
     }),
   });

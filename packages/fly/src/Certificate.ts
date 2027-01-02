@@ -369,10 +369,11 @@ const waitUntilGone = (appName: string, hostname: string) =>
   getByHostname(appName, hostname).pipe(
     Effect.map((found) => found === undefined),
     Effect.repeat({
-      schedule: Schedule.spaced("1 second"),
+      schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("1 second")]),
       until: (gone) => gone,
-      times: 8,
+      times: 10,
     }),
+    Effect.asVoid,
   );
 
 const requireCustomMaterial = (
@@ -610,12 +611,17 @@ export const CertificateProvider = () =>
       const appName = output.appName;
       const hostname = output.hostname;
       if (appName.length === 0 || hostname.length === 0) return;
-      yield* machines
+      const deleted = yield* machines
         .deleteAppCertificate({
           app_name: appName,
           hostname,
         })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
-      yield* waitUntilGone(appName, hostname);
+        .pipe(
+          Effect.as(true),
+          Effect.catchTag("NotFound", () => Effect.succeed(false)),
+        );
+      if (deleted) {
+        yield* waitUntilGone(appName, hostname);
+      }
     }),
   });
