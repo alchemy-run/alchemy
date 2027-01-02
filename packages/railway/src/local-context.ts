@@ -58,6 +58,7 @@ export class ServiceContextTooLarge extends Data.TaggedError("Railway.ServiceCon
 }> {}
 
 export type RailwayServiceSource =
+  | { readonly mode: "external" }
   | { readonly mode: "main"; readonly main: string }
   | {
       readonly mode: "context";
@@ -71,6 +72,7 @@ const nonEmpty = (value: string | undefined): value is string =>
   value !== undefined && value.length > 0;
 
 export const resolveRailwayServiceSource = Effect.fn(function* (props: {
+  readonly externalDeploy?: boolean;
   readonly main?: string;
   readonly context?: string;
   readonly image?: string;
@@ -82,6 +84,7 @@ export const resolveRailwayServiceSource = Effect.fn(function* (props: {
   const image = nonEmpty(props.image) ? props.image : undefined;
   const repo = nonEmpty(props.repo) ? props.repo : undefined;
   const modes = [
+    props.externalDeploy ? "external" : undefined,
     main === undefined ? undefined : "main",
     context === undefined ? undefined : "context",
     repo === undefined ? undefined : "repo",
@@ -90,16 +93,19 @@ export const resolveRailwayServiceSource = Effect.fn(function* (props: {
 
   if (modes.length === 0) {
     return yield* new ServiceImageOrMainRequired({
-      message: "Railway.Service requires `image`, `main`, `context`, or `repo`.",
+      message:
+        "Railway.Service requires `image`, `main`, `context`, `repo`, or `externalDeploy: true`.",
     });
   }
   if (modes.length !== 1) {
     return yield* new ServiceSourceInvalid({
       message:
-        "Railway.Service requires exactly one source: `main`, `context`, `image`, or `repo` (`image` may configure the base image for `main`).",
+        "Railway.Service requires exactly one source: `main`, `context`, `image`, `repo`, or `externalDeploy: true` (`image` may configure the base image for `main`).",
     });
   }
   switch (modes[0]) {
+    case "external":
+      return { mode: "external" } as const;
     case "main":
       return { mode: "main", main: main! } as const;
     case "context":

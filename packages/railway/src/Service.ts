@@ -45,6 +45,13 @@ export type ServiceEnvironment = {
 
 export interface ServiceProps extends PlatformProps {
   /**
+   * Provision the service for uploads by a separate release pipeline.
+   * Alchemy manages instance settings but never uploads or starts a deployment.
+   * Mutually exclusive with `main`, `context`, `image` and `repo`.
+   * Disconnect an existing image or repository before enabling this option.
+   */
+  externalDeploy?: boolean;
+  /**
    * Parent Railway Project. Accepts a `Railway.Project` or an Effect
    * that produces one. Changing the Project replaces the Service.
    */
@@ -516,6 +523,18 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *     };
  *   }),
  * ) {}
+ * ```
+ *
+ * ### Deploy from an external pipeline
+ * Create the service before the first build. Use `railway up` in CI to release
+ * the application. Changes to instance settings take effect on the next release.
+ *
+ * ```typescript
+ * const web = yield* Railway.Service("Web", {
+ *   project,
+ *   externalDeploy: true,
+ *   port: 3000,
+ * });
  * ```
  *
  * ### Local Docker context

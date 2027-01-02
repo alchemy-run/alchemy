@@ -1,5 +1,6 @@
 import { gunzipSync } from "node:zlib";
 import {
+  resolveRailwayServiceSource,
   hashRailwayLocalContext,
   prepareRailwayLocalContext,
 } from "@alchemy.run/railway/local-context";
@@ -31,6 +32,36 @@ const makeWorkspace = Effect.fn(function* (ignore: string) {
 });
 
 layer(BunServices.layer)("Railway local context", (test) => {
+  test.effect(
+    "external deployment requires an explicit opt-in and excludes every managed source",
+    () =>
+      Effect.gen(function* () {
+        expect(yield* resolveRailwayServiceSource({ externalDeploy: true })).toEqual({
+          mode: "external",
+        });
+        for (const props of [
+          { main: "app.ts" },
+          { context: "." },
+          { image: "nginx" },
+          { repo: "org/app" },
+        ]) {
+          const result = yield* Effect.result(
+            resolveRailwayServiceSource({ ...props, externalDeploy: true }),
+          );
+          expect(Result.isFailure(result) && result.failure._tag).toBe(
+            "Railway.ServiceSourceInvalid",
+          );
+        }
+        const missing = yield* Effect.result(
+          resolveRailwayServiceSource({ externalDeploy: false }),
+        );
+        expect(Result.isFailure(missing) && missing.failure._tag).toBe(
+          "Railway.ServiceImageOrMainRequired",
+        );
+      }),
+    { tags: ["unit", "provider:railway", "local"] },
+  );
+
   test.effect(
     "prunes ignored node_modules without following symlink cycles",
     () =>
