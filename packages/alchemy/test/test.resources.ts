@@ -640,9 +640,8 @@ export const overrideStablesResourceProvider = () =>
     delete: Effect.fn(function* () {}),
   });
 
-// DeletesResource — an update that destroys something inside the resource:
-// its `diff` returns `deletes` (one entry per name dropped from `stores`), the
-// way a provider reports the data an in-place update removes.
+// Compare the desired stores with the observed ones so a plan can report
+// both a reason and the stores it drops even when props haven't changed.
 
 export type DeletesResourceProps = {
   stores?: string[];
@@ -659,14 +658,15 @@ export const DeletesResource = Resource<DeletesResource>("Test.DeletesResource")
 export const deletesResourceProvider = () =>
   Provider.succeed(DeletesResource, {
     list: () => Effect.succeed([]),
-    diff: Effect.fn(function* ({ news = {}, olds = {} }) {
+    diff: Effect.fn(function* ({ news = {}, olds = {}, output }) {
       if (!isResolved(news)) return undefined;
       const now = (news as DeletesResourceProps).stores ?? [];
-      const before = (olds as DeletesResourceProps).stores ?? [];
+      const before = output?.stores ?? (olds as DeletesResourceProps).stores ?? [];
       const dropped = before.filter((store) => !now.includes(store));
       if (dropped.length === 0 && now.length === before.length) return { action: "noop" } as const;
       return {
         action: "update",
+        reason: dropped.length > 0 ? "stores-dropped" : undefined,
         deletes:
           dropped.length > 0
             ? dropped.map((store) => ({ name: `store ${store}`, type: "Test.Store" }))

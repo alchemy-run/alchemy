@@ -2615,28 +2615,55 @@ describe("diff.stables overrides provider.stables", { tags: ["unit", "local"] },
   );
 });
 
-describe("diff.deletes reaches the plan", { tags: ["unit", "local"] }, () => {
-  const seedStores = (stores: string[]) =>
-    seed({
-      A: {
-        instanceId,
-        providerVersion: 0,
-        logicalId: "A",
-        fqn: "A",
-        namespace: undefined,
-        resourceType: "Test.DeletesResource",
-        status: "created",
-        props: { stores },
-        attr: { stores },
-        downstream: [],
-        bindings: [],
-      },
-    });
+describe("update details reach the plan", { tags: ["unit", "local"] }, () => {
+  const storeState = (stores: string[]) => ({
+    instanceId,
+    providerVersion: 0,
+    logicalId: "A",
+    fqn: "A",
+    namespace: undefined,
+    resourceType: "Test.DeletesResource",
+    status: "created" as const,
+    props: { stores },
+    attr: { stores },
+    downstream: [],
+    bindings: [],
+  });
+
+  for (const status of ["created", "updating", "replaced"] as const) {
+    test(
+      `an update from ${status} carries the provider reason even with unchanged props`,
+      Effect.gen(function* () {
+        const previous = storeState(["a"]);
+        const current = { ...previous, attr: { stores: ["a", "unexpected"] } };
+        const old = { ...previous, instanceId: "0123456789abcdef0123456789abcdef" };
+        yield* seed({
+          A: status === "created" ? current : { ...current, status, old, deleteFirst: false },
+        });
+        const plan = yield* makePlan(DeletesResource("A", previous.props));
+        expect(plan.resources.A).toMatchObject({
+          action: "update",
+          providerReason: "stores-dropped",
+          deletes: [{ name: "store unexpected", type: "Test.Store" }],
+        });
+      }),
+    );
+  }
+
+  test(
+    "forcing a noop does not invent a provider reason",
+    Effect.gen(function* () {
+      yield* seed({ A: storeState(["a"]) });
+      const plan = yield* makePlan(DeletesResource("A", { stores: ["a"] }), { force: true });
+      expect(plan.resources.A.action).toBe("update");
+      expect(plan.resources.A).not.toHaveProperty("providerReason");
+    }),
+  );
 
   test(
     "an update carries what its diff says it deletes",
     Effect.gen(function* () {
-      yield* seedStores(["a", "b"]);
+      yield* seed({ A: storeState(["a", "b"]) });
       const plan = yield* Effect.gen(function* () {
         yield* DeletesResource("A", { stores: ["a"] });
       }).pipe(makePlan);
@@ -2651,13 +2678,14 @@ describe("diff.deletes reaches the plan", { tags: ["unit", "local"] }, () => {
   test(
     "an update that deletes nothing carries no deletes",
     Effect.gen(function* () {
-      yield* seedStores(["a"]);
+      yield* seed({ A: storeState(["a"]) });
       const plan = yield* Effect.gen(function* () {
         yield* DeletesResource("A", { stores: ["a", "b"] });
       }).pipe(makePlan);
       const node = plan.resources.A!;
       expect(node.action).toBe("update");
       expect(node.action === "update" ? node.deletes : undefined).toBeUndefined();
+      expect(node).not.toHaveProperty("providerReason");
     }),
   );
 });

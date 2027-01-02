@@ -25,6 +25,11 @@ export interface NoopDiff {
 
 export interface UpdateDiff {
   action: "update";
+  /**
+   * A fixed code exposed as `providerReason` on the in-process plan's update node.
+   * Never include input or account values.
+   */
+  reason?: string;
   /** properties that won't change as part of this update */
   stables?: string[];
   /**

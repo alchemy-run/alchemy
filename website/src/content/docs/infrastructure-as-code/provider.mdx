@@ -148,11 +148,14 @@ The shape is one of:
 
 - **`{ action: "noop" }`** — properties differ trivially; don't
   call `update`.
-- **`{ action: "update", stables?: [...], deletes?: [...] }`** — apply an
+- **`{ action: "update", reason?: string, stables?: [...], deletes?: [...] }`** — apply an
   in-place update. `stables` lists props that are guaranteed not to change
   during this update. `deletes` lists what the update destroys inside the
   resource (stored data, for example) as `{ name, type }` items, which the
-  plan draws under the resource's row like deleted resources.
+  plan draws under the resource's row like deleted resources. To explain an
+  update, set `reason` to a fixed code such as `"application-not-found"`.
+  Never include input or account values. The in-process plan exposes the
+  code as `providerReason` on the update node.
 - **`{ action: "replace", deleteFirst?: boolean }`** — destroy and
   recreate (see [Resource Lifecycle › Replace](/infrastructure-as-code/resource-lifecycle#replace)).
   Set `deleteFirst: true` for resources that can't coexist with

@@ -1954,6 +1954,11 @@ describe.concurrent(
                 Effect.map(scheduledApplication),
               );
               expect(drifted.instances).toBe(1);
+              const repair = yield* stack.plan(program(instances));
+              expect(repair.resources.DeclaredCapacity).toMatchObject({
+                action: "update",
+                providerReason: "instances-differ",
+              });
               yield* stack.deploy(program(instances));
               const restored = yield* Containers.getApplication(identity).pipe(
                 Effect.map(scheduledApplication),
@@ -2170,6 +2175,11 @@ describe.concurrent(
           // reports the ACTIVE configuration (and version) until the rollout
           // completes, and the deploy waits for it, so the new digest is
           // already live when it returns.
+          const change = yield* planImage(scratch, "mendhak/http-https-echo:40");
+          expect(change.resources.DigestReuse).toMatchObject({
+            action: "update",
+            providerReason: "image-input-differs",
+          });
           const third = yield* deployImage(scratch, "mendhak/http-https-echo:40");
           expect(third.app.applicationId).toBe(first.app.applicationId);
           expect(third.app.configuration.image).toMatch(
@@ -2211,7 +2221,10 @@ describe.concurrent(
           expect(drift.resources.DigestReuse?.action).toBe("drifted");
           // Unchanged inputs still plan the repair.
           const repair = yield* planImage(scratch, "mendhak/http-https-echo:40");
-          expect(repair.resources.DigestReuse?.action).toBe("update");
+          expect(repair.resources.DigestReuse).toMatchObject({
+            action: "update",
+            providerReason: "running-digest-differs",
+          });
 
           const repaired = yield* deployImage(scratch, "mendhak/http-https-echo:40");
           expect(repaired.app.hash?.image).toBe(third.app.hash?.image);
@@ -2325,6 +2338,11 @@ describe.concurrent(
             configuration: { ...attr.configuration, image: taggedRef },
             hash: { image: attr.hash!.image },
           }));
+          const migration = yield* planImage(scratch, "mendhak/http-https-echo:41");
+          expect(migration.resources.DigestReuse).toMatchObject({
+            action: "update",
+            providerReason: "digest-unrecorded",
+          });
 
           // Source-hash drift on the migrated row: the rebuilt digest is
           // compared against the live tag's digest (resolved via the
@@ -2417,6 +2435,11 @@ describe.concurrent(
             }),
           );
           expect(deleted).toBe(true);
+          const missing = yield* scratch.plan(program);
+          expect(missing.resources.RemoteContainer).toMatchObject({
+            action: "update",
+            providerReason: "application-not-found",
+          });
           assert(first.app.maxInstances !== undefined);
           assert(first.app.configuration.image !== undefined);
           const detached = yield* Containers.createApplication({
