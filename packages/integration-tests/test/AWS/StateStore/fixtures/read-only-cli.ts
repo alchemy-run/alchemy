@@ -99,7 +99,7 @@ export const runAsReadOnlyRole = Effect.fn(function* (
     .assumeRole({ RoleArn: roleArn, RoleSessionName: "alchemy-read-only-state" })
     .pipe(
       Effect.retry({
-        while: (error) => error._tag === "AccessDeniedException",
+        while: (error) => error._tag === "AccessDenied",
         schedule: Schedule.exponential("1 second"),
         times: 8,
       }),

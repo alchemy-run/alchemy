@@ -9,7 +9,7 @@ export const ListHostedZonesByVPCHttp = Layer.effect(
     tag: "AWS.Route53.ListHostedZonesByVPC",
     operation: route53.listHostedZonesByVPC,
     // Route 53 verifies the VPC on the caller's behalf via ec2:DescribeVpcs —
-    // without that grant every call fails with AccessDeniedException
+    // without that grant every call fails with AccessDenied
     // ("Failed to verify the given VPC by calling ec2:DescribeVpcs").
     actions: ["route53:ListHostedZonesByVPC", "ec2:DescribeVpcs"],
   }),

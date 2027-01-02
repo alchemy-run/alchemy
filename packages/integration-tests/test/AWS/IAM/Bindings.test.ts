@@ -129,7 +129,7 @@ describe.sequential(
             const response = (yield* getJson("/credential-report")) as any;
             // First-ever generation in an account can exceed the fixture's
             // bounded poll — the typed not-ready tags are the accepted
-            // alternative (an IAM gap would 500 as AccessDeniedException).
+            // alternative (an IAM gap would 500 as AccessDenied).
             expect([
               "Ok",
               "CredentialReportNotReadyException",
