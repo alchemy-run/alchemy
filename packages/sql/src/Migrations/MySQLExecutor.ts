@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import type { Connection } from "mysql2/promise";
+import type { MySqlConnection } from "../internal.ts";
 import { MigrationError, type SqlExecutor } from "./Format.ts";
 
 /**
@@ -8,10 +8,9 @@ import { MigrationError, type SqlExecutor } from "./Format.ts";
  * auto-commits regardless, matching the previous statement-by-statement
  * behavior).
  *
- * The `mysql2` import is type-only — how the connection is opened stays
- * with the database provider.
+ * How the connection is opened stays with the database provider.
  */
-export const makeMySQLMigrationExecutor = (connection: Connection): SqlExecutor => ({
+export const makeMySQLMigrationExecutor = (connection: MySqlConnection): SqlExecutor => ({
   dialect: "mysql",
   query: (sql, params) =>
     Effect.tryPromise({

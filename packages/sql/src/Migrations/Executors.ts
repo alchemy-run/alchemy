@@ -1,9 +1,13 @@
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import type { Connection, ConnectionOptions } from "mysql2/promise";
-import type { Client, ClientConfig } from "pg";
-import type { ConnectionConfiguration } from "tedious";
+import type {
+  MySqlConnection,
+  MySqlConnectionOptions,
+  PgClient,
+  PgClientConfig,
+  TsqlConnectionConfiguration,
+} from "../internal.ts";
 import { importMySql } from "../MySQLDriver.ts";
 import { importPg } from "../PostgresDriver.ts";
 import { importTedious } from "../TsqlDriver.ts";
@@ -72,8 +76,8 @@ const retryingConnect = <A>(
 };
 
 export const withPgClient = <A, E, R>(
-  config: ClientConfig,
-  use: (client: Client) => Effect.Effect<A, E, R>,
+  config: PgClientConfig,
+  use: (client: PgClient) => Effect.Effect<A, E, R>,
   options?: ConnectOptions,
 ): Effect.Effect<A, MigrationError | E, R> =>
   Effect.acquireUseRelease(
@@ -103,7 +107,7 @@ export const withPgClient = <A, E, R>(
 
 /** {@link withPgClient} handing over the client as a {@link SqlExecutor}. */
 export const withPgExecutor = <A, E, R>(
-  config: ClientConfig,
+  config: PgClientConfig,
   use: (executor: SqlExecutor) => Effect.Effect<A, E, R>,
   options?: ConnectOptions,
 ): Effect.Effect<A, MigrationError | E, R> =>
@@ -115,8 +119,8 @@ export const withPgExecutor = <A, E, R>(
  * Prefer {@link withMySqlExecutor}.
  */
 export const withMySqlConnection = <A, E, R>(
-  config: ConnectionOptions,
-  use: (connection: Connection) => Effect.Effect<A, E, R>,
+  config: MySqlConnectionOptions,
+  use: (connection: MySqlConnection) => Effect.Effect<A, E, R>,
   options?: ConnectOptions,
 ): Effect.Effect<A, MigrationError | E, R> =>
   Effect.acquireUseRelease(
@@ -136,7 +140,7 @@ export const withMySqlConnection = <A, E, R>(
 
 /** {@link withMySqlConnection} handing over the connection as a {@link SqlExecutor}. */
 export const withMySqlExecutor = <A, E, R>(
-  config: ConnectionOptions,
+  config: MySqlConnectionOptions,
   use: (executor: SqlExecutor) => Effect.Effect<A, E, R>,
   options?: ConnectOptions,
 ): Effect.Effect<A, MigrationError | E, R> =>
@@ -151,7 +155,7 @@ export const withMySqlExecutor = <A, E, R>(
  * (`type: "azure-active-directory-access-token"`).
  */
 export const withTsqlExecutor = <A, E, R>(
-  config: ConnectionConfiguration,
+  config: TsqlConnectionConfiguration,
   use: (executor: SqlExecutor) => Effect.Effect<A, E, R>,
   options?: ConnectOptions,
 ): Effect.Effect<A, MigrationError | E, R> =>

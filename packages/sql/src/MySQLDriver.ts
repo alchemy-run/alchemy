@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
-import type { Pool, PoolOptions } from "mysql2/promise";
+import type { MySqlModule, MySqlPool, MySqlPoolOptions } from "./internal.ts";
 
 /**
  * Lazily load the `mysql2/promise` driver (an optional peer dependency of
@@ -9,11 +9,11 @@ import type { Pool, PoolOptions } from "mysql2/promise";
  * promise flavor is the canonical surface — its `.pool` property exposes
  * the callback pool for consumers (like Kysely) that drive that API.
  */
-export const importMySql = (): Promise<typeof import("mysql2/promise")> =>
+export const importMySql = (): Promise<MySqlModule> =>
   import("mysql2/promise")
     .then((mod) =>
       (mod as { default?: { createPool?: unknown } }).default?.createPool !== undefined
-        ? (mod as unknown as { default: typeof import("mysql2/promise") }).default
+        ? (mod as unknown as { default: MySqlModule }).default
         : mod,
     )
     .catch((cause) => {
@@ -34,8 +34,8 @@ export const importMySql = (): Promise<typeof import("mysql2/promise")> =>
  */
 export const openMySQLPool = (
   url: Effect.Effect<Redacted.Redacted<string>>,
-  config?: Omit<PoolOptions, "uri">,
-): Effect.Effect<Pool, never, Scope.Scope> =>
+  config?: Omit<MySqlPoolOptions, "uri">,
+): Effect.Effect<MySqlPool, never, Scope.Scope> =>
   Effect.gen(function* () {
     const mysql = yield* Effect.promise(importMySql);
     const uri = Redacted.value(yield* url);

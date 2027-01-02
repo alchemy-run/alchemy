@@ -1,12 +1,12 @@
 import * as Effect from "effect/Effect";
-import type { Connection, Request } from "tedious";
+import type { TsqlConnection, TsqlRequest } from "../internal.ts";
 import { MigrationError, type SqlExecutor } from "./Format.ts";
 import { inlineSqlParams } from "./Utils.ts";
 
 type RequestClass = new (
   sql: string,
   callback: (error: Error | null | undefined, rowCount?: number, rows?: unknown[]) => void,
-) => Request;
+) => TsqlRequest;
 
 interface Column {
   readonly metadata: { readonly colName: string };
@@ -14,7 +14,7 @@ interface Column {
 }
 
 /** Run one T-SQL batch and collect its rows as objects keyed by column. */
-const runBatch = (connection: Connection, RequestCtor: RequestClass, sql: string) =>
+const runBatch = (connection: TsqlConnection, RequestCtor: RequestClass, sql: string) =>
   new Promise<Array<Record<string, unknown>>>((resolve, reject) => {
     const request = new RequestCtor(sql, (error, _rowCount, rows) => {
       if (error) reject(error);
@@ -35,11 +35,11 @@ const runBatch = (connection: Connection, RequestCtor: RequestClass, sql: string
  * literals. A batch runs inside `BEGIN TRANSACTION` / `COMMIT`; SQL Server
  * commits DDL transactionally, so a failed migration leaves nothing behind.
  *
- * The `tedious` import is type-only: how the connection is opened (SQL
- * login, an Entra token) stays with the database provider.
+ * How the connection is opened (SQL login, an Entra token) stays with the
+ * database provider.
  */
 export const makeTsqlMigrationExecutor = (
-  connection: Connection,
+  connection: TsqlConnection,
   RequestCtor: RequestClass,
 ): SqlExecutor => ({
   dialect: "tsql",

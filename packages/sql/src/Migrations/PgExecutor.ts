@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import type { Client } from "pg";
+import type { PgClient } from "../internal.ts";
 import { MigrationError, type SqlExecutor } from "./Format.ts";
 
 /**
@@ -7,10 +7,10 @@ import { MigrationError, type SqlExecutor } from "./Format.ts";
  * Batches run in a transaction so a migration and its bookkeeping INSERT
  * commit (or roll back) together.
  *
- * The `pg` import is type-only — how the client is opened (Neon connection
- * URI, PlanetScale temporary role, …) stays with the database provider.
+ * How the client is opened (Neon connection URI, PlanetScale temporary role,
+ * …) stays with the database provider.
  */
-export const makePgMigrationExecutor = (client: Client): SqlExecutor => ({
+export const makePgMigrationExecutor = (client: PgClient): SqlExecutor => ({
   dialect: "postgres",
   query: (sql, params) =>
     Effect.tryPromise({

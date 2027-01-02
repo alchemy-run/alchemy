@@ -1,12 +1,14 @@
+import type { TsqlModule } from "./internal.ts";
+
 /**
  * Lazily load the `tedious` SQL Server driver (an optional peer dependency)
  * with a descriptive failure when it isn't installed.
  */
-export const importTedious = (): Promise<typeof import("tedious")> =>
+export const importTedious = (): Promise<TsqlModule> =>
   import("tedious")
     .then((mod) =>
       (mod as { default?: { Connection?: unknown } }).default?.Connection !== undefined
-        ? (mod as unknown as { default: typeof import("tedious") }).default
+        ? (mod as unknown as { default: TsqlModule }).default
         : mod,
     )
     .catch((cause) => {
