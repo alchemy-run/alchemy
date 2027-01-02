@@ -89,7 +89,7 @@ export type FederatedCredentialBinding = Binding.Binding<
  * const provider = yield* AWS.IAM.OpenIDConnectProvider("CloudflareFederated", {
  *   url: Output.interpolate`https://${issuer}`,
  *   clientIDList: ["sts.amazonaws.com"],
- * }).pipe(RemovalPolicy.retain());
+ * }).pipe(RemovalPolicy.retain(), adopt(true));
  * const role = yield* AWS.IAM.Role("ApiRole", {
  *   assumeRolePolicyDocument: {
  *     Version: "2012-10-17",

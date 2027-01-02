@@ -1,8 +1,9 @@
 import * as iam from "@distilled.cloud/aws/iam";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { diffTags } from "alchemy/Tags";
+import { createInternalTags, createTagsList, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -80,6 +81,29 @@ export interface OpenIDConnectProviderLookup {
  *   clientIDList: ["sts.amazonaws.com"],
  *   thumbprintList: ["6938fd4d98bab03faadb97b34396831e3780aea1"],
  * });
+ * ```
+ *
+ * ### Ownership
+ * Alchemy tags every provider it manages with `alchemy::stack`,
+ * `alchemy::stage` and `alchemy::id`. IAM keeps one provider per issuer URL
+ * per account, so a provider that already exists for the issuer is found by
+ * its URL. When that provider does not carry this resource's ownership tags,
+ * it belongs to someone else: deploying without `--adopt` fails with
+ * `OwnedBySomeoneElse` and leaves its client IDs, thumbprints and tags
+ * unchanged, and destroying the stack does not delete it.
+ *
+ * To take over a provider that already exists, for example one shared by
+ * several stacks, pipe the resource through `adopt(true)`. Add
+ * `RemovalPolicy.retain()` when the provider must survive this stack's
+ * destroy. To reference a provider without managing it at all, use
+ * `OpenIDConnectProvider.lookup` instead.
+ *
+ * **Example:** Take over a shared provider and keep it on destroy
+ * ```typescript
+ * const provider = yield* OpenIDConnectProvider("SharedOidc", {
+ *   url: "https://token.actions.githubusercontent.com",
+ *   clientIDList: ["sts.amazonaws.com"],
+ * }).pipe(RemovalPolicy.retain(), adopt(true));
  * ```
  *
  * ### Looking up an existing open ID connect provider
@@ -187,7 +211,7 @@ export const OpenIDConnectProviderProvider = () =>
           });
           return toAttributes(providerArn, provider, toTagRecord(tags.Tags));
         }),
-        read: Effect.fn(function* ({ olds, output }) {
+        read: Effect.fn(function* ({ id, olds, output }) {
           const providerArn =
             output?.openIDConnectProviderArn ??
             (olds?.url !== undefined ? yield* oidcArnFromUrl(olds.url) : undefined);
@@ -204,9 +228,15 @@ export const OpenIDConnectProviderProvider = () =>
           const tags = yield* iam.listOpenIDConnectProviderTags({
             OpenIDConnectProviderArn: providerArn,
           });
-          return toAttributes(providerArn, provider, toTagRecord(tags.Tags));
+          const attrs = toAttributes(providerArn, provider, toTagRecord(tags.Tags));
+          // A provider without this resource's `alchemy::*` tags was not
+          // created by this stack/stage/logical-id: report it as unowned so
+          // the engine refuses it unless adoption is allowed.
+          return (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
         }),
-        reconcile: Effect.fn(function* ({ news, output, session }) {
+        reconcile: Effect.fn(function* ({ id, news, output, session }) {
+          const desiredTags = { ...(yield* createInternalTags(id)), ...news.tags };
+
           // The OIDC provider's ARN is deterministic from its URL, so we
           // can observe with or without prior output.
           const providerArn = output?.openIDConnectProviderArn ?? (yield* oidcArnFromUrl(news.url));
@@ -235,10 +265,7 @@ export const OpenIDConnectProviderProvider = () =>
                 Url: news.url,
                 ClientIDList: news.clientIDList,
                 ThumbprintList: news.thumbprintList,
-                Tags: Object.entries(news.tags ?? {}).map(([Key, Value]) => ({
-                  Key,
-                  Value,
-                })),
+                Tags: createTagsList(desiredTags),
               })
               .pipe(Effect.catchTag("EntityAlreadyExistsException", () => Effect.void));
             observed = yield* readProvider(providerArn);
@@ -288,7 +315,6 @@ export const OpenIDConnectProviderProvider = () =>
           }
 
           // Sync tags against the observed cloud tags.
-          const desiredTags = news.tags ?? {};
           const { removed, upsert } = diffTags(observedTags, desiredTags);
           if (upsert.length > 0) {
             yield* iam.tagOpenIDConnectProvider({

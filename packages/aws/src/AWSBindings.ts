@@ -4,6 +4,7 @@ import { fromWebToken, type ResolvedCredentials } from "@distilled.cloud/aws/Cre
 import * as Endpoint from "@distilled.cloud/aws/Endpoint";
 import * as DistilledRegion from "@distilled.cloud/aws/Region";
 import { Region, type RegionName } from "@distilled.cloud/aws/Region";
+import { adopt } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import { orDieCredentialsUnavailable } from "alchemy/Auth/Resolve";
 import * as Binding from "alchemy/Binding";
@@ -409,7 +410,7 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
         const provider = yield* IamOidcProvider("FlyOidcProvider", {
           url: Output.interpolate`https://oidc.fly.io/${orgSlug}`,
           clientIDList: [OIDC_AUDIENCE],
-        }).pipe(RemovalPolicy.retain());
+        }).pipe(RemovalPolicy.retain(), adopt(true));
         const roleName = yield* federatedRoleName(host);
         const role = yield* IamRole(`${id}Role`, {
           roleName,
@@ -472,7 +473,7 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
         const provider = yield* IamOidcProvider(`${host.Type.replaceAll(".", "")}OidcProvider`, {
           url: oidc.issuer,
           clientIDList: [OIDC_AUDIENCE],
-        }).pipe(RemovalPolicy.retain());
+        }).pipe(RemovalPolicy.retain(), adopt(true));
         const roleName = yield* federatedRoleName(host);
         const role = yield* IamRole(`${id}Role`, {
           roleName,
