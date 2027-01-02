@@ -66,6 +66,14 @@ test.provider(
       expect(tags.Tags?.Environment).toBe("test");
       expect(tags.Tags?.["alchemy::id"]).toBe("LifecyclePool");
 
+      // Settings outside the resource's props must survive an unrelated update.
+      const verification = { AttributesRequireVerificationBeforeUpdate: ["email" as const] };
+      yield* cip.updateUserPool({
+        UserPoolId: pool.userPoolId,
+        AutoVerifiedAttributes: ["email"],
+        UserAttributeUpdateSettings: verification,
+      });
+
       // update the password policy and tag set in place
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
@@ -82,6 +90,7 @@ test.provider(
         UserPoolId: pool.userPoolId,
       });
       expect(afterUpdate.UserPool?.Policies?.PasswordPolicy?.MinimumLength).toBe(14);
+      expect(afterUpdate.UserPool?.UserAttributeUpdateSettings).toEqual(verification);
       expect(afterUpdate.UserPool?.Policies?.PasswordPolicy?.RequireSymbols).toBe(false);
       const updatedTags = yield* cip.listTagsForResource({
         ResourceArn: pool.userPoolArn,
