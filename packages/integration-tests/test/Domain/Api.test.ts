@@ -838,7 +838,9 @@ describe("Domain keyOf reading request context", { tags: ["unit", "local"] }, ()
         }),
       );
       expect(later).toEqual(Option.some({ name: "later" }));
-      expect(yield* views.get(Desk.ref("ana"))).toEqual(Option.some({ name: "direct" }));
+      expect(yield* views.get(Desk.ref("ana"), { atLeast: sent })).toEqual(
+        Option.some({ name: "direct" }),
+      );
     }).pipe(Effect.scoped, Effect.provide(DesksWorld)),
   );
 
