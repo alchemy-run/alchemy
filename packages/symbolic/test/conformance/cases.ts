@@ -2837,6 +2837,10 @@ const syntax: ReadonlyArray<Group> = [
         `const made = { n: 0, list: [0] }; made.n = a; made["m"] = 2; made.list[0] = a; made.n += 1; made.n++; return made;`,
       ),
       body(`const made = [0, 0]; made[1] = a; made.push(2); return made;`),
+      // A place at the end is a new last item, and leaves no hole.
+      body(
+        `const made = [a]; made[1] = 2; made[made.length] = a; return [made, made.filter(() => true).length];`,
+      ),
       body(`const outer = a; { const outer = 1; } return outer;`),
       // Functions declared in a body.
       body(`function twice(n) { return n * 2; } return twice(a);`),
@@ -3028,6 +3032,10 @@ const syntax: ReadonlyArray<Group> = [
       ],
       [body(`items.push(1); return items.length;`), reported],
       [body(`items[0] = 1; return items.length;`), reported],
+      [
+        body(`const made = []; made[1] = a; return made.filter(() => true).length;`),
+        /writes an array past its end, which leaves a hole/,
+      ],
       [body(`items.sort(); return items.length;`), reported],
       [body(`items.reverse(); return items.length;`), reported],
       [`(async () => { for await (const n of items) {} return a; })()`, reported],
