@@ -6,18 +6,23 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import path from "pathe";
-import { AlchemyContext, AlchemyContextLive, dotAlchemyDirectory } from "@/AlchemyContext.ts";
+import {
+  AlchemyContext,
+  AlchemyContextLive,
+  alchemyContextLayer,
+  dotAlchemyDirectory,
+} from "@/AlchemyContext.ts";
 import { PlatformServices } from "@/Util/PlatformServices.ts";
 import { nodePath, nodeSupportsDevMode } from "./nodeProbe.ts";
 
 const cli = fileURLToPath(new URL("../bin/cli.js", import.meta.url));
 
-const makeContextWithEnv = (env: Record<string, string>) =>
+const makeContextWithEnv = (env: Record<string, string>, layer = AlchemyContextLive) =>
   Effect.gen(function* () {
     const madeDirectories: string[] = [];
     const context = yield* AlchemyContext.pipe(
       Effect.provide(
-        AlchemyContextLive.pipe(
+        layer.pipe(
           Layer.provide(
             Layer.mergeAll(
               ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
@@ -77,6 +82,19 @@ describe("AlchemyContext runtime directory", { tags: ["unit", "local"] }, () => 
 
       expect(context.dotAlchemy).toBe(path.resolve(relative));
       expect(madeDirectories).toEqual([path.resolve(relative)]);
+    }),
+  );
+
+  it.effect("makes only the dotAlchemy it is given, whatever ALCHEMY_DIR says", () =>
+    Effect.gen(function* () {
+      const custom = path.resolve("given-runtime");
+      const { context, madeDirectories } = yield* makeContextWithEnv(
+        { ALCHEMY_DIR: "environment-runtime" },
+        alchemyContextLayer({ dotAlchemy: custom, dev: true }),
+      );
+
+      expect(context).toMatchObject({ dotAlchemy: custom, dev: true });
+      expect(madeDirectories).toEqual([custom]);
     }),
   );
 
