@@ -6,7 +6,17 @@ import type * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 import type { PresignError } from "./BucketTypes.ts";
 
-export interface PresignGetObjectRequest extends Omit<S3.GetObjectRequest, "Bucket"> {
+/**
+ * `GetObject` fields R2 refuses or has no use for: `VersionId` (R2 keeps no
+ * object versions), request payer and expected bucket owner. See [R2's S3
+ * API compatibility](https://developers.cloudflare.com/r2/api/s3/api/).
+ */
+type UnsupportedGetObjectField = "VersionId" | "RequestPayer" | "ExpectedBucketOwner";
+
+export interface PresignGetObjectRequest extends Omit<
+  S3.GetObjectRequest,
+  "Bucket" | UnsupportedGetObjectField
+> {
   /**
    * Number of seconds the URL remains valid (at most 7 days).
    * @default 900
@@ -23,7 +33,8 @@ export interface PresignGetObjectRequest extends Omit<S3.GetObjectRequest, "Buck
  * input without `Bucket`. Query fields (the `ResponseContent*` overrides,
  * `PartNumber`) are signed into the URL. Header fields (`Range`, `IfMatch`,
  * ...) come back in `headers`, which the downloader must send as they are.
- * R2 implements a subset of S3's fields. See [R2's S3 API
+ * Fields R2 does not implement (`VersionId`, ...) are left out of the type.
+ * See [R2's S3 API
  * compatibility](https://developers.cloudflare.com/r2/api/s3/api/).
  *
  * Presigning is a pure SigV4 computation against R2's S3-compatible API — no

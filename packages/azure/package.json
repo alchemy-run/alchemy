@@ -1017,6 +1017,7 @@
         "default": "./lib/Workloads/index.js"
       },
       "./ContainerApps/internal/*": null,
+      "./Storage/internal/*": null,
       "./internal/*": null,
       "./*/internal": null,
       "./*": {

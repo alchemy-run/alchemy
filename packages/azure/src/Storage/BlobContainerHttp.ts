@@ -91,6 +91,18 @@ export const BlobRoles = {
       "Alchemy blob binding: set and delete blob immutability policies (blobs/immutableStorage/runAsSuperUser/action).",
     dataActions: [`${BLOBS}/immutableStorage/runAsSuperUser/action`],
   },
+  Creator: {
+    name: "BlobCreator",
+    description:
+      "Alchemy blob binding: create and overwrite blobs through a user delegation SAS (blobs/write, blobs/add/action).",
+    dataActions: [`${BLOBS}/write`, `${BLOBS}/add/action`],
+  },
+  Delegator: {
+    name: "BlobDelegator",
+    description:
+      "Alchemy blob binding: request user delegation keys to sign SAS URLs (blobServices/generateUserDelegationKey/action).",
+    actions: [`${SERVICE}/generateUserDelegationKey/action`],
+  },
   ContainerReader: {
     name: "BlobContainerReader",
     description: "Alchemy blob binding: read container properties (containers/read).",
@@ -141,7 +153,7 @@ interface ContainerAddress {
 }
 
 /** Assign `role` on the bound container or account, creating a custom role once per stack. */
-const GrantOnScope = Effect.gen(function* () {
+export const GrantOnScope = Effect.gen(function* () {
   const bind = yield* AzureBindings.Bind;
   // Custom roles are deploy-time resources.
   const defineRole = globalThis.__ALCHEMY_RUNTIME__ ? undefined : yield* RoleDefinition;
