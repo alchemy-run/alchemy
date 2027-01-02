@@ -446,6 +446,9 @@ The bind goes over the in-account service binding (not the public
 internet) and the client is typed by `TaskWorker`'s declared schema.
 A `Proxy` defers each call's underlying `RpcClient` construction so
 Cloudflare's "no cross-request I/O" rule is satisfied transparently.
+Methods declared with `RpcSchema.Stream` return a lazy `Stream`, and
+the per-call client stays alive until that stream is fully consumed,
+stopped early, or interrupted.
 For internal Worker-to-Worker calls that don't need a schema at all,
 see [Schemaless RPC on Workers](/cloudflare/compute/workers#call-another-worker).
 
