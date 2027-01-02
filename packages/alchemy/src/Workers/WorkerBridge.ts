@@ -20,7 +20,66 @@ import { buildEventTelemetry } from "../TelemetryRuntime.ts";
 import { EventLifetime, makeEventLifetime } from "./EventLifetime.ts";
 import type { Pin, WorkerBuild } from "./Worker.ts";
 
+export type BridgePhase = "runtimeWait" | "initialize" | "export" | "cleanupWait" | "cleanup";
+
+/**
+ * Synchronous diagnostics for a Worker call. The same event object accompanies
+ * every edge of one call, even when calls to the same method overlap.
+ * `runtimeWait` covers the build. `initialize` and `export` follow the promises
+ * this call actually pins. `cleanupWait` includes both the macrotask yield and
+ * `cleanup`, which lasts until the request scope has closed.
+ */
+export type BridgeObserver = (
+  phase: BridgePhase,
+  edge: "begin" | "end",
+  event: { readonly entrypoint: string; readonly method: string },
+) => void;
+
+export const observeEvent = (observe: BridgeObserver, entrypoint: string, method: string) => {
+  const event = { entrypoint, method };
+  return (phase: BridgePhase, edge: "begin" | "end") => {
+    try {
+      observe(phase, edge, event);
+    } catch {
+      // Diagnostics must never interrupt dispatch or cleanup.
+    }
+  };
+};
+
+type PhaseObserver = ReturnType<typeof observeEvent>;
+
+// Observe settlement without replacing the promise passed to the host or
+// changing how its rejection reaches the caller.
+const endOnSettlement = (observe: PhaseObserver, phase: BridgePhase, promise: Promise<unknown>) => {
+  const end = () => observe(phase, "end");
+  void promise.then(end, end);
+};
+
+const observeBuild = <Build>(
+  build: (pin: Pin) => Promise<Build>,
+  waitUntil: Pin,
+  observe: PhaseObserver,
+) => {
+  observe("runtimeWait", "begin");
+  try {
+    const ready = build((promise, phase) => {
+      if (phase) {
+        observe(phase, "begin");
+        endOnSettlement(observe, phase, promise);
+      }
+      return waitUntil(promise);
+    });
+    endOnSettlement(observe, "runtimeWait", ready);
+    return ready;
+  } catch (error) {
+    // The host can throw synchronously while registering a pin.
+    observe("runtimeWait", "end");
+    throw error;
+  }
+};
+
 export interface ProcessEventOptions<T, Build extends WorkerBuild<any, any>> {
+  readonly observe?: PhaseObserver | undefined;
   /**
    * Select the handler effect for this event from the build, together with
    * the services captured when the export was assembled.
@@ -58,13 +117,14 @@ export interface ProcessEventOptions<T, Build extends WorkerBuild<any, any>> {
  */
 export const processEvent = <T, Build extends WorkerBuild<any, any>>(
   build: (pin: Pin) => Promise<Build>,
-  { makeEffect, services, waitUntil, onExit }: ProcessEventOptions<T, Build>,
+  { makeEffect, services, waitUntil, onExit, observe }: ProcessEventOptions<T, Build>,
 ): Promise<T> => {
   const scope = Scope.makeUnsafe();
   // Work the event hands to `waitUntil` runs after it returns, in its
   // context: the request scope waits for it before closing.
   const event = makeEventLifetime(scope);
-  return build(waitUntil)
+  const ready = observe ? observeBuild(build, waitUntil, observe) : build(waitUntil);
+  return ready
     .then(
       (built) => {
         const [eff, captured] = makeEffect(built);
@@ -104,18 +164,19 @@ export const processEvent = <T, Build extends WorkerBuild<any, any>>(
       event.holdScope();
       return onExit(exit, event.lifetime);
     })
-    .finally(() =>
-      waitUntil(
-        // The HttpMiddleware tracer ends the request's root span in a
-        // dispatcher task scheduled after the handler effect resolves.
-        // Yield one macrotask before closing the scope so that span
-        // reaches the telemetry exporter's buffer before the scope's
-        // flush finalizer runs.
-        new Promise((resolve) => setTimeout(resolve, 0)).then(() =>
-          Effect.runPromise(Scope.close(scope, Exit.void)),
-        ),
-      ),
-    );
+    .finally(() => {
+      observe?.("cleanupWait", "begin");
+      // Yield one macrotask so HttpMiddleware's root span reaches the
+      // exporter's buffer before the scope's flush finalizer runs.
+      const cleanup = new Promise((resolve) => setTimeout(resolve, 0)).then(() => {
+        observe?.("cleanup", "begin");
+        const closing = Effect.runPromise(Scope.close(scope, Exit.void));
+        if (observe) endOnSettlement(observe, "cleanup", closing);
+        return closing;
+      });
+      if (observe) endOnSettlement(observe, "cleanupWait", cleanup);
+      return waitUntil(cleanup);
+    });
 };
 
 /**

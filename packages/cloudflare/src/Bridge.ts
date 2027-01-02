@@ -9,6 +9,11 @@ export * from "./Workers/RpcAsync.ts";
 
 // ── runtime bridge factories ──
 export { makeDurableObjectBridge } from "./Workers/DurableObjectBridge.ts";
-export { makeEntrypointBridge, makeWorkerBridge } from "./Workers/WorkerBridge.ts";
+export {
+  type BridgeObserver,
+  type BridgePhase,
+  makeEntrypointBridge,
+  makeWorkerBridge,
+} from "./Workers/WorkerBridge.ts";
 export { withSqlMigrations } from "./Workers/SqlMigrationsRuntime.ts";
 export { makeWorkflowBridge } from "./Workflows/WorkflowBridge.ts";
