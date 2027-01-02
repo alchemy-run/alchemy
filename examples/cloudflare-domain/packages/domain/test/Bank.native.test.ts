@@ -76,6 +76,7 @@ it.effect(
         ["Account.NeverOverdrawn", "aggregate", "proved"],
         ["Account.WithinDailyLimit", "aggregate", "proved"],
         ["Account.AClosedAccountStaysClosed", "transition", "proved"],
+        ["Account.NoMoneyLeavesAFrozenAccount", "transition", "proved"],
         ["Account.MoneyLeavesOnlyByWithdrawalOrTransfer", "transition", "proved"],
         ["Account.OnlyAnAgentChangesTheOwner", "transition", "proved"],
         ["Registration.TheNameGoesToWhoRegistered", "transition", "proved"],
@@ -101,7 +102,7 @@ it.effect(
         contexts,
       });
       expect(rewritten.complete).toBe(true);
-      // Nothing is left out: the saga reads the customer and their dashboard, shreds their
+      // Nothing is left out: the saga reads the customer and the accounts they opened, shreds their
       // key, and runs its three rewrites.
       expect(rewritten.unread ?? []).toEqual([]);
       expect(

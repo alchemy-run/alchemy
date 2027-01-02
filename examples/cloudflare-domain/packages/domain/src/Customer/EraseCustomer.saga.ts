@@ -8,8 +8,8 @@ import { AccountId } from "../Account/Account.id.ts";
 import { ForgetOwner } from "../Account/ForgetOwner.rewrite.ts";
 import { Customer } from "./Customer.aggregate.ts";
 import { CustomerId } from "./Customer.id.ts";
-import { CustomerDashboard } from "./CustomerDashboard.view.ts";
 import { DeleteCustomer } from "./DeleteCustomer.rewrite.ts";
+import { OpenedAccounts } from "./OpenedAccounts.view.ts";
 import { ReleaseUsername } from "./ReleaseUsername.rewrite.ts";
 import { Username } from "./Username.ts";
 import { UsernameClaim } from "./UsernameClaim.aggregate.ts";
@@ -33,7 +33,7 @@ export const EraseCustomerLive = EraseCustomer.toLayer(
     const accounts = yield* Account;
     const customers = yield* Customer;
     const claims = yield* UsernameClaim;
-    const dashboards = yield* CustomerDashboard;
+    const opened = yield* OpenedAccounts;
     const vault = yield* Domain.Vault;
 
     return Effect.fn(function* ({ key }) {
@@ -46,11 +46,9 @@ export const EraseCustomerLive = EraseCustomer.toLayer(
         }),
         execute: Effect.gen(function* () {
           const customer = yield* customers.get(key);
-          const dashboard = yield* dashboards.get(Customer.ref(key)).pipe(Effect.orDie);
+          const theirs = yield* opened.get(Customer.ref(key)).pipe(Effect.orDie);
           return {
-            accounts: Object.keys(Option.getOrUndefined(dashboard)?.balances ?? {}).map(
-              (id) => Account.ref(id).id,
-            ),
+            accounts: Option.getOrUndefined(theirs)?.accounts ?? [],
             username: customer._tag === "Registered" ? customer.username : null,
           };
         }),

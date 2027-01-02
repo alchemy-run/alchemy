@@ -1,4 +1,5 @@
 import type { Interpreter } from "@alchemy.run/symbolic/Interpreter";
+import * as Known from "@alchemy.run/symbolic/Known";
 import * as Smt from "@alchemy.run/symbolic/Smt";
 import * as Solve from "@alchemy.run/symbolic/Solve";
 import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
@@ -9,7 +10,6 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Aggregate from "../../Aggregate.ts";
@@ -93,7 +93,11 @@ export interface Found {
 }
 
 /** The real code does something else than the explorer read. */
-class Disagreement extends Data.TaggedError("Disagreement")<{ readonly reason: string }> {}
+class Disagreement extends Data.TaggedError("Disagreement")<{
+  readonly reason: string;
+  /** The code was never run: a check that is not read refuses what the solver picked. */
+  readonly refused?: boolean;
+}> {}
 
 interface CommandClass extends Paths.CommandClass {
   readonly events: ReadonlyArray<{ readonly tag: string }>;
@@ -113,26 +117,8 @@ export const tagOf = (value: V): string | undefined => {
 };
 
 /** A real value as the interpreter's: the initial state has no unknowns. */
-export const lift = (value: unknown): V => {
-  if (typeof value === "number") return Value.num(value);
-  if (typeof value === "string") return Value.str(value);
-  if (typeof value === "boolean") return Value.bool(value);
-  if (value === null) return Value.nil;
-  if (value === undefined) return Value.undef;
-  if (typeof value === "bigint") return { _tag: "Big", value };
-  if (Option.isOption(value))
-    return Option.isSome(value) ? Value.some(lift(value.value)) : Value.none;
-  if (DateTime.isDateTime(value)) {
-    const millis = DateTime.toEpochMillis(value);
-    return { _tag: "Time", millis: Smt.int(millis) };
-  }
-  if (Array.isArray(value)) return { _tag: "Arr", items: value.map(lift) };
-  if (typeof value === "object")
-    return Value.obj(
-      Object.fromEntries(Object.entries(value).map(([key, field]) => [key, lift(field)])),
-    );
-  return { _tag: "Opaque", what: "the initial state" };
-};
+export const lift = (value: unknown): V =>
+  Known.known(value, "the initial state") ?? { _tag: "Opaque", what: "the initial state" };
 
 /** The `_tag` of each member of a state schema that is a union of tagged structs. */
 export const stateTags = (schema: unknown): ReadonlyArray<string> => {
@@ -256,6 +242,9 @@ export const search = Effect.fn(function* (
         catch: (cause) =>
           new Disagreement({
             reason: `${tag} refuses the solver's input ${Symbolic.show(fields)}: ${String(cause)}`,
+            refused: Object.entries((cls as unknown as { readonly fields: object }).fields).some(
+              ([name, schema]) => Symbolic.unread(schema, name).length > 0,
+            ),
           }),
       });
       let context = Context.empty() as Context.Context<unknown>;
@@ -348,7 +337,7 @@ export const search = Effect.fn(function* (
     replay(trail, run, model).pipe(
       Effect.catchTag("Disagreement", (error) =>
         Effect.sync(() => {
-          disagreements.add(error.reason);
+          if (error.refused !== true) disagreements.add(error.reason);
           return undefined;
         }),
       ),
@@ -511,7 +500,9 @@ export const search = Effect.fn(function* (
         prefix = Value.nextPrefix(run.taken);
         if (Result.isFailure(stepped)) {
           const error = stepped.failure;
-          if (error._tag === "NotTranslated") unread.set(`${error.file}:${error.line}`, error);
+          // A path no input takes says nothing of the code: what stopped it there is never met.
+          if (error._tag === "NotTranslated" && (yield* Solve.possible(solver, run)))
+            unread.set(`${error.file}:${error.line}`, error);
           sequences++;
           continue;
         }

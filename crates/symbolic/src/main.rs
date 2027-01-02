@@ -6,6 +6,7 @@
 mod engine;
 mod eval;
 mod feedback;
+mod files;
 mod ir;
 #[cfg(feature = "linked")]
 mod linked;
@@ -265,7 +266,7 @@ fn run() {
     // this made itself are added to.
     if let (Some(solver), true) = (&solver_of, request.derive) {
         let found = prove::tried_by_proofs(&model, solver);
-        try_what_proofs_found(&mut model, &mut tried, found);
+        try_what_proofs_found(&mut model, &mut tried, found, &unread_checks(&request));
         lap("examples had");
     }
     // The states the proofs failed from: the search says whether each is reached.
@@ -754,6 +755,22 @@ fn solver_of_request(request: &model::Request) -> String {
 /// more multiplies the commands a search sends.
 const MOST_ADDED: usize = 3;
 
+/// The fields of commands that are held to a check only their schema knows, a pattern or a
+/// multiple of a number, each by its command and name: what their type allows, the schema may
+/// refuse, and then no caller sends it.
+fn unread_checks(request: &model::Request) -> std::collections::BTreeSet<(String, String)> {
+    let of_aggregates = request.aggregates.iter().flat_map(|one| &one.commands);
+    of_aggregates
+        .chain(request.decisions.iter().map(|one| &one.command))
+        .flat_map(|command| {
+            let shapes = command.shape.iter().flatten();
+            shapes
+                .filter(|(_, shape)| shape.get("opaque").is_some() || shape.get("patterns").is_some())
+                .map(|(field, _)| (command.name.clone(), field.clone()))
+        })
+        .collect()
+}
+
 /// Give a search the values the proofs' examples named, each for the fields it could be
 /// sent in: ones whose schema lets it through, and that do not try it already. What the
 /// search then sends is said in `tried`, as the rest is.
@@ -761,6 +778,7 @@ fn try_what_proofs_found(
     model: &mut model::Model,
     tried: &mut serde_json::Value,
     found: Vec<(ir::Sym, Option<String>, ir::Value)>,
+    unread: &std::collections::BTreeSet<(String, String)>,
 ) {
     let mut added: Vec<(String, String, ir::Value)> = Vec::new();
     let names = &model.program.names;
@@ -778,6 +796,9 @@ fn try_what_proofs_found(
         };
         for (name, values) in command.fields.iter_mut() {
             let key = names.text(*name).to_string();
+            if unread.contains(&(names.text(command.class).to_string(), key.clone())) {
+                continue;
+            }
             let Some(ty @ (model::Type::Num { .. } | model::Type::String { .. })) = types.get(&key) else {
                 continue;
             };

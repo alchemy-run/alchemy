@@ -45,6 +45,7 @@ const dir = new URL("./.generated/", import.meta.url);
 /** What a generated model imports where it is not told otherwise. */
 const imports = `import * as Array from "effect/Array";
 import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
 import * as Optic from "effect/Optic";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";

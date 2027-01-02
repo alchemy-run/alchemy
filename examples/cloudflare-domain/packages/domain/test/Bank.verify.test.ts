@@ -39,6 +39,7 @@ it.effect(
             "Account.NeverOverdrawn",
             "Account.WithinDailyLimit",
             "Account.AClosedAccountStaysClosed",
+            "Account.NoMoneyLeavesAFrozenAccount",
             "Account.MoneyLeavesOnlyByWithdrawalOrTransfer",
             "Account.OnlyAnAgentChangesTheOwner",
             "UsernameClaim.AClaimedNameStaysWithItsHolder",
@@ -64,6 +65,7 @@ it.effect(
         "Account.NeverOverdrawn": "proved",
         "Account.WithinDailyLimit": "proved",
         "Account.AClosedAccountStaysClosed": "proved",
+        "Account.NoMoneyLeavesAFrozenAccount": "proved",
         "Account.MoneyLeavesOnlyByWithdrawalOrTransfer": "proved",
         "Account.OnlyAnAgentChangesTheOwner": "proved",
         "Registration.TheNameGoesToWhoRegistered": "proved",
@@ -92,6 +94,7 @@ it.effect(
         "Account.NeverOverdrawn": "proved",
         "Account.WithinDailyLimit": "proved",
         "Account.AClosedAccountStaysClosed": "proved",
+        "Account.NoMoneyLeavesAFrozenAccount": "proved",
         "Account.MoneyLeavesOnlyByWithdrawalOrTransfer": "proved",
         "Account.OnlyAnAgentChangesTheOwner": "proved",
         // Registering is a decision across a customer and a username: its rules are proved too.

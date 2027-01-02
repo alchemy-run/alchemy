@@ -150,8 +150,7 @@ export const rows = Effect.fn(function* (
       }
       if (outcome._tag === "Stopped") {
         // A path no input takes says nothing of the code: what stopped the prover on it is never met.
-        const reached = yield* Solve.solve(solver, taken.run, "false");
-        if (reached._tag === "Unsat") continue;
+        if (!(yield* Solve.possible(solver, taken.run))) continue;
         const unread = notRead(outcome.error);
         all(unread);
         fits = worse(fits, unread);
@@ -415,7 +414,8 @@ export const decisionRow = Effect.fn(function* (
       fits = worse(fits, short);
       accepted ||= undefined;
     }
-    if (taken._tag === "Stopped") {
+    // A path no input takes says nothing of the code, as for a command's.
+    if (taken._tag === "Stopped" && (yield* Solve.possible(solver, run))) {
       const unread = notRead(taken.error);
       all(unread);
       fits = worse(fits, unread);

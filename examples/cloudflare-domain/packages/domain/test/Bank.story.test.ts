@@ -504,6 +504,51 @@ it.effect("an unanswered external system call fails the story", () =>
   ),
 );
 
+it.effect("erasing a customer removes their name from an account they closed", () => {
+  const main = Account.ref(mainAccountId(CustomerId.make("c-1")));
+  return story(
+    as(sam),
+    when(new RegisterCustomer({ customerId: c1.id, name: "sam", username: samsName })),
+    when(new CloseAccount({ accountId: main.id })),
+    Story.start(EraseCustomer, c1.id, {}),
+    Story.saga(EraseCustomer, c1.id, { _tag: "Completed", result: undefined }),
+    then(main, new AccountOpened({ customerId: c1.id, owner: "" }), new AccountClosed()),
+  );
+});
+
+it.effect("a freeze with an empty reason stops money leaving", () =>
+  story(
+    given(a1, opened(), new MoneyDeposited({ amount: 500, balanceAfter: 500 })),
+    as(agent("support-7")),
+    when(new FreezeAccount({ accountId: a1.id, reason: "" })),
+    then(a1, new AccountFrozen({ reason: "", by: agent("support-7") })),
+    view(AccountSummary, a1, { frozen: true }),
+    as(sam),
+    when(new WithdrawMoney({ accountId: a1.id, amount: 10 })),
+    rejected(new Frozen({ reason: "" })),
+  ),
+);
+
+it.effect("a day's outflow is reviewed on the day after one that was reviewed", () =>
+  story(
+    clock("2026-01-01T09:00:00Z"),
+    given(a1, opened(), new MoneyDeposited({ amount: 300_000, balanceAfter: 300_000 })),
+    as(sam),
+    when(new WithdrawMoney({ accountId: a1.id, amount: 60_000 })),
+    call(FraudCheck.score, { accountId: a1.id, amount: 60_000 }),
+    succeed(FraudCheck.score, { risk: 0.1 }),
+    clock("2026-01-02T09:00:00Z"),
+    when(new WithdrawMoney({ accountId: a1.id, amount: 60_000 })),
+    call(FraudCheck.score, { accountId: a1.id, amount: 60_000 }),
+    succeed(FraudCheck.score, { risk: 0.1 }),
+    then(
+      a1,
+      new MoneyWithdrawn({ amount: 60_000, balanceAfter: 240_000 }),
+      new MoneyWithdrawn({ amount: 60_000, balanceAfter: 180_000 }),
+    ),
+  ),
+);
+
 // ---------------------------------------------------------------- projections
 
 it.effect(

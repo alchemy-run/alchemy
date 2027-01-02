@@ -126,6 +126,8 @@ packages/domain/bench/latest.json
 /packages/domain/test/.generated/
 /packages/domain/test/.messages/
 /packages/domain/test/.proofs/
+/packages/domain/test/.files/
+/packages/domain/test/.files/
 *.profraw
 
 # The library as the engine runs it: written by `crates/symbolic/build.rs` from

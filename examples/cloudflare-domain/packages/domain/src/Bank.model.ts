@@ -17,6 +17,7 @@ import {
   MainAccountProvisioning,
   MainAccountProvisioningLive,
 } from "./Customer/MainAccountProvisioning.policy.ts";
+import { OpenedAccounts } from "./Customer/OpenedAccounts.view.ts";
 import { Registration } from "./Customer/Registration.decision.ts";
 import { ReleaseUsername } from "./Customer/ReleaseUsername.rewrite.ts";
 import { UsernameClaim } from "./Customer/UsernameClaim.aggregate.ts";
@@ -42,6 +43,7 @@ export class Bank extends Domain.Model("Bank", {
   views: [
     AccountSummary,
     CustomerDashboard,
+    OpenedAccounts,
     Statement,
     AccountActivity,
     TransferStatus,

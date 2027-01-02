@@ -81,6 +81,8 @@ pub struct Declared {
     pub tag: Sym,
     /// The object it was declared with, lowered: an aggregate's holds `decide` and `evolve`.
     pub definition: Option<Expr>,
+    /// The fields an instance of it is made of, lowered: what its schema gives one left out.
+    pub schema: Option<Expr>,
     /// The fields an event, a rejection or a command is declared with, in the order they are
     /// written: the order an instance holds them in, whatever order it was made with.
     /// Nothing where they are not written out where the class is declared.
@@ -100,8 +102,6 @@ pub struct Module {
     pub unread: Vec<Unread>,
     /// The model's files, each by its name: a place in the code names one by where it is here.
     pub files: Vec<String>,
-    /// The files it imports by a path of its own: `./Account.aggregate.ts`.
-    pub imports: Vec<String>,
     /// A module of the library under a name of the file's own, with the name the library
     /// gives it: `import * as Arr from "effect/Array"`.
     pub aliases: Vec<(Sym, Sym)>,
@@ -157,10 +157,8 @@ struct Lowering<'a> {
     /// The function being lowered, and each one around it: what each may give another
     /// value to.
     scopes: Vec<Scope>,
-    /// What each name a file of the model imports stands for there. The model's files are
-    /// one namespace, so a name imported under another (`{ a as b }`) is the name it is
-    /// declared as, and a file imported as a namespace (`* as Rules`) is that namespace.
-    imported: FxHashMap<String, Imported>,
+    /// What each name a file of the model imports or declares is held under: see `files.rs`.
+    links: Links,
     /// The file is one of the prelude: a module of the library is what its name stands for
     /// there, whatever the model declares under that name.
     prelude: Option<Sym>,
@@ -175,11 +173,202 @@ struct Lowering<'a> {
 }
 
 /// What a name a file imports from another of the model's files stands for.
-enum Imported {
-    /// `import { declared as local }`: the name the other file declares.
+pub enum Imported {
+    /// `import { declared as local }`: the name it is held under.
     Renamed(String),
-    /// `import * as local`: the other file, whose members are the names it declares.
-    Namespace,
+    /// `import * as local`: the other file, by what each name it exports is held under.
+    Namespace(FxHashMap<String, String>),
+}
+
+/// How the names of one file go with those of the others. The model's files are one namespace,
+/// so what a file declares under a name another has is held under a name of its own.
+#[derive(Default)]
+pub struct Links {
+    /// What each name it imports stands for, where that is another name.
+    pub imported: FxHashMap<String, Imported>,
+    /// What each name it declares is held under, where that is another.
+    pub own: FxHashMap<String, String>,
+    /// The only things it declares that are read, where not all are.
+    pub only: Option<rustc_hash::FxHashSet<String>>,
+}
+
+/// What an import takes of another file.
+#[derive(Clone)]
+pub enum Taken {
+    /// One thing, by the name it has there: `default` for what it exports by itself.
+    Named(String),
+    /// The file whole, under one name.
+    Whole,
+}
+
+/// What a file declares, and what it takes from others.
+#[derive(Default, Clone)]
+pub struct Declares {
+    pub classes: Vec<String>,
+    /// Its functions and values, by name.
+    pub consts: Vec<String>,
+    /// What it holds of the library under a name of its own: the name, and what that is.
+    pub library: Vec<(String, String)>,
+    /// Each name it imports: the name, the file or package it is of, and what of it.
+    pub imports: Vec<(String, String, Taken)>,
+    /// What it exports by name that is declared elsewhere, or under another name.
+    pub again: Vec<(String, Option<String>, Taken)>,
+    /// What it exports all of.
+    pub stars: Vec<String>,
+    /// Every file and package it reads, whatever of.
+    pub reads: Vec<String>,
+}
+
+impl Declares {
+    pub fn has(&self, name: &str) -> bool {
+        self.classes.iter().chain(&self.consts).any(|held| held == name)
+    }
+}
+
+/// What a name stands for of the library: a module, and one thing of a module.
+type OfLibrary = (Option<String>, Option<(String, String)>);
+
+/// What is said of the library by the name one file gives a part of it: a module, or one thing
+/// of one.
+fn of_library(from: &str, specifier: &Json) -> Option<OfLibrary> {
+    let named = match specifier["type"].as_str() {
+        Some("ImportNamespaceSpecifier") => from.strip_prefix("effect/"),
+        Some("ImportSpecifier") if from == "effect" => specifier["imported"]["name"].as_str(),
+        _ => None,
+    }
+    .filter(|named| named.starts_with(|first: char| first.is_ascii_uppercase()));
+    // `import { pipe } from "effect/Function"`, and what `effect` itself gives of that module:
+    // `import { pipe } from "effect"`.
+    let of = match from.strip_prefix("effect/") {
+        Some(of) => Some(of),
+        None if from == "effect" => Some("Function"),
+        None => None,
+    };
+    let member = match (
+        specifier["type"].as_str(),
+        of,
+        specifier["imported"]["name"].as_str(),
+    ) {
+        (Some("ImportSpecifier"), Some(of), Some(member))
+            if specifier["importKind"] != "type"
+                && member.starts_with(|first: char| first.is_ascii_lowercase()) =>
+        {
+            Some((of.to_string(), member.to_string()))
+        }
+        _ => None,
+    };
+    (named.is_some() || member.is_some()).then(|| (named.map(str::to_string), member))
+}
+
+/// What a file declares and imports, before any of it is lowered.
+pub fn declares(parsed: &Parsed) -> Declares {
+    let mut out = Declares::default();
+    let text = |node: &Json| {
+        let name = node["name"].as_str().or(node["value"].as_str());
+        name.unwrap_or_default().to_string()
+    };
+    for statement in parsed.tree["body"].as_array().into_iter().flatten() {
+        let from = statement["source"]["value"].as_str().map(str::to_string);
+        let mut specifiers = statement["specifiers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .peekable();
+        match statement["type"].as_str() {
+            Some("ImportDeclaration") if statement["importKind"] != "type" => {
+                let from = from.unwrap_or_default();
+                out.reads.push(from.clone());
+                for specifier in specifiers.filter(|one| one["importKind"] != "type") {
+                    let local = text(&specifier["local"]);
+                    match of_library(&from, specifier) {
+                        Some((Some(module), _)) => out.library.push((local.clone(), module)),
+                        Some((_, Some((of, member)))) => {
+                            out.library.push((local.clone(), format!("{of}.{member}")));
+                        }
+                        _ => {}
+                    }
+                    let taken = match specifier["type"].as_str() {
+                        Some("ImportNamespaceSpecifier") => Taken::Whole,
+                        Some("ImportDefaultSpecifier") => Taken::Named("default".to_string()),
+                        _ => Taken::Named(text(&specifier["imported"])),
+                    };
+                    out.imports.push((local, from.clone(), taken));
+                }
+                continue;
+            }
+            Some("ExportAllDeclaration") if statement["exportKind"] != "type" => {
+                let from = from.unwrap_or_default();
+                out.reads.push(from.clone());
+                match statement["exported"].is_null() {
+                    true => out.stars.push(from),
+                    false => out
+                        .again
+                        .push((text(&statement["exported"]), Some(from), Taken::Whole)),
+                }
+                continue;
+            }
+            Some("ExportNamedDeclaration")
+                if statement["exportKind"] != "type" && specifiers.peek().is_some() =>
+            {
+                out.reads.extend(from.clone());
+                for specifier in specifiers.filter(|one| one["exportKind"] != "type") {
+                    let of = text(&specifier["local"]);
+                    let exported = text(&specifier["exported"]);
+                    if from.is_some() || of != exported {
+                        out.again.push((exported, from.clone(), Taken::Named(of)));
+                    } else {
+                        // Under its own name: what it is here, where that is imported.
+                        out.again.push((exported, None, Taken::Named(of)));
+                    }
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let declaration = match statement["type"] == "ExportNamedDeclaration" {
+            true => &statement["declaration"],
+            false => statement,
+        };
+        match declaration["type"].as_str() {
+            Some("ClassDeclaration") => out.classes.push(text(&declaration["id"])),
+            Some("FunctionDeclaration") => out.consts.push(text(&declaration["id"])),
+            Some("VariableDeclaration") => {
+                for declarator in declaration["declarations"].as_array().into_iter().flatten() {
+                    if let Some(name) = declarator["id"]["name"].as_str() {
+                        out.consts.push(name.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Every name written in what a file declares under a name.
+pub fn reads_of(parsed: &Parsed, name: &str) -> Vec<String> {
+    let mut out = Default::default();
+    for statement in parsed.tree["body"].as_array().into_iter().flatten() {
+        let declaration = match statement["type"] == "ExportNamedDeclaration" {
+            true => &statement["declaration"],
+            false => statement,
+        };
+        if matches!(
+            declaration["type"].as_str(),
+            Some("ClassDeclaration" | "FunctionDeclaration")
+        ) && declaration["id"]["name"] == name
+        {
+            named(declaration, &mut out);
+        }
+        for declarator in declaration["declarations"].as_array().into_iter().flatten() {
+            if declarator["id"]["name"] == name {
+                named(&declarator["init"], &mut out);
+            }
+        }
+    }
+    let mut out: Vec<String> = out.into_iter().collect();
+    out.sort();
+    out
 }
 
 impl Lowering<'_> {
@@ -189,42 +378,8 @@ impl Lowering<'_> {
         if self.scopes.iter().any(|scope| scope.declared.contains(name)) {
             return None;
         }
-        self.imported.get(name)
+        self.links.imported.get(name)
     }
-}
-
-/// The names a file imports from the model's other files, by what they stand for.
-fn imports_of(tree: &Json) -> FxHashMap<String, Imported> {
-    let mut imported = FxHashMap::default();
-    for statement in tree["body"].as_array().into_iter().flatten() {
-        let relative = statement["source"]["value"]
-            .as_str()
-            .is_some_and(|from| from.starts_with('.'));
-        if statement["type"] != "ImportDeclaration" || statement["importKind"] == "type" || !relative {
-            continue;
-        }
-        for specifier in statement["specifiers"].as_array().into_iter().flatten() {
-            let Some(local) = specifier["local"]["name"].as_str() else {
-                continue;
-            };
-            match specifier["type"].as_str() {
-                Some("ImportNamespaceSpecifier") => {
-                    imported.insert(local.to_string(), Imported::Namespace);
-                }
-                Some("ImportSpecifier") if specifier["importKind"] != "type" => {
-                    let declared = specifier["imported"]["name"]
-                        .as_str()
-                        .or(specifier["imported"]["value"].as_str())
-                        .unwrap_or(local);
-                    if declared != local {
-                        imported.insert(local.to_string(), Imported::Renamed(declared.to_string()));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    imported
 }
 
 /// What a function may give another value to: a name it declares itself, that no function
@@ -462,6 +617,195 @@ fn named(node: &Json, out: &mut std::collections::HashSet<String>) {
     }
 }
 
+/// The methods of a list, a map and a set that write to it.
+const WRITES: [&str; 13] = [
+    "add",
+    "clear",
+    "copyWithin",
+    "delete",
+    "fill",
+    "pop",
+    "push",
+    "reverse",
+    "set",
+    "shift",
+    "sort",
+    "splice",
+    "unshift",
+];
+
+/// The names a file may give another value after it declares them, or change what they hold: each
+/// it assigns to or writes to anywhere, and each a statement of the file itself is about, which
+/// runs once as the file is loaded. What one holds is then not what it was declared with.
+fn altered(tree: &Json) -> std::collections::HashSet<String> {
+    type Names = std::collections::HashSet<String>;
+    let mut holds: Vec<(&str, &Json)> = Vec::new();
+    let body = || tree["body"].as_array().into_iter().flatten();
+    for statement in body() {
+        let declaration = match statement["type"] == "ExportNamedDeclaration" {
+            true => &statement["declaration"],
+            false => statement,
+        };
+        if let ("FunctionDeclaration", Some(name)) = (
+            declaration["type"].as_str().unwrap_or_default(),
+            declaration["id"]["name"].as_str(),
+        ) {
+            holds.push((name, declaration));
+        }
+        for declarator in declaration["declarations"].as_array().into_iter().flatten() {
+            if let Some(name) = declarator["id"]["name"].as_str() {
+                holds.push((name, &declarator["init"]));
+            }
+        }
+    }
+    /// A walk over code that knows which names are the file's own, and which a function or a
+    /// block declares for itself.
+    struct Walk<'a> {
+        holds: &'a [(&'a str, &'a Json)],
+        inner: Vec<Names>,
+        out: Names,
+    }
+    impl Walk<'_> {
+        fn made_by(&self, name: &str, kind: &str) -> bool {
+            self.holds
+                .iter()
+                .any(|(held, by)| *held == name && by["type"] == kind)
+        }
+        /// Whether calling this writes to what it is called on: `limits.push(3)`.
+        fn writes(&self, call: &Json) -> bool {
+            let (callee, given) = (&call["callee"], &call["arguments"]);
+            let method = callee["property"]["name"].as_str().unwrap_or_default();
+            if callee["computed"] == true || !WRITES.contains(&method) {
+                return false;
+            }
+            let on = &callee["object"];
+            match on["type"].as_str() {
+                // One made there and then: `[...limits].sort()` leaves `limits` be.
+                Some("ArrayExpression" | "CallExpression" | "NewExpression") => false,
+                Some("Identifier") => {
+                    let name = on["name"].as_str().unwrap_or_default();
+                    // An object's own function, `Money.add(a, b)`, and a lens's `set`, which
+                    // is given a value alone and gives another: a map's takes a key too.
+                    let alone = given
+                        .as_array()
+                        .is_some_and(|given| given.len() == 1 && given[0]["type"] != "SpreadElement");
+                    !self.made_by(name, "ObjectExpression")
+                        && !(method == "set" && alone && !self.made_by(name, "NewExpression"))
+                }
+                _ => true,
+            }
+        }
+        /// Walks what `node` runs. With `every`, each of the file's names it reads is taken.
+        fn walk(&mut self, node: &Json, every: bool) {
+            let Json::Object(fields) = node else {
+                node.as_array()
+                    .into_iter()
+                    .flatten()
+                    .for_each(|item| self.walk(item, every));
+                return;
+            };
+            let mut own = Names::default();
+            let kind = fields.get("type").and_then(Json::as_str).unwrap_or_default();
+            match kind {
+                "Identifier" => {
+                    let name = node["name"].as_str().unwrap_or_default();
+                    if every && !self.inner.iter().any(|inner| inner.contains(name)) {
+                        self.out.insert(name.to_string());
+                    }
+                    return;
+                }
+                "MemberExpression" => {
+                    self.walk(&node["object"], every);
+                    if node["computed"] == true {
+                        self.walk(&node["property"], every);
+                    }
+                    return;
+                }
+                "Property" if node["computed"] != true => {
+                    self.walk(&node["value"], every);
+                    return;
+                }
+                "ArrowFunctionExpression" | "FunctionExpression" | "FunctionDeclaration" => {
+                    declared(&node["id"], &mut own);
+                    for param in node["params"].as_array().into_iter().flatten() {
+                        declared(param, &mut own);
+                    }
+                }
+                "CatchClause" => declared(&node["param"], &mut own),
+                "BlockStatement" => {
+                    for statement in node["body"].as_array().into_iter().flatten() {
+                        if matches!(
+                            statement["type"].as_str(),
+                            Some("FunctionDeclaration" | "ClassDeclaration")
+                        ) {
+                            declared(&statement["id"], &mut own);
+                        }
+                        for one in statement["declarations"].as_array().into_iter().flatten() {
+                            declared(&one["id"], &mut own);
+                        }
+                    }
+                }
+                "ForStatement" | "ForOfStatement" | "ForInStatement" => {
+                    let head = match kind == "ForStatement" {
+                        true => &node["init"],
+                        false => &node["left"],
+                    };
+                    for one in head["declarations"].as_array().into_iter().flatten() {
+                        declared(&one["id"], &mut own);
+                    }
+                }
+                _ => {}
+            }
+            self.inner.push(own);
+            match kind {
+                "AssignmentExpression" | "ForOfStatement" | "ForInStatement" => {
+                    self.walk(&node["left"], true);
+                }
+                "UpdateExpression" => self.walk(&node["argument"], true),
+                "UnaryExpression" if node["operator"] == "delete" => {
+                    self.walk(&node["argument"], true);
+                }
+                "CallExpression" if self.writes(node) => self.walk(&node["callee"]["object"], true),
+                _ => {}
+            }
+            fields.values().for_each(|value| self.walk(value, every));
+            self.inner.pop();
+        }
+    }
+    let mut walk = Walk {
+        holds: &holds,
+        inner: Vec::new(),
+        out: Names::default(),
+    };
+    for statement in body() {
+        let kind = statement["type"].as_str().unwrap_or_default();
+        if !kind.starts_with("Import") && !kind.starts_with("TS") && !kind.ends_with("Declaration") {
+            walk.walk(statement, true);
+        }
+    }
+    // What such a statement calls may change whatever it names in turn.
+    loop {
+        let before = walk.out.len();
+        for (name, held) in &holds {
+            if walk.out.contains(*name) {
+                walk.walk(held, true);
+            }
+        }
+        if walk.out.len() == before {
+            break;
+        }
+    }
+    for statement in body() {
+        if statement["type"]
+            .as_str()
+            .is_some_and(|kind| kind.ends_with("Declaration"))
+        {
+            walk.walk(statement, false);
+        }
+    }
+    walk.out
+}
+
 /// What a function declares and gives other values to, less what the functions inside it do.
 fn scope_of(function: &Json) -> Scope {
     fn walk(
@@ -568,8 +912,17 @@ fn kind_of(name: &str) -> Kind {
     }
 }
 
-pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<Module, String> {
-    lowered(source, path, file, Naming::Early(names), None)
+/// A file as it is written, parsed.
+pub struct Parsed {
+    source: String,
+    tree: Json,
+    /// What stands for half a letter in a text of it.
+    half: Option<char>,
+}
+
+/// One file of a model, lowered with how its names go with the others'.
+pub fn module(parsed: &Parsed, file: u32, links: Links, names: &mut Names) -> Result<Module, String> {
+    lowered(parsed, file, Naming::Early(names), None, links)
 }
 
 /// A file of the prelude: a module of the library, written in what the engine runs.
@@ -599,13 +952,8 @@ impl Naming<'_> {
 /// module is asked for.
 pub fn prelude(source: &str, module: &str, file: u32, names: &Names) -> Result<Module, String> {
     let of = names.met(module);
-    lowered(
-        source,
-        &format!("{module}.ts"),
-        file,
-        Naming::Late(names),
-        Some(of),
-    )
+    let parsed = parse(source.to_string(), &format!("{module}.ts"))?;
+    lowered(&parsed, file, Naming::Late(names), Some(of), Links::default())
 }
 
 /// The tree as JSON this can read. JSON has no way to hold half a letter that stands alone,
@@ -690,13 +1038,8 @@ fn halves_marked(json: &str, mark: Option<char>) -> String {
     out
 }
 
-fn lowered(
-    source: &str,
-    path: &str,
-    file: u32,
-    names: Naming<'_>,
-    prelude: Option<Sym>,
-) -> Result<Module, String> {
+pub fn parse(text: String, path: &str) -> Result<Parsed, String> {
+    let source = text.as_str();
     let allocator = Allocator::default();
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -722,6 +1065,21 @@ fn lowered(
     // However deep the code is nested: the engine runs on a stack with room for it.
     reader.disable_recursion_limit();
     let tree: Json = serde::Deserialize::deserialize(&mut reader).map_err(|error| error.to_string())?;
+    Ok(Parsed {
+        source: text,
+        tree,
+        half,
+    })
+}
+
+fn lowered(
+    parsed: &Parsed,
+    file: u32,
+    names: Naming<'_>,
+    prelude: Option<Sym>,
+    links: Links,
+) -> Result<Module, String> {
+    let (source, tree, half) = (parsed.source.as_str(), &parsed.tree, parsed.half);
     let mut lowering = Lowering {
         names,
         file,
@@ -730,11 +1088,7 @@ fn lowered(
         chain: 0,
         versioned: false,
         scopes: Vec::new(),
-        imported: if prelude.is_some() {
-            FxHashMap::default()
-        } else {
-            imports_of(&tree)
-        },
+        links,
         prelude,
         own: Default::default(),
         ambient: Default::default(),
@@ -801,6 +1155,7 @@ fn lowered(
             }
         }
     }
+    let altered = altered(tree);
     let mut module = Module {
         classes: FxHashMap::default(),
         consts: Vec::new(),
@@ -808,7 +1163,6 @@ fn lowered(
         versioned: false,
         unread: Vec::new(),
         files: Vec::new(),
-        imports: Vec::new(),
         aliases: Vec::new(),
         members: Vec::new(),
     };
@@ -820,45 +1174,26 @@ fn lowered(
             // `import * as Arr from "effect/Array"` and `import { Array as Arr } from "effect"`.
             let from = statement["source"]["value"].as_str().unwrap_or("");
             for specifier in statement["specifiers"].as_array().into_iter().flatten() {
-                let named = match specifier["type"].as_str() {
-                    Some("ImportNamespaceSpecifier") => from.strip_prefix("effect/"),
-                    Some("ImportSpecifier") if from == "effect" => specifier["imported"]["name"].as_str(),
-                    _ => None,
+                let Some(local) = specifier["local"]["name"].as_str() else {
+                    continue;
                 };
-                if let (Some(named), Some(local)) = (named, specifier["local"]["name"].as_str())
-                    && named.starts_with(|first: char| first.is_ascii_uppercase())
-                {
-                    let alias = (lowering.names.of(local), lowering.names.of(named));
-                    module.aliases.push(alias);
+                let Some((named, member)) = of_library(from, specifier) else {
+                    continue;
+                };
+                let local = lowering
+                    .links
+                    .own
+                    .get(local)
+                    .map_or(local, String::as_str)
+                    .to_string();
+                let local = lowering.names.of(&local);
+                if let Some(named) = named {
+                    module.aliases.push((local, lowering.names.of(&named)));
                 }
-                // `import { pipe } from "effect/Function"`, and what `effect` itself gives of
-                // that module: `import { pipe } from "effect"`.
-                let of = match from.strip_prefix("effect/") {
-                    Some(of) => Some(of),
-                    None if from == "effect" => Some("Function"),
-                    None => None,
-                };
-                if let (Some("ImportSpecifier"), Some(of), Some(member), Some(local)) = (
-                    specifier["type"].as_str(),
-                    of,
-                    specifier["imported"]["name"].as_str(),
-                    specifier["local"]["name"].as_str(),
-                ) && specifier["importKind"] != "type"
-                    && member.starts_with(|first: char| first.is_ascii_lowercase())
-                {
-                    let member = (
-                        lowering.names.of(local),
-                        lowering.names.of(of),
-                        lowering.names.of(member),
-                    );
+                if let Some((of, member)) = member {
+                    let member = (local, lowering.names.of(&of), lowering.names.of(&member));
                     module.members.push(member);
                 }
-            }
-            if let Some(from) = statement["source"]["value"]
-                .as_str()
-                .filter(|from| from.starts_with('.'))
-            {
-                module.imports.push(from.to_string());
             }
             continue;
         }
@@ -894,6 +1229,14 @@ fn lowered(
                 let Some(name) = declaration["id"]["name"].as_str() else {
                     continue;
                 };
+                if lowering
+                    .links
+                    .only
+                    .as_ref()
+                    .is_some_and(|only| !only.contains(name))
+                {
+                    continue;
+                }
                 let call = &declaration["superClass"];
                 // `Domain.Kind(tag, definition)`, or `Domain.Decision(Command, definition)`.
                 // `Domain.Kind(tag, definition)`, or `Domain.Kind<Self>()(tag, schema)`.
@@ -999,6 +1342,14 @@ fn lowered(
                     _ => None,
                 }
                 .map(|names| names.iter().map(|name| lowering.names.of(name)).collect());
+                let schema = match (kind, fields) {
+                    (Kind::Command, Some(fields)) => fields["properties"]
+                        .as_array()
+                        .and_then(|all| all.iter().find(|property| property["key"]["name"] == "input"))
+                        .map(|input| lowering.expr(&input["value"])),
+                    (Kind::Event | Kind::Rejection, Some(fields)) => Some(lowering.expr(fields)),
+                    _ => None,
+                };
                 let sym = lowering.names.of(name);
                 let tag = lowering.names.of(tag);
                 module.classes.insert(
@@ -1007,15 +1358,29 @@ fn lowered(
                         kind,
                         tag,
                         definition,
+                        schema,
                         order,
                     },
                 );
             }
-            Some("FunctionDeclaration") if prelude.is_some() => {
+            // `function total(amounts) {}`: a function under its name, as a `const` holds one.
+            Some("FunctionDeclaration") => {
                 if let Some(name) = declaration["id"]["name"].as_str() {
-                    let held = lowering.own.get(name).cloned().unwrap_or_default();
+                    if lowering
+                        .links
+                        .only
+                        .as_ref()
+                        .is_some_and(|only| !only.contains(name))
+                    {
+                        continue;
+                    }
+                    let held = lowering.own.get(name).or_else(|| lowering.links.own.get(name));
+                    let held = held.cloned().unwrap_or_else(|| name.to_string());
                     let sym = lowering.names.of(&held);
-                    let lowered = Expr::Function(lowering.function(declaration));
+                    let lowered = match prelude.is_none() && altered.contains(name) {
+                        true => lowering.no(declaration, "a function its file changes after it is declared"),
+                        false => Expr::Function(lowering.function(declaration)),
+                    };
                     module.consts.push((sym, lowered));
                 }
             }
@@ -1037,15 +1402,27 @@ fn lowered(
                         }
                         continue;
                     }
+                    if lowering
+                        .links
+                        .only
+                        .as_ref()
+                        .is_some_and(|only| !only.contains(name))
+                    {
+                        continue;
+                    }
                     // A function of the module, or a plain value: what handlers call by name.
                     if !init.is_null() {
                         let held = lowering
                             .own
                             .get(name)
+                            .or_else(|| lowering.links.own.get(name))
                             .cloned()
                             .unwrap_or_else(|| name.to_string());
                         let sym = lowering.names.of(&held);
-                        let lowered = lowering.expr(init);
+                        let lowered = match prelude.is_none() && altered.contains(name) {
+                            true => lowering.no(init, "a value its file changes after it is declared"),
+                            false => lowering.expr(init),
+                        };
                         module.consts.push((sym, lowered));
                     }
                 }
@@ -1173,7 +1550,7 @@ impl Lowering<'_> {
                 (_, other) => other.to_string(),
             }
         });
-        self.versioned |= text == "version";
+        self.versioned |= matches!(text.as_str(), "version" | "seq");
         // A field the library keeps to itself is written `$name` in the prelude, and is held
         // under a name no model writes: what a model calls `$name` is another field.
         let text = match (
@@ -1665,8 +2042,10 @@ impl Lowering<'_> {
                 {
                     return Expr::Lit(Value::Num(if name == "NaN" { f64::NAN } else { f64::INFINITY }));
                 }
-                let name = match self.import_of(name) {
-                    Some(Imported::Renamed(declared)) => declared.clone(),
+                let hidden = self.scopes.iter().any(|scope| scope.declared.contains(name));
+                let name = match (self.import_of(name), self.links.own.get(name)) {
+                    (Some(Imported::Renamed(declared)), _) => declared.clone(),
+                    (None, Some(held)) if !hidden => held.clone(),
                     _ => name.to_string(),
                 };
                 Expr::Var(self.names.of(&name), self.line(node))
@@ -1804,10 +2183,15 @@ impl Lowering<'_> {
                     && node["property"]["type"] == "Identifier"
                     && node["object"]["name"]
                         .as_str()
-                        .is_some_and(|name| matches!(self.import_of(name), Some(Imported::Namespace))) =>
+                        .is_some_and(|name| matches!(self.import_of(name), Some(Imported::Namespace(_)))) =>
             {
                 let member = node["property"]["name"].as_str().unwrap_or("");
-                Expr::Var(self.names.of(member), self.line(node))
+                let member = match self.import_of(node["object"]["name"].as_str().unwrap_or("")) {
+                    Some(Imported::Namespace(members)) => members.get(member).cloned(),
+                    _ => None,
+                }
+                .unwrap_or_else(|| member.to_string());
+                Expr::Var(self.names.of(&member), self.line(node))
             }
             Some("MemberExpression") => {
                 let object = self.expr(&node["object"]);

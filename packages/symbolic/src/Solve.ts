@@ -205,9 +205,20 @@ export const solve = Effect.fn(function* (
     }),
   ];
 
+  // The solver knows nothing of a check it is not told of, a pattern for one: values the real
+  // code takes are asked for, where there are any that will do.
+  const allowed = [...run.allowed].flatMap(([term, values]) =>
+    values.length === 0
+      ? []
+      : [`(or false ${values.map((value) => `(= ${term} ${value})`).join(" ")})`],
+  );
   for (let round = 0; round < 8; round++) {
     const answer = yield* ask([]);
     if (answer._tag !== "Sat") return answer;
+    if (allowed.length > 0 && round === 0) {
+      const taken = yield* ask(allowed);
+      if (taken._tag === "Sat" && real(taken.model).every((p) => p.agrees)) return taken;
+    }
     const points = real(answer.model);
     if (points.every((p) => p.agrees)) return answer;
     // Same arguments, with the functions' real values: often still a counterexample.
@@ -225,6 +236,13 @@ export const solve = Effect.fn(function* (
     ].join(", ")} to return something it does not`,
   } as const;
 });
+
+/**
+ * Whether any input takes this path. What stopped a run on one that none does is never met, and
+ * says nothing of the code: a schema's `make` is one, where its fields could not fail the schema.
+ */
+export const possible = (solver: Smt.Solver, run: Run) =>
+  solve(solver, run, "false").pipe(Effect.map((answer) => answer._tag !== "Unsat"));
 
 /** A value as text two values share only when they are the same data. */
 export const canon = (value: unknown): string => {

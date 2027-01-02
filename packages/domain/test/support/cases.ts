@@ -101,6 +101,16 @@ const boxed = Optic.makeIso((box) => box.v, (v) => ({ v }));
 const head = Optic.makeLens((list) => list[0] ?? 0, (item, list) => (list.length > 0 ? [item, ...list.slice(1)] : list));
 const rec = (o) => Object.entries(o).reduce((out, [key, held], at) => out + (at > 0 ? "," : "") + key + ":" + held, "");
 const Shape = Schema.TaggedUnion({ Dot: {}, Box: { side: Schema.Int.check(Schema.isGreaterThan(0)) } });
+const Door = Schema.Union([
+  Schema.Struct({ status: Schema.tag("Shut") }),
+  Schema.Struct({
+    status: Schema.tag("Ajar"),
+    wide: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withConstructorDefault(Effect.succeed(3))),
+    by: Schema.String.check(Schema.isMinLength(1)),
+  }),
+]).pipe(Schema.toTaggedUnion("status"));
+const Hall = Schema.Struct({ door: Door, more: Schema.Array(Door), last: Schema.NullOr(Door) });
+const Timed = Schema.Struct({ at: Schema.Number.pipe(Schema.withConstructorDefault(Effect.sync(() => 1))) });
 const Named = Schema.TaggedUnion({ Tag: { name: Schema.String.check(Schema.isMinLength(2)) } });
 const Pin = Schema.TaggedStruct("Pin", { at: Schema.Number, note: Schema.optional(Schema.String) });
 `;
@@ -514,6 +524,33 @@ export const cases: ReadonlyArray<Case> = [
     rows: ["method:reduce"],
     js: "s.list.reduce((sum, item) => sum + item, 0) === 6 && s.list.reduce((sum, item) => sum + item) === 6 && s.list.reduce((sum, item, at) => sum + at, '') === '012'",
   },
+  // A callback is given the item, its place and the list, and nothing more.
+  {
+    rows: ["method:map", "method:filter", "method:flatMap"],
+    js: "`${s.list.map((item, at, all) => all.length - item)}` === '0,2,1' && s.list.map((...given) => given.length)[0] === 3 && `${s.list.filter((item, at, all) => all.indexOf(item) === at)}` === '3,1,2' && `${s.list.flatMap((item, at, all) => all)}` === '3,1,2,3,1,2,3,1,2'",
+  },
+  {
+    rows: ["method:every", "method:some"],
+    js: "s.list.every((item, at, all) => all[at] === item) && !s.list.some((item, at, all) => all === undefined) && !s.list.some((...given) => given.length !== 3)",
+  },
+  {
+    rows: ["method:find", "method:findIndex", "method:findLast", "method:findLastIndex"],
+    js: "s.list.find((item, at, all) => all[at + 1] === 2) === 1 && s.list.findIndex((item, at, all) => all.length === 3) === 0 && s.list.findLast((item, at, all) => all.length === 3) === 2 && s.list.findLastIndex((item, at, all) => all.length === 3) === 2",
+  },
+  {
+    rows: ["method:reduce"],
+    js: "s.list.reduce((sum, item, at, all) => sum + all[at], 0) === 6 && s.list.reduce((sum, ...given) => sum + given.length, 0) === 9 && s.list.reduce((sum, item, at, all) => sum + all.length) === 9",
+  },
+  // The library hands some of its functions to the list's own, and calls the others itself.
+  {
+    rows: [
+      "library:Array.map",
+      "library:Array.some",
+      "library:Array.every",
+      "library:Array.filter",
+    ],
+    js: "Array.map(s.list, (...given) => given.length)[0] === 3 && Array.some(s.list, (...given) => given.length === 3) && Array.every(s.list, (...given) => given.length === 3) && Array.filter(s.list, (...given) => given.length === 2).length === 3",
+  },
   {
     rows: ["method:includes"],
     js: "s.list.includes(2) && !s.list.includes(9) && s.words.includes('a') && [0 / 0].includes(0 / 0) && [0].includes(0 * -1)",
@@ -751,12 +788,32 @@ export const cases: ReadonlyArray<Case> = [
     rows: ["library:Schema.*"],
     js: "Shape.isAnyOf(['Dot'])(Shape.cases.Dot.make({})) && !Shape.isAnyOf(['Dot'])({ _tag: 'Box', side: 1 }) && Shape.isAnyOf(['Dot', 'Box'])({ _tag: 'Box', side: 1 })",
   },
-  // A guard over a check the engine does not read is not run: a text held to a length.
+  // A guard holds a value to every check of its case, and not to its tag alone.
   {
     rows: ["library:Schema.*"],
-    js: "!Named.guards.Tag({ _tag: 'Tag', name: 'a' })",
-    refused: true,
+    js: "!Named.guards.Tag({ _tag: 'Tag', name: 'a' }) && Named.guards.Tag({ _tag: 'Tag', name: 'ab' })",
   },
+  // A union told apart by a field of its own name.
+  {
+    rows: ["library:Schema.*"],
+    js: "Door.guards.Ajar({ status: 'Ajar', wide: 1, by: 'x' }) && !Door.guards.Ajar({ status: 'Ajar', wide: 1, by: '' }) && !Door.guards.Ajar({ status: 'Ajar', wide: 0, by: 'x' }) && !Door.guards.Ajar({ status: 'Ajar', by: 'x' }) && !Door.guards.Ajar({ _tag: 'Ajar', wide: 1, by: 'x' }) && Door.guards.Shut({ status: 'Shut' }) && !Door.guards.Shut({ status: 'Ajar' })",
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Door.isAnyOf(['Shut'])({ status: 'Shut' }) && !Door.isAnyOf(['Shut'])({ _tag: 'Shut', status: 'Ajar', wide: 1, by: 'x' }) && Door.match({ status: 'Ajar', wide: 4, by: 'x' }, { Shut: () => 0, Ajar: (door) => door.wide }) === 4 && Door.match({ Shut: () => 0, Ajar: (door) => door.wide })({ status: 'Shut' }) === 0 && Door.matchOrElse({ status: 'Shut' }, { Ajar: () => 1 }, (door) => door.status) === 'Shut'",
+  },
+  // What `make` gives a field that is left out, or given as nothing, wherever it is.
+  {
+    rows: ["library:Schema.*"],
+    js: "Door.cases.Shut.make({}).status === 'Shut' && Door.cases.Ajar.make({ by: 'x' }).wide === 3 && Door.cases.Ajar.make({ by: 'x', wide: undefined }).wide === 3 && Door.cases.Ajar.make({ by: 'x', wide: 5 }).wide === 5 && `${Object.keys(Door.cases.Ajar.make({ by: 'x' }))}` === 'status,wide,by'",
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Hall.make({ door: { status: 'Ajar', by: 'x' }, more: [{ status: 'Ajar', by: 'y' }, { status: 'Shut' }], last: null }).door.wide === 3 && Hall.make({ door: { status: 'Shut' }, more: [{ status: 'Ajar', by: 'y' }], last: { status: 'Ajar', by: 'z' } }).more[0].wide === 3 && Hall.make({ door: { status: 'Shut' }, more: [], last: { status: 'Ajar', by: 'z' } }).last.wide === 3",
+  },
+  // One worked out as it is made is not read: a clock, or a random id.
+  { rows: ["library:Schema.*"], js: "Timed.make({}).at === 1", refused: true },
+  { rows: ["library:Schema.*"], js: "Timed.make({ at: 2 }).at === 2" },
   // What a schema is asked that gives no schema is run or not run: it does not come back as
   // the function that was called.
   {

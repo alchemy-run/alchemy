@@ -29,6 +29,13 @@ import type * as DomainStream from "./Stream.ts";
 import { Vault, VaultTest } from "./Vault.ts";
 import type * as View from "./View.ts";
 
+/**
+ * The time a story starts at, in milliseconds, where no step of it sets the clock.
+ *
+ * @internal
+ */
+export const STARTS = Date.parse("2026-01-01T00:00:00.000Z");
+
 /** How far a story got with one step. */
 export interface StepReport {
   /** The step's number, from 1. */
@@ -1314,7 +1321,7 @@ const make = <
     explore(
       steps,
       Effect.fn(function* (scheduler) {
-        const clockState = { now: Date.parse("2026-01-01T00:00:00.000Z") };
+        const clockState = { now: STARTS };
         const platform = InMemory.make({
           manual: true,
           now: () => clockState.now,

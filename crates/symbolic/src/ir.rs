@@ -320,10 +320,12 @@ pub enum Lib {
     /// Whether a value carries one of these tags: `union.isAnyOf(tags)` and
     /// `Predicate.isTagged(tag)`. The first reads the tag of whatever it is given, and so
     /// throws on nothing: the second says no.
-    Tagged(Vec<Arc<str>>, bool),
+    /// The last is the field that holds the tag.
+    Tagged(Vec<Arc<str>>, bool, Sym),
     /// `union.match(cases)` and `union.matchOrElse(cases, orElse)`: called with a value,
     /// the case its tag names, or the other.
-    Match(Value, Option<Value>),
+    /// The last is the field that holds the tag.
+    Match(Value, Option<Value>, Sym),
     /// Something only the engine can do, that the library written in `prelude.ts` is built
     /// of: what kind of value something is, a list put in order.
     Native(&'static str),
@@ -342,15 +344,135 @@ pub enum Lib {
 
 /// What the code says a schema is. A part that is not read is `Type::Any`: whether a value
 /// is one is then not said.
+#[derive(Clone)]
 pub struct Described {
     pub ty: crate::model::Type,
-    /// The tag its `make` adds: `Schema.TaggedStruct(tag, fields)`.
-    pub tag: Option<Arc<str>>,
-    /// The cases of a `Schema.TaggedUnion`, each by its tag, in the order they are written.
+    /// What `make` gives a field of this schema where it is left out.
+    pub filled: Option<Filled>,
+    /// The fields of a struct, each as its own schema, in the order they are written.
+    pub fields: Vec<(Sym, Arc<Described>)>,
+    /// What a union is of.
+    pub members: Vec<Arc<Described>>,
+    /// What each thing in a list or a record is.
+    pub items: Option<Arc<Described>>,
+    /// The things a list starts with, each its own kind: a tuple's.
+    pub starts: Vec<Arc<Described>>,
+    /// The things a list ends with, after any number of one kind.
+    pub ends: Vec<Arc<Described>>,
+    /// Whether `make` could fill something in somewhere in a value of it: see `sealed`.
+    pub fills: bool,
+    /// It is made of a schema with fields `make` fills in, in a way that is not followed.
+    pub hides: bool,
+    /// It is a class's, whose `make` makes an instance of the fields it is given.
+    pub class: bool,
+    /// What gives the schema when it is first asked for: `Schema.suspend(() => Tree)`.
+    pub later: Option<Value>,
+    /// The cases of a tagged union, each by its tag, in the order they are written.
     pub cases: Vec<(Arc<str>, Arc<Described>)>,
+    /// The field that tells the cases apart, where it is not `_tag`.
+    pub by: Option<Sym>,
     /// What it is to `Schema.is` and to decoding, where that reads more than the type says:
     /// a field that may be left out, a text held to a length.
     pub shape: Option<Arc<Shape>>,
+}
+
+/// What `make` gives a field that is left out.
+#[derive(Clone)]
+pub enum Filled {
+    /// The tag a schema is written with: `Schema.tag`, and each tagged struct.
+    Tag(Value),
+    /// What `Schema.withConstructorDefault` says, where it is a value that is there already.
+    With(Value),
+    /// What it says is worked out each time one is made, which is not read.
+    Unread,
+}
+
+impl Default for Described {
+    /// A schema nothing is said of.
+    fn default() -> Described {
+        Described {
+            ty: crate::model::Type::Any,
+            filled: None,
+            fields: Vec::new(),
+            members: Vec::new(),
+            items: None,
+            starts: Vec::new(),
+            ends: Vec::new(),
+            fills: false,
+            hides: false,
+            class: false,
+            later: None,
+            cases: Vec::new(),
+            by: None,
+            shape: None,
+        }
+    }
+}
+
+impl Described {
+    /// The same, knowing whether `make` could fill something in, in any part of it.
+    pub fn sealed(mut self) -> Described {
+        self.fills = self.hides
+            || self.class
+            || self.later.is_some()
+            || self.each().any(|of| of.filled.is_some() || of.fills)
+            || self.members.iter().any(|member| member.fills)
+            || (self.fields.iter()).any(|(_, field)| field.filled.is_some() || field.fills);
+        self
+    }
+    /// What the things in a list or a record of it are, each kind once.
+    fn each(&self) -> impl Iterator<Item = &Arc<Described>> {
+        self.starts.iter().chain(&self.items).chain(&self.ends)
+    }
+    /// Whether it is a list's, or a record's.
+    pub fn lists(&self) -> bool {
+        self.each().next().is_some()
+    }
+    /// What each thing in a list of so many is, where it says: the ones it starts with, any
+    /// number of one kind, and the ones it ends with. A list with fewer than it needs is told
+    /// of those too.
+    pub fn listed(&self, given: usize) -> Vec<Option<&Arc<Described>>> {
+        let count = given.max(self.starts.len() + self.ends.len());
+        let last = count - self.ends.len();
+        (0..count)
+            .map(|at| match at {
+                at if at < self.starts.len() => self.starts.get(at),
+                at if at >= last => self.ends.get(at - last),
+                _ => self.items.as_ref(),
+            })
+            .collect()
+    }
+    /// Whether an object, or a list, could be one: not where it is read to be something else.
+    pub fn could_be(&self, list: bool) -> bool {
+        use crate::model::Type;
+        if self.hides || self.later.is_some() {
+            return true;
+        }
+        if !self.members.is_empty() {
+            return self.members.iter().any(|member| member.could_be(list));
+        }
+        match list {
+            true if self.class || !self.fields.is_empty() => false,
+            false if !self.starts.is_empty() || !self.ends.is_empty() => false,
+            _ => !matches!(
+                self.ty,
+                Type::Null | Type::Undef | Type::Bool | Type::Num { .. } | Type::Lit { .. }
+            ),
+        }
+    }
+    /// Whether it fills in more than tags.
+    pub fn fills_more(&self) -> bool {
+        self.hides
+            || self.class
+            || self.later.is_some()
+            || self
+                .each()
+                .any(|of| matches!(of.filled, Some(Filled::With(_) | Filled::Unread)) || of.fills_more())
+            || self.members.iter().any(|member| member.fills_more())
+            || self.fields.iter().any(|(_, field)| {
+                matches!(field.filled, Some(Filled::With(_) | Filled::Unread)) || field.fills_more()
+            })
+    }
 }
 
 /// A schema as it is asked of a value that is known whole: more than a proof reads of one.
@@ -1134,6 +1256,18 @@ impl Value {
                 }
                 serde_json::Value::Object(written)
             }
+            // What else the library makes holds what the engine keeps of it, and not what the
+            // library's own does: it is named, and compared with nothing.
+            Value::Obj(obj)
+                if obj.class.is_some_and(|class| names.text(class).starts_with('#'))
+                    && obj
+                        .fields
+                        .iter()
+                        .any(|(name, _)| names.text(*name).starts_with('\u{1}')) =>
+            {
+                let kind = obj.class.map_or("", |class| names.text(class));
+                serde_json::json!({ "$unwritten": kind.trim_start_matches('#') })
+            }
             // A report writes fields by name, so that one value is always written one way.
             Value::Obj(obj) => serde_json::Value::Object(
                 obj.fields
@@ -1184,6 +1318,35 @@ fn library_call(obj: &Obj, names: &Names) -> Option<LibraryCall> {
                 }
                 _ => None,
             }
+        }
+        // A moment at no time is one neither makes from a number.
+        "DateTime" => {
+            let time = field("epochMilliseconds")?;
+            if !matches!(time, Value::Num(time) if time.is_finite()) {
+                return None;
+            }
+            match field("zone") {
+                None => Some((["DateTime", "makeUnsafe"], Some(vec![time]))),
+                Some(zone) => Some((["DateTime", "makeZonedUnsafe"], {
+                    let options = vec![(names.find("timeZone")?, zone)];
+                    let options = Value::Obj(Arc::new(Obj {
+                        class: None,
+                        fields: options,
+                    }));
+                    Some(vec![time, options])
+                })),
+            }
+        }
+        "TimeZone" => Some((["DateTime", "zoneMakeOffset"], Some(vec![field("offset")?]))),
+        // One that is what it holds is made again of that.
+        "Chunk" | "HashMap" | "HashSet" | "Trie" => {
+            let module = match kind {
+                "Chunk" => "Chunk",
+                "HashMap" => "HashMap",
+                "HashSet" => "HashSet",
+                _ => "Trie",
+            };
+            Some(([module, "fromIterable"], Some(vec![field("\u{1}iterate")?])))
         }
         _ => None,
     }

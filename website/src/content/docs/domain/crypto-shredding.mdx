@@ -565,7 +565,7 @@ Erasing a customer is one call. The bank makes it the first step of the [saga th
      const accounts = yield* Account;
      const customers = yield* Customer;
      const claims = yield* UsernameClaim;
-     const dashboards = yield* CustomerDashboard;
+     const opened = yield* OpenedAccounts;
 +    const vault = yield* Domain.Vault;
 ```
 

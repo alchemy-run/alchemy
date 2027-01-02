@@ -848,9 +848,9 @@ fn proved(model: &Model, found: &Proofs) -> BTreeSet<Proved> {
 fn declare(model: &mut Model, of: Sym, name: String, text: &str) -> Option<usize> {
     let source = format!("export const suggested = {text};\n");
     let module = crate::lower::module(
-        &source,
-        "suggested.ts",
+        &crate::lower::parse(source, "suggested.ts").ok()?,
         u32::MAX / crate::lower::FILE,
+        Default::default(),
         &mut model.program.names,
     )
     .ok()?;

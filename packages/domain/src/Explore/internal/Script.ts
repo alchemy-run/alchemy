@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import { STARTS } from "../../Story.ts";
 import type { Asked, Story } from "./ModelSearch.ts";
 import { whole } from "./ModelSearch.ts";
 
@@ -38,9 +39,8 @@ export type Op =
 export const ops = (shown: Story): ReadonlyArray<Op> => {
   const story = whole(shown);
   const made: Array<Op> = [];
-  const timed = new Set(story.map((step) => DateTime.toEpochMillis(step.now))).size > 1;
   const provided = new Map<string, string>();
-  let clock: number | undefined;
+  let clock = STARTS;
   let at = 0;
   while (at < story.length) {
     const head = story[at]!;
@@ -65,7 +65,8 @@ export const ops = (shown: Story): ReadonlyArray<Op> => {
           value: context.value,
         });
       }
-      if (timed && clock !== now) {
+      // What a handler does may turn on the time, whatever it records of it.
+      if (clock !== now) {
         made.push({ _tag: "Clock", at: head.now });
         clock = now;
       }

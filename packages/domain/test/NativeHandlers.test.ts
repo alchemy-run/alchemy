@@ -4,6 +4,9 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Coupons, CouponsApi } from "./fixtures/Coupon.model.ts";
+import { Counters, CountersApi, Watched, WatchedApi } from "./fixtures/Numbered.model.ts";
+import { Postmarks, PostmarksApi } from "./fixtures/Postmark.model.ts";
 
 // What the engine says of a model rests on its reading the model's code as JavaScript runs
 // it. Here every fixture model is searched, the calls of each `decide` and each rule the
@@ -98,3 +101,84 @@ it("a call the code makes something else of is said", () => {
     expect(held.left).toHaveLength(1);
   });
 });
+
+it.effect(
+  "a time an event keeps is the same time to the engine and to the code, in UTC and in a zone",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Postmarks, {
+        source: new URL("Postmark.model.ts", dir),
+        apis: [PostmarksApi],
+        proofs: false,
+        samples: 6,
+      });
+      const held = Verify.handlers(Postmarks, (report.samples ?? []) as never);
+      expect(held.differs).toEqual([]);
+      expect(held.left).toEqual([]);
+      expect(held.same).toBeGreaterThan(0);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "evolve is told the number of each event and its stream, and a view's envelope is not misread",
+  () =>
+    Effect.gen(function* () {
+      const source = new URL("Numbered.model.ts", dir);
+      const report = yield* Native.check(Counters, {
+        source,
+        apis: [CountersApi],
+        proofs: false,
+        samples: 6,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]))).toEqual({
+        First: "reached",
+        Named: "reached",
+        "Counter.TheLastIsHowMany": "checked",
+        "Counter.NeverTwo": "broken",
+      });
+      const held = Verify.handlers(Counters, (report.samples ?? []) as never);
+      expect(held.differs).toEqual([]);
+      // The number is not one the engine gives a view: it says so, and proves nothing of it.
+      const watched = yield* Native.check(Watched, { source, apis: [WatchedApi] });
+      const rule = watched.rules.find((one) => one.name === "NeverNumbered");
+      expect(rule?.standing).not.toBe("proved");
+      expect(JSON.stringify(watched.unread)).toContain(".seq of what a handler is given");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "an input held to a pattern, or to another check the engine makes no value of, is sent",
+  () =>
+    Effect.gen(function* () {
+      // Sent to the real model too, whose schemas refuse what they do not allow.
+      const report = yield* Verify.report(Coupons, {
+        source: new URL("Coupon.model.ts", dir),
+        apis: [CouponsApi],
+        proofs: false,
+        depth: 3,
+        real: {},
+      });
+      expect(report.undone).toEqual([]);
+      expect(Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]))).toEqual({
+        "Coupons.TwoAreIssued": "reached",
+        "Coupon.IsWorthDozens": "checked",
+        "Coupon.UsedOnce": "broken",
+      });
+      const broken = report.rules.find((rule) => rule.name === "Coupon.UsedOnce");
+      expect(broken?.trace?.join(" ")).toMatch(/"code":"C-[0-9]{4}"/);
+      // Nor does a proof have the search send what a schema refuses: `worth: 1` is no dozen.
+      const proved = yield* Native.check(Coupons, {
+        source: new URL("Coupon.model.ts", dir),
+        apis: [CouponsApi],
+        exact: true,
+        limit: 500,
+      });
+      expect(proved.rules.find((rule) => rule.name === "Coupon.IsWorthDozens")?.standing).toBe(
+        "checked",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);

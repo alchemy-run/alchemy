@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
  * engine reads the code from the model's file itself, runs it, and gives one
  * report back. Nothing passes between the two while it runs.
  */
+import { valuesOf as valuesOfSchema } from "@alchemy.run/symbolic/Sample";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -902,6 +903,9 @@ const typeOf = (ast: unknown): Type => {
   }
 };
 
+/** How many values are tried of a schema the engine makes none of: as many as it tries ids. */
+const MADE = 2;
+
 /** What a schema says of its values, whole: what the engine makes the values to try from. */
 type Shape = { readonly k: string; readonly [key: string]: unknown };
 
@@ -942,6 +946,13 @@ const shapeOf = (ast: unknown): Shape => {
       )
       .findLast((given) => given !== undefined);
   const given = examples !== undefined && examples.length > 0 ? { examples } : {};
+  /** The same shape with values to try, where its checks are ones the engine makes none of. */
+  const filled = (shape: Shape): Shape => {
+    if ("examples" in shape || !("patterns" in shape || "opaque" in shape)) return shape;
+    // Two commands of one id are sent the same ones, and so name one instance.
+    const made = valuesOfSchema(ast as SchemaAST.AST).slice(0, MADE);
+    return made.length === 0 ? shape : { ...shape, examples: made };
+  };
   switch (node?._tag) {
     case "String": {
       let shape: Shape = { k: "string", ...given };
@@ -954,7 +965,7 @@ const shapeOf = (ast: unknown): Shape => {
         else if (id === "effect/schema/isPattern") patterns.push(String(held.source));
         else shape = { ...shape, opaque: true };
       }
-      return patterns.length > 0 ? { ...shape, patterns } : shape;
+      return filled(patterns.length > 0 ? { ...shape, patterns } : shape);
     }
     case "Number": {
       const type = typeOf(ast);
@@ -971,14 +982,14 @@ const shapeOf = (ast: unknown): Shape => {
         (check) => !known.has(check.annotations?.representation?.id ?? ""),
       );
       const { t: _, ...bounds } = type as { readonly t: string };
-      return { k: "number", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
+      return filled({ k: "number", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) });
     }
     case "BigInt": {
       const { t: _, ...bounds } = typeOf(ast) as { readonly t: string };
       const opaque = (node.checks ?? []).some(
         (check) => !(check.annotations?.representation?.id ?? "").endsWith("BigInt"),
       );
-      return { k: "bigint", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
+      return filled({ k: "bigint", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) });
     }
     case "Boolean":
       return { k: "boolean" };
@@ -1375,6 +1386,10 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
   return {
     source: typeof options.source === "string" ? options.source : fileURLToPath(options.source),
     model: definitions.modelName,
+    // A package the model imports is found as the program running it finds it.
+    ...(process.versions.bun === undefined
+      ? {}
+      : { conditions: ["bun", "node", "import", "module-sync", "default"] }),
     depth: options.depth === "any" ? ANY : (options.depth ?? (derive ? ANY : 2)),
     ...(derive ? { derive: true } : {}),
     ...(derive && options.depth === undefined ? { open: true } : {}),

@@ -1959,7 +1959,8 @@ export const makeUnsafe = (
           return {
             _tag: "Native",
             name: `${value.name}.make`,
-            call: ([made = Value.undef]) => Effect.as(refuses([[made, ast]]), made),
+            call: ([given = Value.undef], at: Site) =>
+              filled(given, ast, at).pipe(Effect.tap((made) => refuses([[made, ast]]))),
           };
         }
         return (
@@ -2675,33 +2676,231 @@ export const makeUnsafe = (
       return yield* new Value.Rejected({ rejection: error, defect: true });
     });
 
+  /** Whether a schema is a class's: `make` makes an instance of the fields it is given. */
+  const isClass = (ast: SchemaAST.AST): boolean =>
+    (ast.annotations as Readonly<Record<string, unknown>> | undefined)?.["~constructor"] !==
+    undefined;
+
+  /**
+   * Whether a schema's `make` gives something that is left out, in any part of a value of it.
+   * With `held`, of a value the schema let through: only what may be left out of one is.
+   */
+  const fills = (
+    ast: SchemaAST.AST,
+    held = false,
+    seen: Set<SchemaAST.AST> = new Set(),
+  ): boolean => {
+    if (seen.has(ast)) return false;
+    seen.add(ast);
+    const gives = (part: SchemaAST.AST) =>
+      (part.context?.constructorDefault !== undefined && (!held || part.context.isOptional)) ||
+      fills(part, held, seen);
+    switch (ast._tag) {
+      case "Objects":
+        return [...ast.propertySignatures, ...ast.indexSignatures].some(({ type }) => gives(type));
+      case "Arrays":
+        return [...ast.elements, ...ast.rest].some(gives);
+      case "Union":
+        return ast.types.some((member) => fills(member, held, seen));
+      case "Suspend":
+        return fills(ast.thunk(), held, seen);
+      default:
+        return !held && isClass(ast);
+    }
+  };
+
+  /** A part of what `make` is given: what it holds, or what its schema gives where it is left out. */
+  const part: (
+    given: V | undefined,
+    ast: SchemaAST.AST,
+    key: string,
+    site: Site,
+  ) => Eval<V | undefined> = Effect.fnUntraced(function* (
+    given: V | undefined,
+    ast: SchemaAST.AST,
+    key: string,
+    site: Site,
+  ) {
+    const fallback = ast.context?.constructorDefault;
+    // What nothing is given to is what it was: a field an input holds is not looked at.
+    if (fallback === undefined && !fills(ast)) return given;
+    // Nor is one that is all there by a schema that says the same, tags and all.
+    if (
+      fallback === undefined &&
+      given?._tag === "Pending" &&
+      Symbolic.alike(given.ast as SchemaAST.AST, ast) &&
+      !fills(ast, true)
+    )
+      return given;
+    // One the input leaves out is left out here too, which is not to hold `undefined`.
+    const held = given?._tag === "Pending" ? Symbolic.resolve(given, current.run) : given;
+    if (fallback === undefined) return held && (yield* filled(held, ast, site));
+    if (held !== undefined && held._tag !== "Undef") return yield* filled(held, ast, site);
+    // One that is there already is what it is. Any other is worked out each time: a clock's.
+    const value =
+      Exit.isExit(fallback) && Exit.isSuccess(fallback)
+        ? Known.known(fallback.value, key)
+        : undefined;
+    return value === undefined
+      ? yield* fail(site, `leaves out ${key}, which its schema works out each time it is made`)
+      : yield* filled(value, ast, site);
+  });
+
+  /** The kinds of value a schema is of, each by itself. */
+  const kindsOf = (ast: SchemaAST.AST): ReadonlyArray<SchemaAST.AST> =>
+    ast._tag === "Union"
+      ? ast.types.flatMap(kindsOf)
+      : ast._tag === "Suspend"
+        ? kindsOf(ast.thunk())
+        : [ast];
+
+  /** What `make` leaves of what it is given: each part left out has what its schema gives it. */
+  const filled: (given: V, ast: SchemaAST.AST, site: Site) => Eval<V> = Effect.fnUntraced(
+    function* (given: V, ast: SchemaAST.AST, site: Site) {
+      if (!fills(ast)) return given;
+      const kinds = kindsOf(ast);
+      if (
+        (given._tag === "Opaque" || given._tag === "Applied") &&
+        kinds.some((kind) => !isClass(kind) && fills(kind))
+      )
+        return yield* fail(site, "makes something of a value the prover cannot see into");
+      const listed = given._tag === "Arr" || given._tag === "List";
+      // An instance of a class is made already, and what is no object and no list has no parts.
+      if (!listed && (given._tag !== "Obj" || given.brand !== undefined)) return given;
+      // One of several kinds: the one its literals say it is, each chosen where an input holds it.
+      const held = kinds.length > 1 ? Symbolic.settle(given, current.run) : given;
+      const could = kinds.filter((kind) =>
+        listed
+          ? kind._tag === "Arrays"
+          : isClass(kind) ||
+            (kind._tag === "Objects" &&
+              kind.propertySignatures.every(({ name, type }) => {
+                const told = (held as V & { readonly _tag: "Obj" }).fields[String(name)];
+                return (
+                  told === undefined ||
+                  told._tag === "Undef" ||
+                  type._tag !== "Literal" ||
+                  Symbolic.fits(told, type, current.run) !== "false"
+                );
+              })),
+      );
+      const [kind] = could;
+      // What is of none of them is refused, as it is.
+      if (kind === undefined) return given;
+      if (could.length > 1)
+        return yield* fail(
+          site,
+          "makes a value that could be more than one of what its schema is of",
+        );
+      if (kind._tag === "Arrays") {
+        // A list an input holds of the same items has only that left out which may be.
+        if (
+          given._tag === "List" &&
+          kind.elements.length === 0 &&
+          Symbolic.alike((given.ast as SchemaAST.Arrays).rest[0]!, kind.rest[0]!) &&
+          !fills(kind, true)
+        )
+          return given;
+        if (given._tag !== "Arr")
+          return yield* fail(site, "makes something of a list whose items are not known");
+        return { _tag: "Arr", items: yield* filledItems(given.items, kind, site) };
+      }
+      if (kind._tag !== "Objects")
+        return yield* fail(site, "makes an instance of a class of the fields it is given");
+      return Value.obj(
+        yield* filledFields((given as V & { readonly _tag: "Obj" }).fields, kind, site),
+      );
+    },
+  );
+
+  /** The items of a list, each left out as its own schema gives it. */
+  const filledItems: (
+    given: ReadonlyArray<V>,
+    ast: SchemaAST.Arrays,
+    site: Site,
+  ) => Eval<ReadonlyArray<V>> = Effect.fnUntraced(function* (
+    given: ReadonlyArray<V>,
+    ast: SchemaAST.Arrays,
+    site: Site,
+  ) {
+    const items: Array<V> = [];
+    for (const [at, of] of Symbolic.itemsOf(ast, given.length).entries()) {
+      const item = of === undefined ? given[at] : yield* part(given[at], of, `item ${at}`, site);
+      items.push(...(item === undefined ? [] : [item]));
+    }
+    return items;
+  });
+
+  /** The fields something is made of, each left out as its own schema gives it. */
+  const filledFields: (
+    given: Readonly<Record<string, V>>,
+    schema: {
+      readonly propertySignatures: ReadonlyArray<{
+        readonly name: PropertyKey;
+        readonly type: SchemaAST.AST;
+      }>;
+      readonly indexSignatures?: ReadonlyArray<SchemaAST.IndexSignature>;
+    },
+    site: Site,
+  ) => Eval<Record<string, V>> = Effect.fnUntraced(function* (
+    given: Readonly<Record<string, V>>,
+    { propertySignatures, indexSignatures = [] },
+    site: Site,
+  ) {
+    const fields: Record<string, V> = { ...given };
+    for (const { name, type } of propertySignatures) {
+      const key = String(name);
+      const made = yield* part(given[key], type, key, site);
+      if (made !== undefined) fields[key] = made;
+    }
+    const named = new Set(propertySignatures.map(({ name }) => String(name)));
+    for (const { parameter, type } of indexSignatures) {
+      if (parameter._tag !== "String")
+        return yield* fail(site, "makes a record whose keys are of a kind");
+      for (const key of Object.keys(given))
+        if (!named.has(key)) fields[key] = (yield* part(fields[key], type, key, site))!;
+    }
+    return fields;
+  });
+
   /** An instance of a class of `effect/Data` or `effect/Schema`: its fields, and its tag. */
-  const constructData = (
+  const constructData: (
     cls: V & { readonly _tag: "Host" },
     args: ReadonlyArray<V>,
     site: Site,
-  ): Eval<V> => {
+  ) => Eval<V> = Effect.fnUntraced(function* (
+    cls: V & { readonly _tag: "Host" },
+    args: ReadonlyArray<V>,
+    site: Site,
+  ) {
     const [input] = args;
     if (input !== undefined && input._tag !== "Obj" && input._tag !== "Undef")
-      return fail(site, `constructs ${cls.name} from a value the prover cannot see into`);
-    const fields: Record<string, V> = { ...(input?._tag === "Obj" ? input.fields : {}) };
+      return yield* fail(site, `constructs ${cls.name} from a value the prover cannot see into`);
+    let fields: Record<string, V> = { ...(input?._tag === "Obj" ? input.fields : {}) };
     const checked: Array<readonly [V | undefined, SchemaAST.AST]> = [];
     const declared = (cls.value as { readonly fields?: unknown }).fields;
     if (Symbolic.typeOf(cls.value) !== undefined && typeof declared === "object" && declared) {
       // A schema's class refuses fields its schema does not allow, and knows its own tag.
-      for (const [key, schema] of Object.entries(declared)) {
-        // Every field a schema's class declares is a schema.
-        const ast = Symbolic.typeOf(schema)!;
+      // Every field a schema's class declares is a schema.
+      const schemas = Object.entries(declared).map(
+        ([key, schema]) => [key, Symbolic.typeOf(schema)!] as const,
+      );
+      for (const [key, ast] of schemas)
         if (key === "_tag" && ast._tag === "Literal" && typeof ast.literal === "string")
           fields._tag = Value.str(ast.literal);
-        checked.push([fields[key], ast]);
-      }
+      fields = yield* filledFields(
+        fields,
+        { propertySignatures: schemas.map(([name, type]) => ({ name, type })) },
+        site,
+      );
+      for (const [key, ast] of schemas) checked.push([fields[key], ast]);
     } else {
       const tag = tagOfClass(cls.value);
       if (tag !== undefined) fields._tag = Value.str(tag);
     }
-    return Effect.as(refuses(checked), Value.obj(fields, dataBrand(cls.value)));
-  };
+    yield* refuses(checked);
+    return Value.obj(fields, dataBrand(cls.value));
+  });
 
   const construct: (cls: V, args: ReadonlyArray<V>, site: Site) => Eval<V> = Effect.fnUntraced(
     function* (cls: V, args: ReadonlyArray<V>, site: Site) {
@@ -2734,15 +2933,16 @@ export const makeUnsafe = (
           site,
           `constructs ${declared.tag} from a value the prover cannot see into`,
         );
-      const fields: Record<string, V> = {
-        ...(input?._tag === "Obj" ? input.fields : {}),
-        _tag: Value.str(declared.tag),
-      };
-      const checked: Array<readonly [V | undefined, SchemaAST.AST]> = [];
       // Every field a declared class has is a schema.
-      for (const [key, schema] of Object.entries(declared.fields))
-        checked.push([fields[key], Symbolic.typeOf(schema)!]);
-      yield* refuses(checked);
+      const schemas = Object.entries(declared.fields).map(
+        ([key, schema]) => [key, Symbolic.typeOf(schema)!] as const,
+      );
+      const fields = yield* filledFields(
+        { ...(input?._tag === "Obj" ? input.fields : {}), _tag: Value.str(declared.tag) },
+        { propertySignatures: schemas.map(([name, type]) => ({ name, type })) },
+        site,
+      );
+      yield* refuses(schemas.map(([key, ast]) => [fields[key], ast] as const));
       const brand: Brand = {
         kind: declared.kind,
         cls: cls.value,
