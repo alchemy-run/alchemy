@@ -1,6 +1,6 @@
-import type { Pipeline } from "cloudflare:pipelines";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type { Pipeline } from "../Workers/internal/Globals.ts";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
 import { isLegacyPipeline, type LegacyPipeline } from "./LegacyPipeline.ts";
 import type { Stream } from "./Stream.ts";

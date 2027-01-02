@@ -1,5 +1,3 @@
-/// <reference types="@cloudflare/workers-types" />
-
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import {
   AiError,
@@ -17,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import type { Ai, AiModels } from "../Workers/internal/Globals.ts";
 
 /**
  * The slice of an AI client the LanguageModel adapter needs: the raw Workers

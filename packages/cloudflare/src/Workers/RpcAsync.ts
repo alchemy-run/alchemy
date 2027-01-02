@@ -1,6 +1,7 @@
 import type { Rpc } from "alchemy/Rpc";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
+import type { Service } from "./internal/Globals.ts";
 import { isRpcErrorEnvelope, isRpcStreamEnvelope } from "./Rpc.ts";
 
 export type RpcAsync<Shape> = {

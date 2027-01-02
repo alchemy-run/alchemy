@@ -1,7 +1,6 @@
 import type { DurableObjectExport } from "alchemy/Workers/DurableObject";
 import { makeDurableObjectBridge as makeWorkerdBridge } from "alchemy/Workers/Workerd/DurableObjectBridge";
 import { takeRpcTraceContext } from "alchemy/Workers/Workerd/RpcTraceContext";
-import type { DurableObject as DurableObjectClass } from "cloudflare:workers";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import {
@@ -9,6 +8,7 @@ import {
   fromDurableObjectState,
   type NativeDurableObjectState,
 } from "./DurableObjectState.ts";
+import type { WorkersModule } from "./internal/Globals.ts";
 import { getWorkerExport } from "./WorkerBridge.ts";
 
 /**
@@ -16,7 +16,7 @@ import { getWorkerExport } from "./WorkerBridge.ts";
  * the Effect runtime, encoding success/fail/stream results as RPC envelopes.
  */
 export const makeDurableObjectBridge = (
-  DurableObject: typeof DurableObjectClass,
+  DurableObject: WorkersModule["DurableObject"],
   options: {
     entrypoint: Effect.Effect<Record<string, any>>;
     stack: { name: string; stage: string };
