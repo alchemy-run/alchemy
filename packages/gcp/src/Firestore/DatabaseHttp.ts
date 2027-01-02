@@ -94,11 +94,6 @@ export const makeFirestoreDatabaseHelpers = Effect.gen(function* () {
       query: (structuredQuery) =>
         documentsRoot.pipe(
           Effect.flatMap((parent) => runQuery({ structuredQuery, parent })),
-          // The REST endpoint streams a JSON array of RunQueryResponse
-          // messages; the generated output type models a single message.
-          Effect.map((response): ReadonlyArray<firestore.RunQueryResponse> =>
-            Array.isArray(response) ? response : [response],
-          ),
           Effect.map((responses) =>
             responses.flatMap((r) => (r.document === undefined ? [] : [snapshot(r.document)])),
           ),
