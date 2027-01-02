@@ -14,12 +14,14 @@ import * as Provider from "alchemy/Provider";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { PostgresFn } from "./fixtures/async-postgres-fn.ts";
 import PostgresApi, { Db, Site } from "./fixtures/postgres-api.ts";
 import { railwayApi } from "./limit.ts";
@@ -32,6 +34,7 @@ import {
   writeLegacyRow,
 } from "./redactedState.ts";
 import { suitePartition } from "./suiteProject.ts";
+import { volumeDeployments } from "./volumeDeployments.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
 const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
@@ -113,6 +116,13 @@ const readVolumeInstance = Query.fn((id: string) => {
     deletedAt: volume.deletedAt,
   };
 });
+
+const readVolumeInstances = (environmentId: string, projectId: string) =>
+  Query.items(
+    RailwayApi.environment({ id: environmentId, projectId })
+      .volumeInstances({ first: 10 })
+      .pipe(Query.map((volume) => ({ id: volume.id, serviceId: volume.serviceId }))),
+  ).pipe(Stream.runCollect);
 
 const renameForeignVolume = Query.fn((volumeId: string, name: string) => ({
   id: RailwayApi.volumeUpdate({ volumeId, input: { name } }).id,
@@ -239,6 +249,11 @@ test.provider(
         created.db,
       );
 
+      // Railway deploys the service itself when it gets the volume. A second
+      // deployment would stop the database while it initializes the disk.
+      const deployments = yield* volumeDeployments(created.db);
+      expect(deployments.map((deployment) => deployment.status)).toEqual(["SUCCESS"]);
+
       expect(created.db.serviceId).toEqual(expect.any(String));
       expect(created.db.serviceId.length).toBeGreaterThan(0);
       expect(created.db.projectId).toEqual(created.project.projectId);
@@ -360,6 +375,85 @@ test.provider(
       "provider:railway:project",
       "provider:railway:projectenvironment",
       "provider:railway:service",
+      "live",
+    ],
+    timeout: 300_000,
+  },
+);
+
+test.provider(
+  "a deploy after an interrupted one lets postgres finish its first deployment",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { environment } = yield* stack.deploy(suitePartition);
+      const { environmentId, projectId } = environment;
+      expect(yield* readVolumeInstances(environmentId, projectId)).toEqual([]);
+
+      const program = (image: string) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          return yield* Railway.Postgres("Db", { project, environment, image });
+        });
+
+      // Stop the first deploy once Railway is deploying the service on its new volume.
+      const interrupted = yield* Effect.forkChild(
+        stack.deploy(program("ghcr.io/railwayapp-templates/postgres-ssl:16.15")),
+      );
+      const volume = yield* readVolumeInstances(environmentId, projectId).pipe(
+        Effect.map((volumes) => volumes.find(({ serviceId }) => serviceId !== null)),
+        Effect.repeat({
+          until: (found) => found !== undefined,
+          schedule: Schedule.spaced("1 second"),
+          times: 60,
+        }),
+      );
+      assert(volume?.serviceId != null);
+      const deployments = volumeDeployments({
+        projectId,
+        environmentId,
+        serviceId: volume.serviceId,
+        volumeInstanceId: volume.id,
+      });
+      const [first] = yield* deployments.pipe(
+        Effect.repeat({
+          until: (found) => found.length > 0,
+          schedule: Schedule.spaced("1 second"),
+          times: 60,
+        }),
+      );
+      yield* Fiber.interrupt(interrupted);
+      assert(first !== undefined);
+      expect(first.status).not.toEqual("SUCCESS");
+
+      // The new image needs a deployment of its own, which must wait for the first.
+      const firstStatuses = new Set<string>();
+      const watching = yield* deployments.pipe(
+        Effect.map((found) => {
+          const status = found.find(({ id }) => id === first.id)?.status;
+          if (status !== undefined) firstStatuses.add(status);
+        }),
+        Effect.repeat(Schedule.spaced("1 second")),
+        Effect.forkChild,
+      );
+      const db = yield* stack.deploy(program("ghcr.io/railwayapp-templates/postgres-ssl:16.16"));
+      yield* Fiber.interrupt(watching);
+      expect(db.serviceId).toEqual(volume.serviceId);
+      expect(db.volumeInstanceId).toEqual(volume.id);
+      expect([...firstStatuses]).toContain("SUCCESS");
+      expect((yield* deployments).map(({ status }) => status)).toEqual(["SUCCESS", "REMOVED"]);
+      expect(firstOk(yield* selectOne(db.publicConnectionUri))).toEqual(1);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilServiceGone(db.serviceId)).toEqual("gone");
+      expect(yield* waitUntilVolumeGone(db.volumeInstanceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:postgres",
+      "provider:railway:projectenvironment",
       "live",
     ],
     timeout: 300_000,
