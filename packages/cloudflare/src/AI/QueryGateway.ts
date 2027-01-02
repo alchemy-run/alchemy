@@ -1,11 +1,10 @@
-/// <reference types="@cloudflare/workers-types" />
-
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type { LanguageModel } from "effect/ai/LanguageModel";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type { Ai, AiGateway, AiGatewayLog } from "../Workers/internal/Globals.ts";
 import type { Gateway as GatewayResource } from "./Gateway.ts";
 import { type LanguageModelOptions } from "./LanguageModel.ts";
 

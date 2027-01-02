@@ -1,11 +1,14 @@
-/// <reference types="@cloudflare/workers-types" />
-
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { taggedFunction } from "alchemy/Util/effect";
 import type * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
+import type {
+  DispatchNamespace,
+  DynamicDispatchOptions,
+  Fetcher,
+} from "../Workers/internal/Globals.ts";
 import type { Worker } from "../Workers/Worker.ts";
 import type { DispatchNamespace as DispatchNamespaceResource } from "./DispatchNamespace.ts";
 

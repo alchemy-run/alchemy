@@ -1,11 +1,5 @@
-/// <reference types="@cloudflare/workers-types" />
-
 import type { Output } from "alchemy/Output";
-// Aliased so the ambient Cloudflare `Rpc` namespace (from
-// @cloudflare/workers-types, referenced above) stays reachable for
-// `Rpc.DurableObjectBranded`.
-import type { Rpc as AlchemyRpc } from "alchemy/Rpc";
-import type { Pipeline } from "cloudflare:pipelines";
+import type { Rpc } from "alchemy/Rpc";
 import type * as Effect from "effect/Effect";
 import type { Redacted } from "effect/Redacted";
 import type * as Stream from "effect/Stream";
@@ -45,6 +39,35 @@ import type {
   FederatedCredentialBinding,
   FederatedCredentialClient,
 } from "./FederatedCredential.ts";
+import type {
+  Ai,
+  AiSearchInstance,
+  AiSearchNamespace,
+  AnalyticsEngineDataset,
+  Artifacts,
+  BrowserRun,
+  D1Database,
+  DispatchNamespace,
+  DurableObjectBranded,
+  DurableObjectNamespace,
+  Fetcher,
+  Flagship,
+  Hyperdrive,
+  ImagesBinding,
+  KVNamespace,
+  MediaBinding,
+  Pipeline,
+  Queue,
+  R2Bucket,
+  RateLimit,
+  SecretsStoreSecret,
+  SendEmail,
+  Service,
+  StreamBinding,
+  WorkerLoader,
+  WorkerVersionMetadata,
+  Workflow,
+} from "./internal/Globals.ts";
 import type { RateLimitBinding } from "./RateLimitBinding.ts";
 import type { RpcErrorEnvelope, RpcStreamEnvelope } from "./Rpc.ts";
 import type { SecretKeyBinding } from "./SecretKeyBinding.ts";
@@ -87,7 +110,7 @@ type GetResourceBindingType<T> =
         // the runtime binding is the class's namespace. Must be tested BEFORE the
         // generic Effect unwrap: a Container declaration is itself an Effect.
         T extends Container.Decl<any, any, any, any, infer DOShape>
-        ? DurableObjectNamespace<DOShape & Rpc.DurableObjectBranded>
+        ? DurableObjectNamespace<DOShape & DurableObjectBranded>
         : // A Worker-only binding lifted by `.pipe(Alchemy.remote())` — the brand
           // carries the underlying binding value type; recurse on it. Must also
           // be tested BEFORE the generic Effect unwrap (its Effect `A` is the
@@ -108,7 +131,7 @@ type GetResourceBindingType<T> =
                 ? Flagship
                 : T extends Assets
                   ? Service
-                  : T extends AlchemyRpc<infer Shape extends object>
+                  : T extends Rpc<infer Shape extends object>
                     ? RpcWireShape<Shape> & Service
                     : T extends D1.Database
                       ? D1Database

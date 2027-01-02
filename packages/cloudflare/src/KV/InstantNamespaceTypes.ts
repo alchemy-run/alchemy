@@ -1,6 +1,7 @@
 import type * as runtime from "@cloudflare/workers-types";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
+import type { KVNamespaceListResult, KVNamespacePutOptions } from "../Workers/internal/Globals.ts";
 import type { NamespaceError } from "./NamespaceTypes.ts";
 import type { ReadNamespaceClient } from "./ReadNamespace.ts";
 import type { WriteNamespaceClient } from "./WriteNamespace.ts";
@@ -25,7 +26,7 @@ export interface ReadInstantNamespaceClient<Key extends string = string> extends
   /** Returns all matching keys without pagination. */
   list(
     options?: InstantNamespaceListOptions,
-  ): Effect.Effect<KVNamespaceListResult<unknown, Key>, NamespaceError, RuntimeContext>;
+  ): Effect.Effect<KVNamespaceListResult<Key>, NamespaceError, RuntimeContext>;
 }
 
 /** KV Instant write client; metadata cannot be attached to values. */

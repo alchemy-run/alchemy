@@ -1,10 +1,10 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { makeBatchedSink } from "alchemy/Util/BatchedSink";
-import type { PipelineRecord } from "cloudflare:pipelines";
 import type { NonEmptyReadonlyArray } from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
+import type { PipelineRecord } from "../Workers/internal/Globals.ts";
 import type { Stream } from "./Stream.ts";
 import { recordSize } from "./StreamCodec.ts";
 import { StreamSink, type StreamSinkClient } from "./StreamSink.ts";

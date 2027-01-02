@@ -1,5 +1,3 @@
-/// <reference types="@cloudflare/workers-types" />
-
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type { LanguageModel } from "effect/ai/LanguageModel";
 import * as Data from "effect/Data";
@@ -8,6 +6,13 @@ import type * as Layer from "effect/Layer";
 import type { LanguageModelOptions } from "../AI/LanguageModel.ts";
 import type { AIBinding } from "./AIBinding.ts";
 import * as Binding from "./Binding.ts";
+import type {
+  Ai,
+  AiModels,
+  AiModelsSearchObject,
+  AiModelsSearchParams,
+  AiOptions,
+} from "./internal/Globals.ts";
 
 const TypeId = "Cloudflare.Workers.AI" as const;
 type TypeId = typeof TypeId;

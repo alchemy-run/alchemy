@@ -1,8 +1,8 @@
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import type { Pipeline, PipelineRecord } from "cloudflare:pipelines";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
+import type { Pipeline, PipelineRecord } from "../Workers/internal/Globals.ts";
 import type { LegacyPipeline } from "./LegacyPipeline.ts";
 import type { Stream, StreamRecord } from "./Stream.ts";
 

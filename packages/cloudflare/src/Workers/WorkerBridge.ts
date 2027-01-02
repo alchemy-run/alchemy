@@ -10,10 +10,10 @@ import {
   makeWorkerBridge as makeWorkerdWorkerBridge,
   workerdBuildOptions,
 } from "alchemy/Workers/Workerd/WorkerBridge";
-import type { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { CloudflareEnvironment } from "../CloudflareEnvironmentService.ts";
+import type { WorkersModule } from "./internal/Globals.ts";
 import {
   ExportedHandlerMethods,
   WorkerExecutionContext,
@@ -47,7 +47,7 @@ const buildOptions: SharedBuildOptions = {
  * Makes the WorkerEntrypoint class and bridges to Effect fetch and RPC calls.
  */
 export const makeWorkerBridge = (
-  Base: typeof WorkerEntrypoint | typeof DurableObject,
+  Base: WorkersModule["WorkerEntrypoint"] | WorkersModule["DurableObject"],
   {
     stack,
     entrypoint,
@@ -79,7 +79,7 @@ export const makeWorkerBridge = (
  * scope, telemetry, `WorkerExecutionContext` with this call's `ctx.props`).
  */
 export const makeEntrypointBridge = (
-  Base: typeof WorkerEntrypoint,
+  Base: WorkersModule["WorkerEntrypoint"],
   { stack, entrypoint }: { stack: { name: string; stage: string }; entrypoint: any },
 ) =>
   makeWorkerdEntrypointBridge<WorkerRuntimeContext>(Base, {

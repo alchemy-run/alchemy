@@ -2,6 +2,7 @@ import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Globals from "../Workers/internal/Globals.ts";
 import type * as Artifacts from "./Namespace.ts";
 
 /**
@@ -78,7 +79,7 @@ export const ReadWriteNamespace = Binding.Service<ReadWriteNamespace>(
  * Error codes the Artifacts binding attaches to a thrown error as `.code`.
  * See the {@link https://developers.cloudflare.com/artifacts/api/errors/ | Artifacts errors reference}.
  */
-export type ArtifactsErrorCode = globalThis.ArtifactsErrorCode;
+export type ArtifactsErrorCode = Globals.ArtifactsErrorCode;
 
 /**
  * Failure of an Artifacts binding call. `code` and `numericCode` carry the
@@ -154,22 +155,22 @@ export type ReadFileOptions = {
  * directory, `blob` a regular file, `symlink` a symbolic link, `gitlink` a
  * submodule reference, and `exec` an executable file.
  */
-export type TreeEntryType = ArtifactsTreeEntryType;
+export type TreeEntryType = Globals.ArtifactsTreeEntryType;
 
 /** An immediate child of a Git tree, as returned by `readTree`. */
-export type TreeEntry = ArtifactsTreeEntry;
+export type TreeEntry = Globals.ArtifactsTreeEntry;
 
 /** An author or committer identity on a commit. */
-export type CommitIdentity = ArtifactsCommitMetadata["author"];
+export type CommitIdentity = Globals.ArtifactsCommitMetadata["author"];
 
 /** Decoded commit metadata, as returned by `log` and `readCommit`. */
-export type CommitMetadata = ArtifactsCommitMetadata;
+export type CommitMetadata = Globals.ArtifactsCommitMetadata;
 
 /**
  * The runtime repo capability returned by the binding's `get(name)`: an RPC
  * stub whose metadata comes from `info()` rather than from properties.
  */
-export type RepoHandle = ArtifactsRepo;
+export type RepoHandle = Globals.ArtifactsRepo;
 
 /**
  * Read surface of a single Artifacts repo: metadata, token listing, commit
@@ -180,9 +181,9 @@ export interface ReadRepoClient {
   /** Underlying Cloudflare runtime handle. */
   raw: RepoHandle;
   /** Current repo metadata. Each call performs a fresh lookup. */
-  info(): Effect.Effect<ArtifactsRepoInfo, ArtifactsError, RuntimeContext>;
+  info(): Effect.Effect<Globals.ArtifactsRepoInfo, ArtifactsError, RuntimeContext>;
   /** Token metadata for this repo (no plaintext). */
-  listTokens(): Effect.Effect<ArtifactsTokenListResult, ArtifactsError, RuntimeContext>;
+  listTokens(): Effect.Effect<Globals.ArtifactsTokenListResult, ArtifactsError, RuntimeContext>;
   /**
    * Commits along the first-parent chain from `ref`, newest first. Empty when
    * the ref cannot be resolved.
@@ -214,12 +215,12 @@ export interface WriteRepoClient {
   createToken(
     scope?: Scope,
     ttl?: number,
-  ): Effect.Effect<ArtifactsCreateTokenResult, ArtifactsError, RuntimeContext>;
+  ): Effect.Effect<Globals.ArtifactsCreateTokenResult, ArtifactsError, RuntimeContext>;
   revokeToken(tokenOrId: string): Effect.Effect<boolean, ArtifactsError, RuntimeContext>;
   fork(
     name: string,
     opts?: ForkOptions,
-  ): Effect.Effect<ArtifactsCreateRepoResult, ArtifactsError, RuntimeContext>;
+  ): Effect.Effect<Globals.ArtifactsCreateRepoResult, ArtifactsError, RuntimeContext>;
 }
 
 /**
@@ -233,7 +234,7 @@ export interface RepoClient extends ReadRepoClient, WriteRepoClient {}
  */
 export interface ReadNamespaceClient {
   /** Effect resolving to the raw Cloudflare runtime binding. */
-  raw: Effect.Effect<Artifacts, never, RuntimeContext>;
+  raw: Effect.Effect<Globals.Artifacts, never, RuntimeContext>;
   /**
    * Look up an existing repo by name. Fails with an `ArtifactsError` whose
    * `code` is `NOT_FOUND` when the repo does not exist, or
@@ -241,7 +242,9 @@ export interface ReadNamespaceClient {
    * is not ready yet.
    */
   get(name: string): Effect.Effect<ReadRepoClient, ArtifactsError, RuntimeContext>;
-  list(opts?: ListOptions): Effect.Effect<ArtifactsRepoListResult, ArtifactsError, RuntimeContext>;
+  list(
+    opts?: ListOptions,
+  ): Effect.Effect<Globals.ArtifactsRepoListResult, ArtifactsError, RuntimeContext>;
 }
 
 /**
@@ -249,15 +252,15 @@ export interface ReadNamespaceClient {
  */
 export interface WriteNamespaceClient {
   /** Effect resolving to the raw Cloudflare runtime binding. */
-  raw: Effect.Effect<Artifacts, never, RuntimeContext>;
+  raw: Effect.Effect<Globals.Artifacts, never, RuntimeContext>;
   create(
     name: string,
     opts?: CreateOptions,
-  ): Effect.Effect<ArtifactsCreateRepoResult, ArtifactsError, RuntimeContext>;
+  ): Effect.Effect<Globals.ArtifactsCreateRepoResult, ArtifactsError, RuntimeContext>;
   delete(name: string): Effect.Effect<boolean, ArtifactsError, RuntimeContext>;
   import(
     opts: ImportOptions,
-  ): Effect.Effect<ArtifactsCreateRepoResult, ArtifactsError, RuntimeContext>;
+  ): Effect.Effect<Globals.ArtifactsCreateRepoResult, ArtifactsError, RuntimeContext>;
 }
 
 /**
