@@ -10,9 +10,10 @@ import * as Random from "effect/Random";
  * mid-write (or a concurrent reader — another CLI process, the RPC sidecar)
  * can observe empty/partial JSON. rename(2) is atomic on the same
  * filesystem, so readers see either the old contents or the new, never a
- * torn write. When `mode` is given it is applied to the temp file *before*
- * the rename, so a secret is never visible at its final path with default
- * permissions. The temp file is removed on failure.
+ * torn write. When `mode` is given the temp file is created with it, and
+ * chmod'ed to it before the rename (creation is masked by the umask), so a
+ * secret is never readable by others, even briefly. The temp file is removed
+ * on failure.
  *
  * Used for `~/.alchemy/profiles.json`, the per-provider credential files,
  * and local state files.
@@ -25,7 +26,7 @@ export const writeFileAtomic = (
 ): Effect.Effect<void, PlatformError> =>
   Effect.flatMap(Random.next, (random) => {
     const tmp = `${filePath}.${process.pid}.${random.toString(36).slice(2)}.tmp`;
-    return fs.writeFileString(tmp, contents).pipe(
+    return fs.writeFileString(tmp, contents, mode === undefined ? undefined : { mode }).pipe(
       Effect.flatMap(() => (mode === undefined ? Effect.void : fs.chmod(tmp, mode))),
       Effect.flatMap(() => fs.rename(tmp, filePath)),
       Effect.tapError(() => fs.remove(tmp).pipe(Effect.ignore)),
