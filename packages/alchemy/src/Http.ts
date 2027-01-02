@@ -79,6 +79,12 @@ export interface BunHttpServerOptions {
    * @default "0.0.0.0"
    */
   hostname?: string;
+  /**
+   * Maximum request body size in bytes. Takes precedence over
+   * `MAX_REQUEST_BODY_SIZE`. Omit both to keep Bun's default.
+   * Requests without Content-Length require Bun 1.4+ for enforcement.
+   */
+  maxRequestBodySize?: number;
 }
 
 export const BunHttpServer = (serverOptions?: BunHttpServerOptions) =>
@@ -92,9 +98,13 @@ export const BunHttpServer = (serverOptions?: BunHttpServerOptions) =>
         serve: (handler, options) =>
           Effect.gen(function* () {
             const port = yield* resolvePort(options);
+            const maxRequestBodySize =
+              serverOptions?.maxRequestBodySize ??
+              (yield* Config.Int("MAX_REQUEST_BODY_SIZE").pipe(Config.withDefault(undefined)));
             const server = yield* BunHttpServerPlatform.make({
               port,
               hostname: serverOptions?.hostname ?? "0.0.0.0",
+              ...(maxRequestBodySize === undefined ? {} : { maxRequestBodySize }),
             });
             yield* server.serve(safeHttpEffect(handler));
           }).pipe(Effect.orDie),
