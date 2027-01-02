@@ -73,7 +73,11 @@ const qualify = (table: string, dialect: SqlExecutor["dialect"], schema?: string
  */
 export const findForeignHistory = (options: {
   executor: SqlExecutor;
-  /** The resolved Alchemy table — a source with this name is not foreign. */
+  /**
+   * The resolved Alchemy table — a source with this name is not foreign,
+   * except drizzle's `drizzle.__drizzle_migrations` on Postgres, which lives
+   * in a separate schema.
+   */
   table: string;
   /** The local records, which name a drizzle-orm 0.x table's rows. */
   records: ReadonlyArray<MigrationRecord>;
@@ -84,7 +88,7 @@ export const findForeignHistory = (options: {
 
     // drizzle
     const drizzleSchema = dialect === "postgres" ? "drizzle" : undefined;
-    if (table !== "__drizzle_migrations") {
+    if (table !== "__drizzle_migrations" || drizzleSchema !== undefined) {
       const columns = yield* tableColumns(executor, "__drizzle_migrations", drizzleSchema);
       const drizzleShape = classifyTable(columns);
       if (drizzleShape === "drizzle-v0") {
