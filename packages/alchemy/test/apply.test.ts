@@ -463,6 +463,34 @@ describe("Action output convergence", { tags: ["unit", "local"] }, () => {
       }),
   );
 
+  // As a Cloudflare Worker hashes its bindings, Pool compares them, so its
+  // plan has to wait for its peers before deciding anything from them.
+  test.provider(
+    "a cycle member that compares its bindings settles, and hands on a change to them",
+    (stack) =>
+      Effect.gen(function* () {
+        const program = (generation: string, string: string) =>
+          Effect.gen(function* () {
+            const pool = yield* BindingTarget("Pool", {
+              name: "pool",
+              string,
+              comparesBindings: true,
+            });
+            const host = yield* Function("Host", { name: "host", env: { GEN: pool.env.GEN } });
+            yield* pool.bind("Entity", { env: { GEN: generation, HOST: host.functionArn } });
+            return host.env.GEN;
+          });
+        expect(yield* stack.deploy(program("1", "a"))).toBe("1");
+        const unchanged = yield* stack.plan(program("1", "a"));
+        expect(unchanged.resources.Pool.action).toBe("noop");
+        expect(unchanged.resources.Host.action).toBe("noop");
+        expect(yield* stack.deploy(program("2", "b"))).toBe("2");
+        const settled = yield* stack.plan(program("2", "b"));
+        expect(settled.resources.Pool.action).toBe("noop");
+        expect(settled.resources.Host.action).toBe("noop");
+      }),
+  );
+
   test.provider(
     "an Action planned to run skips its body when upstream resolves to the same input",
     (stack) =>
