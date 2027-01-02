@@ -86,8 +86,8 @@ const rejected = (path: string, body: object, status: number, tag: string) =>
 const assertProtectedDelete = (Bucket: string, Key: string, VersionId: string) =>
   S3.deleteObject({ Bucket, Key, VersionId }).pipe(
     Effect.as("deleted"),
-    Effect.catchTag("AccessDeniedException", () => Effect.succeed("AccessDeniedException")),
-    Effect.tap((tag) => Effect.sync(() => expect(tag).toBe("AccessDeniedException"))),
+    Effect.catchTag("AccessDenied", () => Effect.succeed("AccessDenied")),
+    Effect.tap((tag) => Effect.sync(() => expect(tag).toBe("AccessDenied"))),
   );
 
 const policyDocument = Schema.fromJsonString(
@@ -316,7 +316,7 @@ describe.sequential(
               yield* Effect.gen(function* () {
                 yield* S3.deleteObject({ Bucket, Key, VersionId: versions.old });
                 for (const VersionId of [versions.old, "null"]) {
-                  yield* rejected(path, { ...input, VersionId }, 403, "AccessDeniedException");
+                  yield* rejected(path, { ...input, VersionId }, 403, "AccessDenied");
                 }
                 const marker = yield* S3.deleteObject({ Bucket, Key });
                 expect(marker.VersionId).toBeTruthy();
@@ -324,7 +324,7 @@ describe.sequential(
                   path,
                   { ...input, VersionId: marker.VersionId! },
                   binding === "RestoreObject" ? 405 : 403,
-                  binding === "RestoreObject" ? "MethodNotAllowed" : "AccessDeniedException",
+                  binding === "RestoreObject" ? "MethodNotAllowed" : "AccessDenied",
                 );
                 const current = yield* S3.getObject({ Bucket, Key, VersionId: versions.current });
                 expect(current.VersionId).toBe(versions.current);
@@ -445,7 +445,7 @@ describe.sequential(
                 "/put-retention",
                 { Key, VersionId: versions.old, retainUntil: dates.old.toISOString() },
                 403,
-                "AccessDeniedException",
+                "AccessDenied",
               );
               yield* assertProtectedDelete(Bucket, Key, versions.old);
               expect(

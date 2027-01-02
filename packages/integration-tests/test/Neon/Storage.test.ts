@@ -57,7 +57,7 @@ test.provider(
             }),
           ),
           Effect.retry({
-            while: (error) => error._tag === "AccessDeniedException",
+            while: (error) => error._tag === "AccessDenied",
             schedule: Schedule.spaced("500 millis"),
             times: 8,
           }),
@@ -80,8 +80,7 @@ test.provider(
         if (credential === write) {
           expect(native.status).toBe(403);
           expect(Result.isFailure(response)).toBe(true);
-          if (Result.isFailure(response))
-            expect(response.failure._tag).toBe("AccessDeniedException");
+          if (Result.isFailure(response)) expect(response.failure._tag).toBe("AccessDenied");
         } else {
           expect(native.status).toBe(200);
           expect(Result.isSuccess(response)).toBe(true);
@@ -180,10 +179,10 @@ test.provider(
       yield* stack.destroy();
       expect(matrix).toEqual({
         PutObject: "ok",
-        GetObject: "AccessDeniedException",
-        HeadObject: "AccessDeniedException",
-        ListObjectsV2: "AccessDeniedException",
-        ListBuckets: "AccessDeniedException",
+        GetObject: "AccessDenied",
+        HeadObject: "AccessDenied",
+        ListObjectsV2: "AccessDenied",
+        ListBuckets: "AccessDenied",
         DeleteObject: "ok",
       });
     }),
