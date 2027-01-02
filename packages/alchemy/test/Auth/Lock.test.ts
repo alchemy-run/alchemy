@@ -177,6 +177,7 @@ layer(Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, TempHome),
         const home = yield* rootDir;
         const child = spawn(process.execPath, ["test/Auth/fixtures/lock-holder.ts", key], {
           cwd: resolve(import.meta.dir, "../.."),
+          // The whole environment plus the temp home: a raw `spawn` has no `extendEnv`.
           env: { ...process.env, ALCHEMY_HOME: home },
           stdio: ["ignore", "pipe", "inherit"],
         });
