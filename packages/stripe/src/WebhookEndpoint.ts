@@ -343,10 +343,16 @@ export const WebhookEndpointProvider = () =>
       const desiredEvents = enabledEventTypes(news.enabledEvents);
       const previousSecret = output?.secret;
 
-      let current = yield* observe({
+      let current: StripeWebhookEndpoint | undefined = yield* observe({
         id: output?.id,
         logicalId: id,
       });
+
+      // The generation being replaced has the same metadata but can't be reused:
+      // its API version and Connect scope are create-only.
+      if (current !== undefined && shouldReplace(news, toAttrs(current))) {
+        current = undefined;
+      }
 
       if (current === undefined) {
         current = yield* CreateWebhookEndpoint({
