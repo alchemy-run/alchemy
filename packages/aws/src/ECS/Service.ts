@@ -536,8 +536,17 @@ export interface ServicePropsBase extends PlatformProps {
   /**
    * Security groups attached to the service ENIs and any Alchemy-managed
    * load balancer. When omitted and {@link loadBalancer} is set, Alchemy
-   * provisions (and owns) a security group that admits the listener port
-   * from anywhere and the container port from within the group.
+   * provisions (and owns) managed security groups. An owned load balancer
+   * gets its own group, which opens only its listener ports: to
+   * `0.0.0.0/0` when it is public, or to the VPC CIDR when it is internal
+   * (`loadBalancer: { public: false }`). The tasks' group
+   * (`securityGroupId`) admits only the container ports, and only from the
+   * load balancer's security groups — those of the owned load balancer, or
+   * those of a shared listener's load balancer. When that load balancer has
+   * no security groups, the container ports are admitted from the VPC CIDR
+   * instead. A Network Load Balancer that forwards `UDP` or `TCP_UDP` to
+   * `awsvpc` tasks keeps the client address, so those UDP container ports
+   * are admitted from `0.0.0.0/0` (public) or from the VPC CIDR (internal).
    */
   securityGroups?: string[];
 
@@ -911,8 +920,10 @@ export interface Service extends Resource<
     listenerArn?: string;
 
     /**
-     * Id of the Alchemy-managed security group composed for managed ingress
-     * (only when `loadBalancer` is set and no `securityGroups` supplied).
+     * Id of the Alchemy-managed security group attached to the service's
+     * tasks (only when `loadBalancer` is set and no `securityGroups`
+     * supplied). Distinct from the security group of the load balancer that
+     * Alchemy owns when `loadBalancer` is set.
      */
     securityGroupId?: string;
 
@@ -1622,44 +1633,112 @@ interface ManagedSgPort {
   ipProtocol: string;
 }
 
+type ManagedSgCidrs = ReadonlyArray<string> | Output.Output<ReadonlyArray<string>>;
+
 /**
- * Ingress rules for the managed security group. `dynamicPort` is the main
- * container's port when it is only known as an Output (the `task:` form) —
- * the rule list is then computed at resolve time so ports can be deduped.
+ * One ingress rule of a managed security group before its Outputs (a port
+ * only known at resolve time, a referenced group id, a looked-up CIDR) are
+ * resolved. Exactly one of `cidrIpv4` / `referencedGroupId` is set.
  */
-const managedSgIngress = (
-  staticPorts: ManagedSgPort[],
-  dynamicPort: unknown,
-): SecurityGroupRuleData[] => {
-  const rulesOf = (entries: ManagedSgPort[]): SecurityGroupRuleData[] => {
+interface ManagedSgIngressEntry {
+  port: unknown;
+  ipProtocol: string;
+  /** One CIDR, or a list of CIDRs that expands to one rule per CIDR. */
+  cidrIpv4?: unknown;
+  referencedGroupId?: unknown;
+}
+
+interface ResolvedManagedSgIngressEntry {
+  port: number;
+  ipProtocol: string;
+  cidrIpv4?: string;
+  referencedGroupId?: string;
+}
+
+const asOutput = (value: unknown): Output.Output<unknown> =>
+  Output.isOutput(value) ? (value as Output.Output<unknown>) : Output.literal(value);
+
+/**
+ * Materialize managed ingress entries into security group rules, dropping
+ * repeats of the same `ipProtocol:port:cidrIpv4:referencedGroupId`. Ports,
+ * CIDRs and group ids may be Outputs (e.g. the main container's port in the
+ * `task:` form), so the rules are then computed at resolve time and the
+ * deduplication still happens on concrete values.
+ */
+const managedSgIngressRules = (entries: ManagedSgIngressEntry[]): SecurityGroupRuleData[] => {
+  const rulesOf = (
+    input: Array<
+      Omit<ResolvedManagedSgIngressEntry, "cidrIpv4"> & {
+        cidrIpv4?: string | ReadonlyArray<string>;
+      }
+    >,
+  ): SecurityGroupRuleData[] => {
     const seen = new Set<string>();
-    return entries.flatMap(({ port, ipProtocol }) => {
-      const dedupeKey = `${ipProtocol}:${port}`;
-      if (seen.has(dedupeKey)) {
+    const resolved = input.flatMap<ResolvedManagedSgIngressEntry>(({ cidrIpv4, ...rule }) =>
+      typeof cidrIpv4 === "object"
+        ? cidrIpv4.map((cidr) => ({ ...rule, cidrIpv4: cidr }))
+        : [{ ...rule, ...(cidrIpv4 !== undefined ? { cidrIpv4 } : {}) }],
+    );
+    return resolved.flatMap(({ port, ipProtocol, cidrIpv4, referencedGroupId }) => {
+      const key = `${ipProtocol}:${port}:${cidrIpv4 ?? ""}:${referencedGroupId ?? ""}`;
+      if (seen.has(key)) {
         return [];
       }
-      seen.add(dedupeKey);
+      seen.add(key);
       return [
         {
           ipProtocol,
           fromPort: port,
           toPort: port,
-          cidrIpv4: "0.0.0.0/0",
+          ...(cidrIpv4 !== undefined ? { cidrIpv4 } : {}),
+          ...(referencedGroupId !== undefined
+            ? { referencedGroupId: referencedGroupId as SecurityGroupId }
+            : {}),
           description: "Alchemy-managed ECS service ingress",
         },
       ];
     });
   };
-  if (dynamicPort === undefined) {
-    return rulesOf(staticPorts);
+  const slots = entries.flatMap((entry) => [entry.port, entry.cidrIpv4, entry.referencedGroupId]);
+  if (!slots.some((slot) => Output.isOutput(slot))) {
+    return rulesOf(entries as ResolvedManagedSgIngressEntry[]);
   }
-  if (typeof dynamicPort === "number") {
-    return rulesOf([...staticPorts, { port: dynamicPort, ipProtocol: "tcp" }]);
-  }
-  return Output.map(dynamicPort as Output.Output<number>, (port) =>
-    rulesOf([...staticPorts, { port, ipProtocol: "tcp" }]),
+  return Output.map(Output.all(...slots.map(asOutput)), (values) =>
+    rulesOf(
+      entries.map((entry, index) => ({
+        port: values[index * 3] as number,
+        ipProtocol: entry.ipProtocol,
+        cidrIpv4: values[index * 3 + 1] as string | undefined,
+        referencedGroupId: values[index * 3 + 2] as string | undefined,
+      })),
+    ),
   ) as unknown as SecurityGroupRuleData[];
 };
+
+/**
+ * The IPv4 CIDR blocks of a VPC: its primary `CidrBlock` plus every
+ * secondary association in the `associated` state.
+ */
+const lookupVpcIpv4Cidrs = (vpcId: string) =>
+  Effect.gen(function* () {
+    const described = yield* ec2.describeVpcs({ VpcIds: [vpcId] });
+    const vpc = described.Vpcs?.[0];
+    const associated = (vpc?.CidrBlockAssociationSet ?? [])
+      .filter((association) => association.CidrBlockState?.State === "associated")
+      .flatMap((association) => (association.CidrBlock ? [association.CidrBlock] : []));
+    const cidrs = [...new Set([...(vpc?.CidrBlock ? [vpc.CidrBlock] : []), ...associated])];
+    if (cidrs.length === 0) {
+      return yield* Effect.die(new Error(`AWS.ECS.Service: VPC ${vpcId} has no IPv4 CIDR block`));
+    }
+    return cidrs;
+  });
+
+/** The security groups attached to a load balancer (empty for an NLB without any). */
+const lookupLoadBalancerSecurityGroups = (loadBalancerArn: string) =>
+  elbv2.describeLoadBalancers({ LoadBalancerArns: [loadBalancerArn] }).pipe(
+    Effect.map((described) => described.LoadBalancers?.[0]?.SecurityGroups ?? []),
+    Effect.orDie,
+  );
 
 /** Normalize the {@link ServiceCapacityConfig} sugar into a capacity provider strategy. */
 const capacityProviderStrategyOf = (
@@ -2086,37 +2165,243 @@ const composeManagedIngress = (
         ? { vpcId: props.vpcId, subnets: props.subnets }
         : yield* lookupDefaultNetwork;
 
-    // ── managed security group ──────────────────────────────────────────
-    const staticPorts: ManagedSgPort[] = [
-      ...(owned
-        ? [...ownedListenSpecs.values()].flatMap((spec) =>
-            sgProtocolsOf(spec.protocol).map((ipProtocol) => ({
-              port: spec.port,
-              ipProtocol,
-            })),
-          )
-        : []),
+    // ── managed security groups ─────────────────────────────────────────
+    const isPublic = owned && config.public !== false;
+    // An NLB keeps the client address on UDP/TCP_UDP flows to `ip` targets
+    // (awsvpc) and cannot turn that off, so the task ENI sees the client's
+    // address rather than a member of the load balancer's security group.
+    const preservesClientAddress = lbType === "network" && usesAwsvpc(props);
+    const listenerPorts: ManagedSgPort[] = owned
+      ? [...ownedListenSpecs.values()].flatMap((spec) =>
+          sgProtocolsOf(spec.protocol).map((ipProtocol) => ({
+            port: spec.port,
+            ipProtocol,
+          })),
+        )
+      : [];
+    // Listener protocols that forward to each target group, so a default
+    // target (no explicit `forward`) inherits its listener's protocol.
+    const tgListenerProtocols = new Map<string, Set<string>>();
+    const noteReach = (tgKey: string, protocol: string) => {
+      const protocols = tgListenerProtocols.get(tgKey) ?? new Set<string>();
+      protocols.add(protocol);
+      tgListenerProtocols.set(tgKey, protocols);
+    };
+    if (owned) {
+      if (trueLike) noteReach("default|", defaultOwnedListen.protocol);
+      for (const r of normalized) {
+        if (r.action.type !== "forward") continue;
+        noteReach(
+          r.action.tgKey,
+          r.listen !== undefined && !isELBv2Listener(r.listen)
+            ? (r.listen as ParsedListen).protocol
+            : defaultOwnedListen.protocol,
+        );
+      }
+    }
+    const keepsClientAddress = (spec: TgSpec): boolean => {
+      if (!preservesClientAddress) return false;
+      if (spec.forwardProtocol === "udp" || spec.forwardProtocol === "tcp_udp") return true;
+      if (spec.forwardPort !== undefined) return false;
+      return [...(tgListenerProtocols.get(spec.key) ?? [])].some(
+        (protocol) => protocol === "udp" || protocol === "tcp_udp",
+      );
+    };
+    const containerProtocolsOf = (spec: TgSpec): string[] => {
+      const protocols = new Set(sgProtocolsOf(spec.forwardProtocol ?? "tcp"));
+      if (keepsClientAddress(spec)) {
+        for (const protocol of tgListenerProtocols.get(spec.key) ?? []) {
+          for (const ipProtocol of sgProtocolsOf(protocol)) protocols.add(ipProtocol);
+        }
+        if (spec.forwardProtocol !== undefined) {
+          for (const ipProtocol of sgProtocolsOf(spec.forwardProtocol)) protocols.add(ipProtocol);
+        }
+      }
+      return [...protocols];
+    };
+    interface ContainerIngressPort {
+      port: unknown;
+      ipProtocol: string;
+      /** The task ENI sees the client address instead of the load balancer's. */
+      clientAddress: boolean;
+    }
+    const defaultSpecs = [...tgSpecs.values()].filter((spec) => spec.forwardPort === undefined);
+    // A default container reached by both a UDP and a TCP listener keeps the
+    // client address only on the protocols whose listener preserves it.
+    const defaultClientProtocols = [
+      ...new Set(
+        defaultSpecs.filter(keepsClientAddress).flatMap((spec) => containerProtocolsOf(spec)),
+      ),
+    ];
+    const defaultGroupProtocols = [
+      ...new Set(
+        defaultSpecs
+          .filter((spec) => !keepsClientAddress(spec))
+          .flatMap((spec) => containerProtocolsOf(spec)),
+      ),
+    ].filter((ipProtocol) => !defaultClientProtocols.includes(ipProtocol));
+    const containerPorts: ContainerIngressPort[] = [
       ...[...tgSpecs.values()].flatMap((spec) =>
         spec.forwardPort !== undefined
-          ? sgProtocolsOf(spec.forwardProtocol ?? "tcp").map((ipProtocol) => ({
-              port: spec.forwardPort!,
+          ? containerProtocolsOf(spec).map((ipProtocol) => ({
+              port: spec.forwardPort! as unknown,
               ipProtocol,
+              clientAddress: keepsClientAddress(spec),
             }))
           : [],
       ),
+      ...defaultClientProtocols.map((ipProtocol) => ({
+        port: defaultContainerPort,
+        ipProtocol,
+        clientAddress: true,
+      })),
+      ...defaultGroupProtocols.map((ipProtocol) => ({
+        port: defaultContainerPort,
+        ipProtocol,
+        clientAddress: false,
+      })),
     ];
-    const usesDefaultPort = [...tgSpecs.values()].some((spec) => spec.forwardPort === undefined);
-    const managedSg = props.securityGroups
-      ? undefined
-      : yield* SecurityGroup("SecurityGroup", {
+
+    const managesSecurityGroups = props.securityGroups === undefined;
+    // The VPC CIDRs bound internal listeners and the fallbacks that cannot
+    // reference a load balancer security group.
+    const vpcId: unknown = network.vpcId;
+    const vpcCidrs: ManagedSgCidrs =
+      !managesSecurityGroups || (owned && isPublic)
+        ? []
+        : Output.isOutput(vpcId)
+          ? (vpcId as Output.Output<string>).pipe(
+              Output.mapEffect((id) => lookupVpcIpv4Cidrs(id).pipe(Effect.orDie)),
+            )
+          : yield* lookupVpcIpv4Cidrs(network.vpcId);
+    // Security groups of each distinct load balancer behind a shared listener.
+    const sharedLoadBalancerGroups: unknown[] = [];
+    if (managesSecurityGroups && !owned) {
+      const sharedListeners = [
+        ...(config.listener !== undefined ? [config.listener] : []),
+        ...normalized.flatMap((r) => (isELBv2Listener(r.listen) ? [r.listen] : [])),
+      ];
+      const seenListeners = new Set<Listener>();
+      const seenArns = new Set<string>();
+      for (const listener of sharedListeners) {
+        if (seenListeners.has(listener)) continue;
+        seenListeners.add(listener);
+        const arn = listener.loadBalancerArn as unknown;
+        if (typeof arn === "string") {
+          if (seenArns.has(arn)) continue;
+          seenArns.add(arn);
+          sharedLoadBalancerGroups.push(yield* lookupLoadBalancerSecurityGroups(arn));
+        } else {
+          sharedLoadBalancerGroups.push(
+            (arn as Output.Output<string>).pipe(
+              Output.mapEffect((loadBalancerArn) =>
+                lookupLoadBalancerSecurityGroups(loadBalancerArn),
+              ),
+            ),
+          );
+        }
+      }
+    }
+
+    // The owned load balancer's own group: only its listener ports, open to
+    // the internet when public and to the VPC CIDRs when internal.
+    const lbSg =
+      managesSecurityGroups && owned
+        ? yield* SecurityGroup("LoadBalancerSecurityGroup", {
+            vpcId: network.vpcId as VpcId,
+            description: `Alchemy-managed load balancer ingress for ECS service ${id}`,
+            ingress: managedSgIngressRules(
+              listenerPorts.flatMap(({ port, ipProtocol }): ManagedSgIngressEntry[] =>
+                isPublic
+                  ? [{ port, ipProtocol, cidrIpv4: "0.0.0.0/0" }]
+                  : [{ port, ipProtocol, cidrIpv4: vpcCidrs }],
+              ),
+            ),
+            tags: props.tags,
+          })
+        : undefined;
+
+    // The tasks' group: only container ports, from the load balancer's
+    // security groups (or the VPC CIDRs / anywhere where the client address
+    // reaches the task instead).
+    const taskIngressFrom = (
+      ports: ContainerIngressPort[],
+      sourcesOf: (entry: ContainerIngressPort) => Array<{
+        cidrIpv4?: string | ManagedSgCidrs;
+        referencedGroupId?: unknown;
+      }>,
+    ): ManagedSgIngressEntry[] =>
+      ports.flatMap((entry) =>
+        sourcesOf(entry).map((source) => ({
+          port: entry.port,
+          ipProtocol: entry.ipProtocol,
+          ...source,
+        })),
+      );
+    let taskIngress: SecurityGroupRuleData[] = [];
+    if (managesSecurityGroups && owned) {
+      taskIngress = managedSgIngressRules(
+        taskIngressFrom(containerPorts, ({ clientAddress }) =>
+          !clientAddress
+            ? [{ referencedGroupId: lbSg!.groupId }]
+            : isPublic
+              ? [{ cidrIpv4: "0.0.0.0/0" }]
+              : [{ cidrIpv4: vpcCidrs }],
+        ),
+      );
+    } else if (managesSecurityGroups) {
+      const sharedSources = (lists: string[][], cidrs: ReadonlyArray<string>) => {
+        const sources: Array<{ cidrIpv4?: string; referencedGroupId?: string }> = [];
+        const seen = new Set<string>();
+        const add = (source: { cidrIpv4?: string; referencedGroupId?: string }) => {
+          const key = `${source.cidrIpv4 ?? ""}:${source.referencedGroupId ?? ""}`;
+          if (seen.has(key)) return;
+          seen.add(key);
+          sources.push(source);
+        };
+        for (const groups of lists) {
+          if (groups.length === 0) {
+            for (const cidrIpv4 of cidrs) add({ cidrIpv4 });
+          } else {
+            for (const referencedGroupId of groups) add({ referencedGroupId });
+          }
+        }
+        return sources;
+      };
+      const sharedSlots = [
+        ...sharedLoadBalancerGroups,
+        ...containerPorts.map((e) => e.port),
+        vpcCidrs,
+      ];
+      if (!sharedSlots.some((slot) => Output.isOutput(slot))) {
+        const sources = sharedSources(
+          sharedLoadBalancerGroups as string[][],
+          vpcCidrs as ReadonlyArray<string>,
+        );
+        taskIngress = managedSgIngressRules(taskIngressFrom(containerPorts, () => sources));
+      } else {
+        taskIngress = Output.map(Output.all(...sharedSlots.map(asOutput)), (values) => {
+          const lists = values.slice(0, sharedLoadBalancerGroups.length) as string[][];
+          const resolvedPorts = containerPorts.map((entry, index) => ({
+            ...entry,
+            port: values[sharedLoadBalancerGroups.length + index],
+          }));
+          const sources = sharedSources(
+            lists,
+            values[sharedSlots.length - 1] as ReadonlyArray<string>,
+          );
+          return managedSgIngressRules(taskIngressFrom(resolvedPorts, () => sources));
+        }) as unknown as SecurityGroupRuleData[];
+      }
+    }
+    const managedSg = managesSecurityGroups
+      ? yield* SecurityGroup("SecurityGroup", {
           vpcId: network.vpcId as VpcId,
           description: `Alchemy-managed ingress for ECS service ${id}`,
-          ingress: managedSgIngress(
-            staticPorts,
-            usesDefaultPort ? defaultContainerPort : undefined,
-          ),
+          ingress: taskIngress,
           tags: props.tags,
-        });
+        })
+      : undefined;
 
     // ── target groups (one per distinct forward + container pair) ───────
     // Per-TG health overrides are keyed by the target's "{port}/{protocol}"
@@ -2220,9 +2505,7 @@ const composeManagedIngress = (
         type: lbType,
         scheme: config.public === false ? "internal" : "internet-facing",
         subnets: (props.subnets ?? network.subnets) as unknown as SubnetId[],
-        securityGroups: (props.securityGroups ?? [
-          managedSg!.groupId,
-        ]) as unknown as SecurityGroupId[],
+        securityGroups: (props.securityGroups ?? [lbSg!.groupId]) as unknown as SecurityGroupId[],
         tags: props.tags,
       });
       for (const spec of ownedListenSpecs.values()) {
