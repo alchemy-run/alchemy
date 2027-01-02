@@ -1,0 +1,404 @@
+---
+title: "Gateway proxy bindings: an agent's sandbox with no secrets in it"
+date: 2026-12-03T16:00:00Z
+excerpt: The best way to give your agent secrets is to not give it the secrets. Alchemy's bindings now keep every credential in a gateway beside the sandbox, built from the program you already wrote by running it a third time.
+---
+
+import Boundaries from "../../../components/diagrams/Boundaries.astro";
+import Sequence from "../../../components/diagrams/Sequence.astro";
+import Timeline from "../../../components/diagrams/Timeline.astro";
+import BarChart from "../../../components/blog/BarChart.astro";
+
+The best way to give your agent secrets is to not give it the secrets.
+
+An agent works in a sandbox: a machine with a shell, where the model runs
+whatever it decides to run. Anything in that sandbox, the model can read.
+So can anyone who slips a prompt injection into an issue it reads.
+
+But the agent still has work to do. It opens issues, pushes branches and
+reads buckets, and every one of those needs a credential. Gateway proxy
+bindings let it do all of that without holding one. The credential stays
+in a gateway beside the sandbox, and the sandbox gets a stand-in that
+calls it.
+
+## A binding in a sandbox is a secret in a sandbox
+
+An Alchemy binding gives a program a typed client for a resource. Here is
+a sandbox that can open issues on a repository:
+
+```typescript
+export default class MySandbox extends E2B.Template<MySandbox>()(
+  "MySandbox",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const createIssue = yield* GitHub.CreateIssue(MyRepo);
+    return {
+      fetch: Effect.gen(function* () {
+        const issue = yield* createIssue({ title: "Found a bug" });
+        return yield* HttpServerResponse.json(issue);
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(GitHub.CreateIssueHttp)),
+) {}
+```
+
+`GitHub.CreateIssueHttp` keeps a GitHub token in the program's
+environment. On a Worker that is fine: only your code runs there. In a
+sandbox, the model runs there too, and it takes one command:
+
+```sh
+$ env | grep -i token
+```
+
+<Boundaries
+  nodes={[
+    { id: "shell", label: "agent's shell", type: "runs anything", col: 0, row: 0 },
+    { id: "binding", label: "createIssue", type: "holds the token", col: 1, row: 0, tone: "accent" },
+    { id: "repo", label: "acme/app", type: "Issues API", col: 2, row: 0 },
+  ]}
+  zones={[
+    { id: "sandbox", label: "MySandbox", type: "E2B sandbox", nodes: ["shell", "binding"], tone: "warn" },
+    { id: "github", label: "GitHub", nodes: ["repo"] },
+  ]}
+  links={[
+    { from: "shell", to: "binding", label: "reads env" },
+    { from: "binding", to: "repo", label: "POST /issues" },
+  ]}
+  caption="The token and the code we don't trust share one environment. One prompt injection and the token is in a pastebin."
+/>
+
+## The proxy you would write by hand
+
+The token has to live somewhere the model can't reach. Without help, that
+means a proxy: a separate Worker that holds the binding and calls GitHub
+on the sandbox's behalf.
+
+```typescript
+// proxy.ts: a second Worker, written and deployed by hand
+export default class IssueProxy extends Cloudflare.Worker<IssueProxy>()(
+  "IssueProxy",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const createIssue = yield* GitHub.CreateIssue(MyRepo);
+    const token = yield* Config.Redacted("PROXY_TOKEN");
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const sent = request.headers.authorization;
+        if (sent !== `Bearer ${Redacted.value(token)}`) {
+          return HttpServerResponse.text("forbidden", { status: 403 });
+        }
+        const { title } = (yield* request.json) as { title: string };
+        const issue = yield* createIssue({ title });
+        return yield* HttpServerResponse.json(issue);
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(GitHub.CreateIssueHttp)),
+) {}
+```
+
+The sandbox loses its binding and gets a URL and a token for the proxy:
+
+```typescript
+// sandbox.ts
+export default class MySandbox extends E2B.Template<MySandbox>()(
+  "MySandbox",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const url = yield* Config.String("PROXY_URL");
+    const token = yield* Config.Redacted("PROXY_TOKEN");
+    return {
+      fetch: Effect.gen(function* () {
+        const response = yield* HttpClientRequest.post(url).pipe(
+          HttpClientRequest.bearerToken(token),
+          HttpClientRequest.bodyJsonUnsafe({ title: "Found a bug" }),
+          client.execute,
+        );
+        const issue = (yield* response.json) as { number: number };
+        return yield* HttpServerResponse.json(issue);
+      }).pipe(Effect.orDie),
+    };
+  }),
+) {}
+```
+
+This is secure, and it is a second program. It has its own routes, its
+own deploy and its own copy of what the sandbox may do. The sandbox lost
+`createIssue`, its types and its typed errors. And every new binding
+means a new route in one file and a new request in the other, kept in
+step by hand.
+
+We already had a program that says exactly what the sandbox needs. The
+proxy should come from it.
+
+## The proxy Alchemy writes
+
+```diff lang="typescript"
+ Effect.gen(function* () {
+   // …
+ }).pipe(
+-  Effect.provide(GitHub.CreateIssueHttp),
++  Effect.provide(
++    GitHub.CreateIssueHttp.pipe(
++      Layer.provide(Cloudflare.Workers.SandboxGateway),
++    ),
++  ),
+ )
+```
+
+Nothing else in the program changes. `createIssue` has the same type and
+the handler calls it the same way. But the token is gone from the
+sandbox:
+
+<Boundaries
+  nodes={[
+    { id: "program", label: "createIssue", type: "stand-in", col: 0, row: 0 },
+    { id: "real", label: "createIssue", type: "holds the token", col: 1, row: 0, tone: "accent" },
+    { id: "repo", label: "acme/app", type: "Issues API", col: 2, row: 0 },
+  ]}
+  zones={[
+    { id: "sandbox", label: "MySandbox", type: "E2B sandbox", nodes: ["program"], tone: "warn" },
+    { id: "gateway", label: "gateway", type: "Worker", nodes: ["real"] },
+    { id: "github", label: "GitHub", nodes: ["repo"] },
+  ]}
+  links={[
+    { from: "program", to: "real", label: "call" },
+    { from: "real", to: "repo", label: "POST /issues" },
+  ]}
+  caption="That line deploys a Worker for this sandbox. The real binding lives there, and the sandbox keeps a stand-in that calls it."
+/>
+
+So where did the gateway's code come from? We didn't write any.
+
+## Bindings already ran twice
+
+An Alchemy program is a constructor. The outer Effect, **Construction**,
+yields what the program needs. What it returns runs per request:
+
+```typescript
+Effect.gen(function* () {
+  // Construction
+  const createIssue = yield* GitHub.CreateIssue(MyRepo);
+  return {
+    // per request
+    fetch: Effect.gen(function* () { /* … */ }),
+  };
+});
+```
+
+That one `yield*` has always done two jobs. At deploy it *records* the
+binding, which is how a token or an IAM policy reaches the host. In the
+running host it *builds* the client. Same line, run in two places.
+
+If one line can mean two things in two places, it can mean three things
+in three.
+
+## Run it a third time
+
+The gateway is the same program, loaded once more. Its Construction runs
+and builds every binding for real. Its handlers never run.
+
+<Timeline
+  end={10}
+  lanes={[
+    { id: "deploy", label: "alchemy deploy", type: "plan" },
+    { id: "gateway", label: "gateway", type: "Worker" },
+    { id: "sandbox", label: "MySandbox", type: "E2B sandbox" },
+  ]}
+  bars={[
+    { lane: "deploy", start: 0, end: 2.2, label: "Construction" },
+    { lane: "deploy", start: 2.2, end: 4.4, label: "create, update", tone: "muted" },
+    { lane: "gateway", start: 5, end: 7.2, label: "Construction" },
+    { lane: "gateway", start: 7.9, end: 9.7, label: "createIssue", tone: "default" },
+    { lane: "sandbox", start: 5, end: 7.2, label: "Construction" },
+    { lane: "sandbox", start: 7.5, end: 10, label: "fetch", tone: "default" },
+  ]}
+  legend={[{ tone: "accent", label: "the same Construction" }, { tone: "default", label: "what each place runs afterwards" }]}
+  caption="Three runs of one Effect. The gateway never runs fetch, and the sandbox never runs the real createIssue."
+/>
+
+The gateway Worker's whole entry is an import of your program:
+
+```typescript
+// the gateway Worker's entry, abridged
+import program from "virtual:alchemy-gateway-program";
+
+export default class Gateway extends Worker<Gateway>()(
+  "SandboxGateway",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const env = yield* WorkerEnvironment;
+    return { fetch: yield* serve(program, { env }) };
+  }),
+) {}
+```
+
+`virtual:alchemy-gateway-program` resolves to the sandbox's own `main`.
+There is no second program to keep in step, because there is no second
+program.
+
+## What the line means in each place
+
+Every binding passes through one function in core, and that function is
+where the three runs part ways:
+
+```typescript
+// alchemy/Gateway.ts, abridged
+if (gateway.in === "deploy") return build(...args);
+if (gateway.in === "gateway") {
+  return build(...args).pipe(
+    Effect.tap((client) => gateway.keep(key, client)),
+  );
+}
+return remoteClient(gateway.call, key);
+```
+
+At deploy the binding binds as it always did, but onto the gateway. In
+the gateway it is built and kept. In the sandbox it becomes a stand-in,
+and calling the stand-in is the request we wrote by hand earlier:
+
+```http
+POST https://….workers.dev/GitHub.CreateIssue(MyRepo)
+x-alchemy-gateway-token: …
+```
+
+No binding was rewritten for this. `GitHub.CreateIssueHttp` is the Layer
+it was before.
+
+## The sandbox keeps its types
+
+The hand-written proxy cost us types and errors. The stand-in gives them
+back, because it is a `Proxy` over the binding's own interface:
+
+```typescript
+// alchemy/Gateway.ts, abridged
+const remoteClient = (call, key, path = []) =>
+  new Proxy(() => undefined, {
+    apply: (_target, _self, args) => call(key, path, args),
+    get: (_target, prop) =>
+      remoteClient(call, key, [...path, prop]),
+  });
+```
+
+Failures come back as themselves, so the sandbox's code can't tell the
+call left the building:
+
+```typescript
+const getObject = yield* AWS.S3.GetObject(Photos);
+// in fetch:
+const photo = yield* getObject({ Key: "cover.jpg" }).pipe(
+  Effect.catchTag("NoSuchKey", () => Effect.succeed(undefined)),
+);
+```
+
+## Then the agent ran git
+
+Our agent doesn't call `createIssue`. It types `git push`, and `git`
+can't call a binding. It needs a URL and a credential, which is the
+thing we were trying not to hand over.
+
+So a binding can also open a **proxy** on the gateway. The gateway signs
+a token that opens one origin for 15 minutes, and forwards only the
+requests the binding allows:
+
+```typescript
+const repo = yield* GitHub.PushRepository(MyRepo);
+// in fetch:
+const { url, env } = yield* repo.remote;
+yield* ChildProcess.make("git", ["clone", url, "work"], {
+  env,
+  extendEnv: true,
+});
+```
+
+<Sequence
+  actors={[
+    { id: "program", label: "MySandbox", type: "your program" },
+    { id: "git", label: "git", type: "in the sandbox" },
+    { id: "gateway", label: "gateway", type: "holds the token", tone: "accent" },
+    { id: "github", label: "GitHub" },
+  ]}
+  steps={[
+    { from: "program", to: "gateway", label: "repo.remote" },
+    { from: "gateway", to: "program", label: "url + 15 min token", dashed: true },
+    { from: "program", to: "git", label: "git clone url" },
+    { from: "git", to: "gateway", label: "fetch" },
+    { from: "gateway", to: "github", label: "fetch + GitHub token" },
+    { from: "github", to: "git", label: "pack", dashed: true },
+  ]}
+  caption="git talks to the gateway, and the gateway adds the GitHub token on the way out. A token that leaks opens one repository's git endpoints until it expires."
+/>
+
+For an agent there is no code of ours to pass `env`, so we mention the
+binding in the agent's prose and its harness does it for every command:
+
+```typescript
+export class Engineer extends AI.Process<Engineer>()("Engineer", {
+  description: "Fix an issue and push a branch.",
+})`
+  Fix the issue you are given with ${AI.CodingTools}.
+  Your sandbox may run ${GitHub.PushRepository(Repo)}:
+  push your branch with git.
+` {}
+```
+
+The model reads that as `git push https://github.com/acme/app` and runs
+it. The URL is rewritten to the gateway for that one command.
+
+## Then we moved 16 MiB through it
+
+A gateway sits in the data path, so we measured it. A 16 MiB S3 object,
+through each host we can run a gateway on:
+
+<BarChart
+  title="Through the gateway, MiB/s"
+  unit=""
+  decimals={0}
+  series={[{ name: "download", tone: "distilled" }, { name: "upload", tone: "official" }]}
+  rows={[
+    { label: "No gateway", values: [68, 39], labels: ["57–80", "30–48"] },
+    { label: "ECS (Fargate)", values: [63, 44], labels: ["55–71", "38–49"] },
+    { label: "Fly Machine", values: [28, 4.7], labels: ["26–30", "4.7"] },
+    { label: "Cloudflare Worker", values: [15, 14], labels: ["10–19", "10–18"] },
+    { label: "Lambda", values: [8, 8], labels: ["8", "8"] },
+  ]}
+  caption="16 MiB between a Lambda function and an S3 bucket in one Region, forwarded by each gateway host."
+/>
+
+The first run was much worse. Bytes crossed as base64 inside JSON, and a
+16 MiB upload killed a small gateway. They now cross as raw bytes, and
+streams cross as they are produced.
+
+The host is one line, so pick it for the job. A Worker costs nothing at
+rest. A Lambda or ECS gateway has an IAM role, which means an E2B sandbox
+can read S3 with no AWS key anywhere:
+
+```typescript
+Effect.provide(
+  Layer.mergeAll(AWS.S3.GetObjectHttp, AWS.S3.PutObjectHttp).pipe(
+    Layer.provide(AWS.Lambda.SandboxGateway),
+  ),
+)
+```
+
+## Forgetting is an error
+
+The first program in this post no longer deploys:
+
+```
+SecretInSandbox: GitHub.CreateIssue would put a credential
+(GITHUB_TOKEN) in the sandbox MySandbox, where the code it runs
+can read it.
+```
+
+E2B, Daytona, Modal, Boat and Archil sandboxes all refuse a secret
+without a gateway. If the sandbox only runs your own code, say so with
+`Gateway.Unprotected`.
+
+## Try it
+
+- [Sandbox gateways](/ai/sandbox-gateway): every option, and the full numbers for each host
+- [Mention a binding](/ai/processes#mention-a-binding): give an agent's sandbox a binding
+- [Phases](/infrastructure-as-effects/phases): how Construction runs at deploy and at run time
+- [#3470](https://github.com/alchemy-run/alchemy/pull/3470): the pull request
