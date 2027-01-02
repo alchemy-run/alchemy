@@ -1040,7 +1040,7 @@ describe("Lambda external packages", { tags: ["unit", "local"] }, () => {
           });
           expect(identity.resolved).toEqual({ alias: "npm:real@1.2.3", parent: "1.0.0" });
           expect(identity.overrides).toEqual({
-            "real@1.2.3": { leaf: "2.4.0" },
+            "alias@1.2.3": { ".": "npm:real@1.2.3", leaf: "2.4.0" },
             "parent@1.0.0": { leaf: "2.4.0" },
           });
         }),
@@ -1218,7 +1218,7 @@ describe("Lambda external packages", { tags: ["unit", "local"] }, () => {
               parent: "1.0.0",
             });
             expect(identity.overrides).toEqual({
-              "@scope/real@1.2.3": { peer: "3.0.0" },
+              "alias@1.2.3": { ".": "npm:@scope/real@1.2.3", peer: "3.0.0" },
               "parent@1.0.0": { "leaf-cjs": "npm:leaf@2.4.0", deep: "5.0.0" },
             });
           }),
@@ -1267,7 +1267,7 @@ describe("Lambda external packages", { tags: ["unit", "local"] }, () => {
           });
           expect(identity.resolved).toEqual({ alias: "npm:real@1.2.3", parent: "1.0.0" });
           expect(identity.overrides).toEqual({
-            "real@1.2.3": { "leaf-cjs": "npm:leaf@2.4.0" },
+            "alias@1.2.3": { ".": "npm:real@1.2.3", "leaf-cjs": "npm:leaf@2.4.0" },
             "parent@1.0.0": { "leaf-cjs": "npm:leaf@2.4.0" },
           });
         }),
@@ -1481,29 +1481,53 @@ describe.skipIf(!integrationEnabled)(
     it.effect(
       "npm-installs aliases with pinned transitive dependencies",
       () =>
-        Effect.gen(function* () {
-          const files = yield* installResolvedPackages({
-            resolved: { odd: "npm:is-odd@3.0.1" },
-            overrides: { "is-odd@3.0.1": { "is-number": "6.0.0" } },
-            architecture: "arm64",
-          });
-          const aliasManifest = files.find((file) => file.path === "node_modules/odd/package.json");
-          const transitiveManifest = files.find(
-            (file) =>
-              file.path === "node_modules/is-number/package.json" ||
-              file.path === "node_modules/odd/node_modules/is-number/package.json",
-          );
-          expect(aliasManifest).toBeDefined();
-          expect(transitiveManifest).toBeDefined();
-          const decoder = new TextDecoder();
-          const alias = yield* Effect.try(() => JSON.parse(decoder.decode(aliasManifest?.content)));
-          const transitive = yield* Effect.try(() =>
-            JSON.parse(decoder.decode(transitiveManifest?.content)),
-          );
-          expect(alias.name).toBe("is-odd");
-          expect(alias.version).toBe("3.0.1");
-          expect(transitive.version).toBe("6.0.0");
-        }).pipe(Effect.provide(NodeServices.layer)),
+        // chalk@4.1.2 asks for supports-color@^7.1.0, which npm alone resolves
+        // to 7.2.0, so 7.1.0 only lands if the lockfile's pin reaches npm.
+        withLockfileFixture(
+          {
+            prefix: "alchemy-external-alias-pins-",
+            packageJson: { dependencies: { ch: "npm:chalk@^4.1.0" } },
+            lockfileName: "pnpm-lock.yaml",
+            lockfileContent: [
+              "lockfileVersion: '9.0'",
+              "importers:",
+              "  .:",
+              "    dependencies:",
+              "      ch:",
+              "        specifier: npm:chalk@^4.1.0",
+              "        version: chalk@4.1.2",
+              "snapshots:",
+              "  chalk@4.1.2:",
+              "    dependencies:",
+              "      supports-color: 7.1.0",
+              "  supports-color@7.1.0: {}",
+            ].join("\n"),
+          },
+          ({ cwd }) =>
+            Effect.gen(function* () {
+              const files = yield* installPackages({
+                cwd,
+                install: ["ch"],
+                architecture: "arm64",
+              });
+              const manifest = (paths: ReadonlyArray<string>) =>
+                Effect.try(() =>
+                  JSON.parse(
+                    new TextDecoder().decode(
+                      files.find((file) => paths.includes(file.path))?.content,
+                    ),
+                  ),
+                );
+              const alias = yield* manifest(["node_modules/ch/package.json"]);
+              const transitive = yield* manifest([
+                "node_modules/supports-color/package.json",
+                "node_modules/ch/node_modules/supports-color/package.json",
+              ]);
+              expect(alias.name).toBe("chalk");
+              expect(alias.version).toBe("4.1.2");
+              expect(transitive.version).toBe("7.1.0");
+            }),
+        ).pipe(Effect.provide(NodeServices.layer)),
       { timeout: 120_000 },
     );
 

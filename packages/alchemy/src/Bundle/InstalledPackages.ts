@@ -746,7 +746,42 @@ const addLockedGraphOverrides = <Node>(
   }
 };
 
-const parseLockedInstallPlan = (options: LockParseOptions): PackageInstallPlan => {
+const parseLockedInstallPlan = (options: LockParseOptions): PackageInstallPlan =>
+  keyAliasOverrides(parseLockedInstallPlanByName(options));
+
+/**
+ * npm matches an override by the name a dependency is installed under, so a
+ * root's pins keyed by the package an alias stands for (`real@1.2.3`) never
+ * apply to `alias: npm:real@1.2.3`. Moves them under the alias, restating the
+ * alias itself as `.` so npm doesn't read the rule as a conflicting override
+ * of the direct dependency.
+ */
+const keyAliasOverrides = (plan: PackageInstallPlan): PackageInstallPlan => {
+  const overrides: MutablePackageOverrides = { ...plan.overrides };
+  const moved = new Set<string>();
+  for (const [alias, spec] of Object.entries(plan.resolved)) {
+    if (!spec.startsWith("npm:")) continue;
+    const separator = spec.lastIndexOf("@");
+    if (separator <= "npm:".length) continue;
+    const realName = spec.slice("npm:".length, separator);
+    const version = spec.slice(separator + 1);
+    const selector = `${realName}@${version}`;
+    const pins = plan.overrides[selector];
+    if (typeof pins !== "object") continue;
+    overrides[`${alias}@${version}`] = { ...pins, ".": spec };
+    moved.add(selector);
+  }
+  for (const selector of moved) {
+    const separator = selector.lastIndexOf("@");
+    // Keep the rule when the real package is also a direct dependency.
+    if (plan.resolved[selector.slice(0, separator)] !== selector.slice(separator + 1)) {
+      delete overrides[selector];
+    }
+  }
+  return moved.size === 0 ? plan : { ...plan, overrides };
+};
+
+const parseLockedInstallPlanByName = (options: LockParseOptions): PackageInstallPlan => {
   switch (options.name) {
     case "package-lock.json":
       return parsePackageLock(options);
