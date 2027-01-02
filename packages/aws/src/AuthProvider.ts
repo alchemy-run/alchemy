@@ -1,5 +1,3 @@
-import * as NodeCrypto from "node:crypto";
-import * as NodeOs from "node:os";
 import { Endpoint as DistilledEndpoint } from "@distilled.cloud/aws";
 import * as DistilledAuth from "@distilled.cloud/aws/Auth";
 import type { CredentialsError } from "@distilled.cloud/aws/Credentials";
@@ -11,7 +9,7 @@ import {
   InvalidSSOToken,
 } from "@distilled.cloud/aws/Credentials";
 import * as STS from "@distilled.cloud/aws/sts";
-import { loadSharedConfigFiles } from "@distilled.cloud/aws/util/shared-config";
+import { getHomeDir, loadSharedConfigFiles } from "@distilled.cloud/aws/util/shared-config";
 import {
   AuthError,
   AuthProviderLayer,
@@ -1309,26 +1307,21 @@ const loginConsole = (config: Extract<AwsAuthConfig, { method: "console-login" }
 
 /**
  * `aws sso logout` only clears AWS CLI's own caches — it does not know about the
- * `<sha1(sso_session)>.credentials.json` file that `@distilled.cloud/aws`
- * writes alongside the SSO token. Without this cleanup, `loadProfileCredentials`
- * short-circuits on the stale distilled cache file after logout and appears to
- * stay logged in until the role creds hit their TTL.
+ * role credentials file that `@distilled.cloud/aws` writes alongside the SSO
+ * token. Without this cleanup, `loadProfileCredentials` short-circuits on the
+ * stale distilled cache file after logout and appears to stay logged in until
+ * the role creds hit their TTL.
  */
 const clearDistilledSsoCache = (ssoProfile: string) =>
   Effect.gen(function* () {
     const auth = yield* DistilledAuth.Default;
     const profile = yield* auth.loadProfile(ssoProfile);
-    const ssoSession = (profile as { sso_session?: string }).sso_session;
-    if (!ssoSession) return;
+    if (!profile.sso_session && !profile.sso_start_url) return;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const hash = NodeCrypto.createHash("sha1").update(ssoSession).digest("hex");
-    const cacheFile = path.join(
-      NodeOs.homedir(),
-      ".aws",
-      "sso",
-      "cache",
-      `${hash}.credentials.json`,
-    );
+    // The name and home distilled wrote the file under.
+    const name = DistilledAuth.ssoRoleCredentialsCacheName(profile);
+    const home = yield* getHomeDir();
+    const cacheFile = path.join(home, ".aws", "sso", "cache", `${name}.credentials.json`);
     yield* fs.remove(cacheFile).pipe(Effect.ignore);
   }).pipe(Effect.ignore);
