@@ -720,6 +720,133 @@ it.effect(
   { tags: ["unit", "local"] },
 );
 
+it.effect(
+  "writes bursts longer than the dev viewport to terminal scrollback exactly once",
+  () =>
+    Effect.gen(function* () {
+      const stdin = new InputStream();
+      const { service, stdout } = yield* makeLive({ stdin, captureConsole: true });
+      const cli = sigilCli().pipe(Layer.provide(Layer.succeed(Interaction, service)));
+      yield* Effect.gen(function* () {
+        const { startApplySession } = yield* Cli;
+        const session = yield* startApplySession(planWith([]), { dev: true });
+        yield* session.done("success");
+        yield* Effect.promise(() => stdout.waitFor("All levels"));
+        const api = yield* makeResourceOutput("Api");
+        api.stdout.push(Array.from({ length: 60 }, (_, i) => `burst-${i}\n`).join(""));
+        yield* Effect.promise(() => stdout.waitFor("burst-59"));
+        expect(stripVTControlCharacters(stdout.output).match(/burst-\d+/g)).toEqual(
+          Array.from({ length: 60 }, (_, i) => `burst-${i}`),
+        );
+        yield* Effect.promise(() => stdin.ready);
+        stdout.output = "";
+        stdin.write("/");
+        yield* Effect.promise(() => stdout.waitFor("filter by resource"));
+        expect(stdout.output).not.toContain("burst-59");
+        stdin.write("api");
+        yield* Effect.promise(() => stdout.waitFor("/ api"));
+        stdin.write("\r");
+        yield* Effect.promise(() => stdout.waitFor("Esc clear"));
+        stdout.output = "";
+        const web = yield* makeResourceOutput("Web");
+        web.stdout.push("hidden from scrollback\n");
+        api.stdout.push(Array.from({ length: 60 }, (_, i) => `filtered-${i}\n`).join(""));
+        yield* Effect.promise(() => stdout.waitFor("filtered-59"));
+        expect(stdout.output).not.toContain("hidden from scrollback");
+        expect(stripVTControlCharacters(stdout.output).match(/filtered-\d+/g)).toEqual(
+          Array.from({ length: 60 }, (_, i) => `filtered-${i}`),
+        );
+        yield* session.close!;
+      }).pipe(Effect.provide(cli));
+    }).pipe(
+      Effect.provide(Logger.layer([makePlainConsoleSink({ colors: false })])),
+      Effect.provideService(Console.Console, globalThis.console),
+    ),
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
+  "filters past and incoming dev logs by resource and restores hidden history",
+  () =>
+    Effect.gen(function* () {
+      const stdin = new InputStream();
+      const { service, stdout } = yield* makeLive({ stdin, captureConsole: true });
+      const cli = sigilCli().pipe(Layer.provide(Layer.succeed(Interaction, service)));
+      yield* Effect.gen(function* () {
+        const { startApplySession } = yield* Cli;
+        const session = yield* startApplySession(planWith([]), { dev: true });
+        yield* session.done("success");
+        const api = makeResourceLogger("Site/Api");
+        const web = makeResourceLogger("Web");
+        yield* api("stdout", "earlier request");
+        yield* web("stdout", "Api mentioned in message");
+        yield* Effect.promise(() => stdout.waitFor("Api mentioned in message"));
+        yield* Effect.promise(() => stdin.ready);
+        const press = (key: string, marker: string) =>
+          Effect.promise(async () => {
+            stdout.output = "";
+            stdin.write(key);
+            await stdout.waitFor(marker);
+            return stripVTControlCharacters(stdout.output);
+          });
+        yield* press("p", "p show plan/output");
+        yield* press("/", "filter by resource");
+        const filtered = yield* press("api", "1 matching");
+        expect(filtered).not.toContain("Api mentioned in message");
+        yield* press("\r", "Esc clear");
+        stdout.output = "";
+        yield* web("stdout", "hidden update");
+        yield* api("stderr", "new request");
+        yield* Effect.promise(() => stdout.waitFor("new request"));
+        expect(stdout.output).not.toContain("hidden update");
+        yield* press("/", "Enter apply");
+        yield* press("\x15", "hidden update");
+        yield* press("\x1b", "End follow");
+        for (let i = 0; i < 30; i++) yield* api("stdout", `request number ${i}`);
+        yield* Effect.promise(() => stdout.waitFor("request number 29"));
+        yield* press("\x1b[H", "earlier request");
+        stdout.output = "";
+        yield* api("stdout", "latest request");
+        yield* Effect.promise(() => stdout.waitFor("33 matching"));
+        expect(stdout.output).not.toContain("latest request");
+        yield* press("\x1b[F", "latest request");
+        const resumed = yield* press("\x1b", "35 matching");
+        expect(resumed).not.toContain("earlier request");
+        expect(resumed).not.toContain("hidden update");
+        yield* Effect.logWarning("slow response").pipe(Effect.annotateLogs("fqn", "Site/Api"));
+        yield* Effect.logError("broken page").pipe(Effect.annotateLogs("fqn", "Web"));
+        yield* Effect.promise(() => stdout.waitFor("broken page"));
+        yield* press("l", "Debug+");
+        yield* press("l", "Info+");
+        yield* press("l", "Warn+");
+        yield* press("/", "filter by resource");
+        yield* press("api", "1 matching");
+        yield* press("\r", "Esc clear");
+        yield* press("l", "No matching logs");
+        yield* press("l", "Fatal+");
+        const restored = yield* press("l", "34 matching");
+        expect(restored).toContain("slow response");
+        expect(restored).not.toContain("broken page");
+        yield* press("\x1b", "37 matching");
+        yield* press("/", "filter by resource");
+        yield* press("api", "34 matching");
+        yield* web(
+          "stdout",
+          "expired line\nalso expired\n" + "retained line\n".repeat(1999) + "last line",
+        );
+        yield* Effect.promise(() => stdout.waitFor("No matching logs"));
+        const replay = yield* press("\x1b", "last line");
+        expect(replay).toContain("retained line");
+        expect(replay).not.toContain("expired line");
+        yield* session.close!;
+      }).pipe(Effect.provide(cli));
+    }).pipe(
+      Effect.provide(Logger.layer([makePlainConsoleSink({ colors: false })])),
+      Effect.provideService(Console.Console, globalThis.console),
+    ),
+  { tags: ["unit", "local"] },
+);
+
 // `p` hides the dev widget; a hot reload opens a fresh session and must not
 // bring it back — the user's choice outlives the generation that made it.
 it.effect(

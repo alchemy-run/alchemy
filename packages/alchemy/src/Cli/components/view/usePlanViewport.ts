@@ -59,6 +59,7 @@ export const usePlanViewport = (options: {
   readonly lineBudget: number;
   readonly collapsible: boolean;
   readonly collapsed: boolean;
+  readonly editingFilter?: boolean;
 }): PlanWindow => {
   const { tree, state, lineBudget, collapsible, collapsed } = options;
   const { rows, detailed } = tree;
@@ -108,6 +109,7 @@ export const usePlanViewport = (options: {
     }));
 
   useTerminalInput((input, key) => {
+    if (options.editingFilter) return;
     if (collapsible && !key.ctrl && !key.meta && input.toLowerCase() === "p") {
       tree.setExpanded(collapsed);
       return;

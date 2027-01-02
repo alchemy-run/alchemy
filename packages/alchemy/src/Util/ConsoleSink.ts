@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Logger from "effect/Logger";
 import type * as LogLevel from "effect/LogLevel";
@@ -8,6 +9,17 @@ import { recordOf, safeStringify, severities } from "./LogRecord.ts";
 import { formatResourceTag } from "./ResourceOutput.ts";
 import { colorsEnabled, terminalStyle } from "./Terminal.ts";
 import { theme } from "./Theme.ts";
+
+/** An interactive viewer can consume a resource line in place of scrollback. */
+export const ResourceLogViewer = Context.Reference<
+  | ((
+      fqn: string,
+      level: LogLevel.Severity,
+      line: string,
+      write: (text: string) => void,
+    ) => boolean)
+  | undefined
+>("alchemy/ResourceLogViewer", { defaultValue: () => undefined });
 
 export interface PrettyLoggerOptions {
   /**
@@ -66,7 +78,13 @@ export const makePlainConsoleSink = (options: PrettyLoggerOptions = {}) => {
     const console = options.fiber.getRef(Console.Console);
     const text = record.kind === "log" ? record.data.message : record.data.text;
     const { [LogAnnotation.fqn]: fqn, ...attributes } = record.attributes;
-    console.log(
+    const viewer = options.fiber.getRef(ResourceLogViewer);
+    const write = (text: string) => console.log(text);
+    const print = (line: string) => {
+      if (typeof fqn !== "string" || !viewer?.(fqn, severities[record.level], line, write))
+        write(line);
+    };
+    print(
       prettyLine({
         date: new Date(record.time),
         level: severities[record.level],
@@ -76,8 +94,8 @@ export const makePlainConsoleSink = (options: PrettyLoggerOptions = {}) => {
       }),
     );
     for (const [key, value] of Object.entries(attributes)) {
-      console.log(`  ${key}: ${typeof value === "string" ? value : safeStringify(value)}`);
+      print(`  ${key}: ${typeof value === "string" ? value : safeStringify(value)}`);
     }
-    if (record.kind === "log" && record.data.cause !== null) console.log(record.data.cause);
+    if (record.kind === "log" && record.data.cause !== null) print(record.data.cause);
   });
 };
