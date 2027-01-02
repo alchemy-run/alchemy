@@ -1,0 +1,134 @@
+---
+title: "Part 1: Your First Stack"
+description: Declare an Auth0 API and a Machine to Machine application allowed to call it, deploy them, and request a token.
+sidebar:
+  order: 1
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+Build the identity side of a reports service: an API that Auth0 issues tokens for, and a backend worker that gets those tokens with its own credentials. Part 2 adds an Action that puts the worker's customer in every token.
+
+The finished code is in [`examples/auth0-action`](https://github.com/alchemy-run/alchemy/tree/main/examples/auth0-action).
+
+## Prerequisites
+
+Finish [Auth0 setup](/auth0/setup), with a development tenant.
+
+## Install
+
+<PackageManagers add="alchemy effect @alchemy.run/auth0" />
+
+## Create the Stack
+
+```typescript title="alchemy.run.ts"
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "Auth0ActionExample",
+  { providers: Auth0.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    return {};
+  }),
+);
+```
+
+`Auth0.providers()` deploys to the tenant your profile names.
+
+## Declare an API
+
+```typescript title="src/api.ts"
+import * as Auth0 from "@alchemy.run/auth0";
+
+export const ReportsApi = Auth0.ResourceServer("ReportsApi", {
+  scopes: [{ value: "read:reports", description: "Read reports" }],
+});
+```
+
+An **API** (a resource server, in the Management API) is what Auth0 issues access tokens for. A token names the API it's for in its `aud` claim, and carries the scopes the caller was granted. The API lives in its own module because the Action in part 2 uses it too.
+
+## Add it to the Stack
+
+```diff lang="typescript"
+// alchemy.run.ts
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
++import { ReportsApi } from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "Auth0ActionExample",
+  { providers: Auth0.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+-    return {};
++    const api = yield* ReportsApi;
++
++    return { audience: api.identifier };
+  }),
+);
+```
+
+`identifier` is the API's audience, the value a caller asks for a token with. Leave it out of the props and Alchemy generates one from your app, stage and id, like `https://Auth0ActionExample-ReportsApi-…`.
+
+## Add a Machine to Machine application
+
+```diff lang="typescript"
+// alchemy.run.ts
+  Effect.gen(function* () {
+    const api = yield* ReportsApi;
+
++    const worker = yield* Auth0.Client("ReportsWorker", {
++      appType: "non_interactive",
++      grantTypes: ["client_credentials"],
++    });
++
+-    return { audience: api.identifier };
++    return {
++      domain: worker.domain,
++      clientId: worker.clientId,
++      audience: api.identifier,
++    };
+  }),
+```
+
+A **Machine to Machine application** has a client ID and secret and no user. It exchanges them for a token with the `client_credentials` grant.
+
+## Grant it the API
+
+```diff lang="typescript"
+// alchemy.run.ts
+    const worker = yield* Auth0.Client("ReportsWorker", {
+      appType: "non_interactive",
+      grantTypes: ["client_credentials"],
+    });
+
++    yield* Auth0.ClientGrant("ReportsWorkerGrant", {
++      clientId: worker.clientId,
++      audience: api.identifier,
++      scope: ["read:reports"],
++    });
++
+    return {
+```
+
+A **client grant** lets one application get tokens for one API, with the scopes it lists. Without it, Auth0 refuses the worker's token request.
+
+## Deploy
+
+<PackageManagers run="alchemy deploy" />
+
+The deploy prints `domain`, `clientId` and `audience`.
+
+## Request a token
+
+Copy the worker's client secret from the [Auth0 dashboard](https://manage.auth0.com) (**Applications → Applications**, the application named `Auth0ActionExample-ReportsWorker-…`, **Settings**), then ask for a token:
+
+```sh
+curl -s "https://<domain>/oauth/token" \
+  -H "content-type: application/json" \
+  -d '{"grant_type":"client_credentials","client_id":"<clientId>","client_secret":"<secret>","audience":"<audience>"}'
+```
+
+The response's `access_token` is a JWT. Its payload has your API in `aud` and `read:reports` in `scope`.

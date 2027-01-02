@@ -44,7 +44,7 @@ env:
   # What `pkg pack` packs, in the job that asks whether the engine is packed and
   # the one that packs. Keep the @alchemy.run list in sync with `build:pkg`.
   PKG_GROUP_ALCHEMY: "alchemy=./packages/alchemy"
-  PKG_GROUP_PACKAGES: "@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,discord,stripe,polar,cloudflare,gcp,azure,aws,domain,symbolic,symbolic-linux-x64,symbolic-linux-arm64,symbolic-darwin-arm64,symbolic-darwin-x64,symbolic-win32-x64,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}"
+  PKG_GROUP_PACKAGES: "@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,auth0,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,discord,stripe,polar,cloudflare,gcp,azure,aws,domain,symbolic,symbolic-linux-x64,symbolic-linux-arm64,symbolic-darwin-arm64,symbolic-darwin-x64,symbolic-win32-x64,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}"
 
 concurrency:
   # Label events get a group per label so adding an unrelated label (such as

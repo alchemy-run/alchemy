@@ -1,0 +1,96 @@
+---
+title: Multi-factor authentication
+description: Choose which second factors Auth0 users may enroll, when Auth0 asks for one, how long a browser is remembered, and each factor's settings, from a Stack.
+---
+
+import StateMachine from "../../../components/diagrams/StateMachine.astro";
+
+**Multi-factor authentication** (MFA) asks a user for a second proof after their password: a code from an authenticator app, a passkey or security key, a push to their phone, or a code by email or text. Auth0 runs the enrollment and challenge screens as part of [Universal Login](/auth0/universal-login).
+
+Two tenant-wide settings decide how it works. The **factors** are which second proofs users may enroll. The **policy** is when Auth0 asks for one: on every login, only on risky ones, or never.
+
+<StateMachine
+  states={[
+    { id: "password", label: "password checked", col: 0, row: 0, start: true },
+    { id: "enroll", label: "enroll a factor", col: 1, row: 1 },
+    { id: "challenge", label: "second factor", col: 1, row: 0, tone: "accent" },
+    { id: "done", label: "logged in", col: 2, row: 0, end: true },
+  ]}
+  transitions={[
+    { from: "password", to: "challenge", label: "policy asks" },
+    { from: "password", to: "enroll", label: "none enrolled" },
+    { from: "challenge", to: "done", label: "code ok" },
+    { from: "enroll", to: "done", label: "enrolled" },
+    { from: "password", to: "done", label: "browser remembered", bend: -0.5, dashed: true },
+  ]}
+  caption="With a policy that asks for MFA, a user who has no factor yet enrolls one; a user who has one proves it. A browser the user asked Auth0 to remember skips the step until it expires."
+/>
+
+## Enable factors
+
+Declare one `Auth0.GuardianFactor` per factor you manage:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.GuardianFactor("Otp", { name: "otp", enabled: true });
+yield* Auth0.GuardianFactor("Passkeys", { name: "webauthn-platform", enabled: true });
+yield* Auth0.GuardianFactor("SecurityKeys", { name: "webauthn-roaming", enabled: true });
+yield* Auth0.GuardianFactor("RecoveryCode", { name: "recovery-code", enabled: true });
+```
+
+| Factor | What the user proves with |
+| --- | --- |
+| `otp` | a code from an authenticator app |
+| `webauthn-platform` | the device's own passkey or biometrics |
+| `webauthn-roaming` | a security key |
+| `push-notification` | a push to Auth0 Guardian, or to your own app |
+| `email` | a code by email |
+| `sms` | a code by text or voice call |
+| `duo` | Duo Security |
+| `recovery-code` | a one-time recovery code, when the other factor is lost |
+
+## Require MFA
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.GuardianPolicy("Mfa", { policies: ["all-applications"] });
+```
+
+`["confidence-score"]` asks only when Auth0 rates a login as risky (Adaptive MFA), and `[]` never asks, leaving it to your [Actions](/auth0/actions). Machine to Machine tokens never use MFA.
+
+`Auth0.RiskAssessment` sets what Adaptive MFA scores, like how long a device counts as known:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.RiskAssessment("Risk", { enabled: true, newDevice: { rememberFor: 7 } });
+```
+
+## Remember a browser
+
+`Auth0.GuardianConfig` offers a "Remember this device" checkbox, and sets how long a remembered browser skips MFA, in seconds:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.GuardianConfig("MfaSessions", {
+  displayRememberMeCheckbox: true,
+  mfaSessionInactivityTimeout: 7 * 24 * 3600,
+  mfaSessionOverallTimeout: 30 * 24 * 3600,
+});
+```
+
+## Factor settings
+
+Some factors have settings of their own:
+
+- `Auth0.GuardianEmailConfig` and `Auth0.GuardianPhoneConfig` set the code's length and lifetime; the phone factor also chooses text, voice or both, and sends through the tenant's [phone provider](/auth0/universal-login#emails-and-text-messages).
+- `Auth0.GuardianPushConfig` chooses Auth0's Guardian app, or your own app with its APNs, Firebase or Amazon SNS credentials.
+- `Auth0.GuardianDuoConfig` holds the keys of a Duo application.
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.GuardianFactor("Email", { name: "email", enabled: true });
+yield* Auth0.GuardianEmailConfig("EmailCodes", { otpLength: 8, otpExpirationTime: 600 });
+```
+
+## Users' enrollments, from your code
+
+A user's enrolled factors are their data, managed with bindings: `Auth0.CreateGuardianEnrollmentTicket()` creates a link a user opens to enroll, and `Auth0.ListUserEnrollments()` and `Auth0.DeleteGuardianEnrollment()` list and remove what they enrolled. See [Bindings and scopes](/auth0/bindings-and-scopes).
+
+## Settings the Stack puts back
+
+Factors, the policy and every factor setting exist once per tenant. The first deploy records the values your props change, and destroying the Stack writes them back. Credentials Auth0 never returns, like an APNs certificate, can be put back only when the tenant had none before. See [Tenant settings](/auth0/tenant-settings).

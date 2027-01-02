@@ -1,4 +1,5 @@
 import * as Archil from "@alchemy.run/archil";
+import * as Auth0 from "@alchemy.run/auth0";
 import * as AWS from "@alchemy.run/aws";
 import * as Azure from "@alchemy.run/azure";
 import * as Boat from "@alchemy.run/boat";
@@ -44,6 +45,7 @@ export default Alchemy.Stack(
       Archil.providers(),
       Modal.providers(),
       Boat.providers(),
+      Auth0.providers(),
     ),
     state: Cloudflare.state(),
   },

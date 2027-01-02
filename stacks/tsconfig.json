@@ -10,6 +10,7 @@
   "references": [
     { "path": "../packages/alchemy/tsconfig.json" },
     { "path": "../packages/aws/tsconfig.json" },
+    { "path": "../packages/auth0/tsconfig.json" },
     { "path": "../packages/axiom/tsconfig.json" },
     { "path": "../packages/cloudflare/tsconfig.json" },
     { "path": "../packages/fly/tsconfig.json" },

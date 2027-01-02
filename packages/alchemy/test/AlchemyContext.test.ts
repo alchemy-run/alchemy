@@ -4,6 +4,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import path from "pathe";
 import { AlchemyContext, AlchemyContextLive, dotAlchemyDirectory } from "@/AlchemyContext.ts";
@@ -21,6 +22,7 @@ const makeContextWithEnv = (env: Record<string, string>) =>
           Layer.provide(
             Layer.mergeAll(
               ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+              Path.layer,
               FileSystem.layerNoop({
                 makeDirectory: (directory) =>
                   Effect.sync(() => {

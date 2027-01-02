@@ -1,0 +1,117 @@
+---
+title: Organizations
+description: Model your business customers as Auth0 organizations, each with its own members, login connections, branding and email domains, and manage members and invitations from your code.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+An **organization** is one of your business customers in a B2B app. Its **members** are the users who work there, and it has its own login options: the connections its members may use (often the customer's own company login), its own logo and colors on the login page, and its own roles for each member. A token issued for a member carries the organization's ID (`org_id`), so your API knows whose data the request is about.
+
+A user can belong to several organizations, and a member's roles in one don't apply in another. Members, invitations and their roles change while your app runs, so they're managed from your code; the organization and its login options are declared in the Stack.
+
+<Tree
+  nodes={[
+    { id: "tenant", label: "acme-saas", type: "tenant", icon: "key-round", areas: ["acme users", "globex corp"], phoneAreas: ["acme", "users", "globex", "corp"], colGap: 3.5 },
+    { id: "acme", label: "Acme", type: "organization", parent: "tenant", dashed: true, icon: "building", areas: ["sam ana"], phoneAreas: ["sam ana"] },
+    { id: "sam", label: "sam", type: "member · admin", parent: "acme", icon: "user" },
+    { id: "ana", label: "ana", type: "member", parent: "acme", icon: "user" },
+    { id: "globex", label: "Globex", type: "organization", parent: "tenant", dashed: true, icon: "building", areas: ["joe"] },
+    { id: "joe", label: "joe", type: "member", parent: "globex", icon: "user" },
+    { id: "users", label: "Users", type: "database connection", parent: "tenant", icon: "database" },
+    { id: "corp", label: "Globex SSO", type: "OIDC connection", parent: "tenant", icon: "lock" },
+  ]}
+  links={[
+    { from: "acme", to: "users", label: "enabled" },
+    { from: "globex", to: "corp", label: "enabled" },
+  ]}
+  caption="Two customers in one tenant. Acme's members log in with email and password; Globex's members log in with Globex's own identity provider. Connections belong to the tenant, and each organization enables the ones its members use."
+/>
+
+## Create an organization
+
+```typescript title="alchemy.run.ts"
+const acme = yield* Auth0.Organization("Acme", {
+  displayName: "Acme Corp",
+  branding: {
+    logoUrl: "https://acme.example.com/logo.png",
+    colors: { primary: "#0059d6", pageBackground: "#ffffff" },
+  },
+});
+```
+
+The organization's `name` is what a user types or your app passes at login. Leave it out and Alchemy generates one, in lowercase, from your app, stage and id. Every setting updates in place, the name included.
+
+## Choose how its members log in
+
+`enabledConnections` lists the [connections](/auth0/connections) the organization's login page offers. With `assignMembershipOnLogin`, anyone who logs in through that connection becomes a member; with `isSignupEnabled`, new users can sign up there too:
+
+```typescript title="alchemy.run.ts"
+const users = yield* Auth0.Connection("Users", { strategy: "auth0" });
+const acme = yield* Auth0.Organization("Acme", {
+  displayName: "Acme Corp",
+  enabledConnections: [
+    { connectionId: users.connectionId, assignMembershipOnLogin: true, isSignupEnabled: true },
+  ],
+});
+```
+
+An application decides whether it logs users in to an organization with its `organizationUsage` setting: `deny`, `allow` or `require`.
+
+## Route employees by their email domain
+
+A discovery domain sends anyone who types an email at that domain to the organization's login:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.OrganizationDiscoveryDomain("AcmeDomain", {
+  organizationId: acme.organizationId,
+  domain: "acme.com",
+});
+```
+
+Auth0 verifies the domain when the TXT record it asks for is published: create a record named `verificationHost` with the value `verificationTxt`, for example with a DNS resource in the same Stack.
+
+## Members and invitations, from your code
+
+Bindings manage members while your app runs. Invite someone, and Auth0 emails them a link to join. `Acme` is the organization, declared in a module the Stack and the runtime both import (see [Bind to one resource](/auth0/bindings-and-scopes#bind-to-one-resource-or-to-the-tenant)):
+
+```typescript title="src/invite.ts"
+const invite = yield* Auth0.CreateOrganizationInvitation(Acme);
+// in a handler:
+yield* invite({
+  inviter: { name: "Sam" },
+  invitee: { email: "ana@acme.com" },
+  client_id: webClientId,
+});
+```
+
+`Auth0.AddOrganizationMembers`, `Auth0.AssignOrganizationMemberRoles` and `Auth0.ListOrganizationMembers` bind the same way. See [Bindings and scopes](/auth0/bindings-and-scopes).
+
+## Let a customer set up their own login
+
+**Self-service SSO** lets a customer's admin connect their company's identity provider to your tenant, without you in the loop. A profile sets which providers they may choose and the attributes to map:
+
+```typescript title="alchemy.run.ts"
+const sso = yield* Auth0.SelfServiceProfile("CustomerSso", {
+  description: "SSO setup for customers",
+  allowedStrategies: ["samlp", "oidc", "okta", "waad"],
+});
+```
+
+At run time, `Auth0.CreateSsoTicket(sso)` creates the link one customer's admin opens to go through the setup. Self-service SSO is an Enterprise feature.
+
+## Machine to Machine access for one customer
+
+A service can get tokens on behalf of one organization, so they carry its `org_id`. Set `organizationUsage` on the [client grant](/auth0/applications), and associate the grant with the organization:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.OrganizationClientGrant("AcmeWorker", {
+  organizationId: acme.organizationId,
+  clientGrantId: grant.clientGrantId,
+});
+```
+
+## Metadata
+
+`metadata` holds your own key-value pairs, which Actions read at login (`event.organization.metadata`). Alchemy marks its organizations with `alchemy_stack`, `alchemy_stage` and `alchemy_id` keys, since Auth0 allows only letters, digits and `_` in organization metadata keys, and an organization without them is never deleted by `alchemy nuke`.
+
+Every prop is in the [API reference](/providers/auth0/reference/organizations#organization).

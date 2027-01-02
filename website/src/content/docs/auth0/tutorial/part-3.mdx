@@ -1,0 +1,148 @@
+---
+title: "Part 3: Testing"
+description: Deploy your Auth0 Stack in a test, request a real token, check the Action's claim, and tear everything down.
+sidebar:
+  order: 3
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+Test the real thing: deploy the Stack to your development tenant, request a token as the worker, check its claim, and destroy everything.
+
+## Install the test harness
+
+<PackageManagers dev="@alchemy.run/test" />
+
+## Return the worker's secret
+
+```diff lang="typescript"
+// alchemy.run.ts
+    return {
+      domain: worker.domain,
+      clientId: worker.clientId,
++      clientSecret: worker.clientSecret,
+      audience: api.identifier,
+      organizationId: acme.organizationId,
+    };
+```
+
+The test requests tokens with it. `clientSecret` is `Redacted`, so it stays out of logs.
+
+## Deploy the Stack in a test
+
+```typescript title="test/integ.test.ts"
+import { expect } from "bun:test";
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Test from "@alchemy.run/test/Bun";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import Stack from "../alchemy.run.ts";
+
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  providers: Auth0.providers(),
+  state: Alchemy.localState(),
+});
+
+const stack = beforeAll(deploy(Stack), { timeout: 240_000 });
+
+afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 180_000 });
+```
+
+`beforeAll(deploy(Stack))` deploys once for the whole file, and `afterAll` destroys it. The test deploys its own stage, `test_<user>`, so it never touches the `live_<user>` stage `alchemy deploy` uses.
+
+## Request a token
+
+```diff lang="typescript"
+// test/integ.test.ts
+import { expect } from "bun:test";
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Test from "@alchemy.run/test/Bun";
+import * as Alchemy from "alchemy";
++import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
++import * as FetchHttpClient from "effect/http/FetchHttpClient";
++import * as HttpClient from "effect/http/HttpClient";
++import * as HttpClientRequest from "effect/http/HttpClientRequest";
++import * as Redacted from "effect/Redacted";
+import Stack from "../alchemy.run.ts";
+
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  providers: Auth0.providers(),
+  state: Alchemy.localState(),
+});
+
++class TokenRequestFailed extends Data.TaggedError("TokenRequestFailed")<{
++  readonly status: number;
++}> {}
++
++const tokenClaims = (input: {
++  domain: string;
++  clientId: string;
++  clientSecret: Redacted.Redacted<string> | undefined;
++  audience: string;
++}) =>
++  Effect.gen(function* () {
++    const response = yield* HttpClient.execute(
++      HttpClientRequest.post(`https://${input.domain}/oauth/token`).pipe(
++        HttpClientRequest.bodyJsonUnsafe({
++          grant_type: "client_credentials",
++          client_id: input.clientId,
++          client_secret: input.clientSecret ? Redacted.value(input.clientSecret) : "",
++          audience: input.audience,
++        }),
++      ),
++    );
++    if (response.status !== 200) {
++      return yield* new TokenRequestFailed({ status: response.status });
++    }
++    const body = (yield* response.json) as { access_token: string };
++    return yield* Effect.sync(
++      () =>
++        JSON.parse(
++          Buffer.from(body.access_token.split(".")[1] ?? "", "base64url").toString("utf8"),
++        ) as Record<string, unknown>,
++    );
++  }).pipe(Effect.provide(FetchHttpClient.layer));
++
+const stack = beforeAll(deploy(Stack), { timeout: 240_000 });
+```
+
+`tokenClaims` requests a token as the worker, the same request as `curl` in part 1, and returns its payload's claims.
+
+## Check the claim
+
+```diff lang="typescript"
+// test/integ.test.ts
++import * as Schedule from "effect/Schedule";
+import Stack from "../alchemy.run.ts";
++import { ORG_CLAIM } from "../src/org-claim.ts";
+
+afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 180_000 });
++
++test(
++  "the worker's token carries its organization's ID",
++  Effect.gen(function* () {
++    const out = yield* stack;
++    // A new Action takes a few seconds to run on every token request.
++    const claims = yield* tokenClaims(out).pipe(
++      Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 4 }),
++      Effect.repeat({
++        schedule: Schedule.spaced("4 seconds"),
++        until: (claims) => claims[ORG_CLAIM] !== undefined,
++        times: 10,
++      }),
++    );
++    expect(claims[ORG_CLAIM]).toEqual(out.organizationId);
++    expect(claims.aud).toEqual(out.audience);
++  }),
++  { timeout: 120_000 },
++);
+```
+
+Each attempt requests one token, until the claim shows up. Keep the attempts few: Auth0 counts every Machine to Machine token your tenant issues against your plan.
+
+## Run it
+
+<PackageManagers script={`bun test`} />
+
+Set `NO_DESTROY=1` to keep the deployment while you work on the test.

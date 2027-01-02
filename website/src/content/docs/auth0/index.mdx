@@ -1,0 +1,85 @@
+---
+title: Auth0
+description: Declare an Auth0 tenant's applications, APIs, connections, organizations, roles, Actions and security settings in a Stack, and call the Management API from your runtimes.
+---
+
+import HubMap from "../../../components/HubMap.astro";
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Auth0 is a hosted identity platform. It signs people in to your apps, with passwords, passkeys, social logins or their company's single sign-on, and issues the OAuth 2.0 and OpenID Connect tokens your APIs check. Its login pages, multi-factor authentication and attack protection run on Auth0, so your app never handles a password.
+
+It also runs your own Node code, called **Actions**, inside its login and token flows: to add a claim to a token, refuse a sign-up, or call your systems. **Organizations** model your business customers, each with its own members and ways to log in.
+
+**New to Auth0?** Start with [What is Auth0?](/auth0/what-is-auth0).
+
+## A quick example
+
+Declare an API, and a Machine to Machine application allowed to call it:
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Effect from "effect/Effect";
+import AddClaims from "./src/add-claims.ts";
+
+export default Alchemy.Stack(
+  "Identity",
+  { providers: Auth0.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const orders = yield* Auth0.ResourceServer("Orders", {
+      scopes: [{ value: "read:orders" }, { value: "write:orders" }],
+    });
+    const worker = yield* Auth0.Client("Worker", {
+      appType: "non_interactive",
+      grantTypes: ["client_credentials"],
+    });
+    yield* Auth0.ClientGrant("WorkerReadsOrders", {
+      clientId: worker.clientId,
+      audience: orders.identifier,
+      scope: ["read:orders"],
+    });
+    yield* AddClaims;
+    return { audience: orders.identifier, clientId: worker.clientId };
+  }),
+);
+```
+
+Write an Action that adds a claim to every Machine to Machine token the tenant issues:
+
+```typescript title="src/add-claims.ts"
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+
+export default class AddClaims extends Auth0.Action<AddClaims>()(
+  "AddClaims",
+  { main: import.meta.url, trigger: "credentials-exchange", env: { GREETING: "hello" } },
+  Effect.gen(function* () {
+    return {
+      onExecuteCredentialsExchange: (
+        event: Auth0.CredentialsExchangeEvent,
+        api: Auth0.CredentialsExchangeApi,
+      ) =>
+        Effect.gen(function* () {
+          const greeting = yield* Config.String("GREETING");
+          api.accessToken.setCustomClaim("https://example.com/greeting", greeting);
+          api.accessToken.setCustomClaim("https://example.com/client", event.client.name);
+        }),
+    };
+  }),
+) {}
+```
+
+Deploy it:
+
+<PackageManagers run="alchemy deploy" />
+
+## Where to start
+
+**Want to build?** Connect a tenant in [Setup](/auth0/setup), then follow the [tutorial](/auth0/tutorial/part-1).
+
+**Looking for something specific?** Every section of these docs is listed below, and every resource is in the generated [API reference](/providers).
+
+## The docs
+
+<HubMap />

@@ -17,6 +17,9 @@ export AWS_ACCOUNT_ID=000000000000
 export AWS_REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-us-east-1}}"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 
+export AUTH0_DOMAIN=alchemy-fake-local.auth0.com
+export AUTH0_CLIENT_ID=alchemy-fake-local-auth0-client-id
+export AUTH0_CLIENT_SECRET=alchemy-fake-local-auth0-client-secret
 export AXIOM_TOKEN=alchemy-fake-local-axiom-token
 export AXIOM_API_KEY="$AXIOM_TOKEN"
 export AXIOM_ORG_ID=alchemy-local

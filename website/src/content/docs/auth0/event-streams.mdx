@@ -1,0 +1,86 @@
+---
+title: Event streams
+description: Push changes in an Auth0 tenant — users created, organization members added — as CloudEvents to a webhook, AWS EventBridge or an Action, and inspect and redeliver events from your code.
+---
+
+import Fanout from "../../../components/diagrams/Fanout.astro";
+
+An **event stream** pushes changes in your tenant to you as they happen: a user created, updated or deleted, an organization created, a member added to one. Each event is a [CloudEvent](https://cloudevents.io), and a stream delivers the types it subscribes to, to a webhook URL, an AWS EventBridge partner event source in your AWS account, or an Auth0 Action.
+
+Use it to keep your own database in step with Auth0's users, without polling. Event streams are a paid feature.
+
+<Fanout
+  item={{ title: "event", lines: ['"specversion": "1.0"', '"type": "user.created"', '"id": "evt_01JX…"'] }}
+  group="acme · event streams"
+  routes={[
+    { label: "Users", condition: ['"user.created"', '"user.updated"', '"user.deleted"'], target: { label: "api.example.com", type: "webhook" }, match: true },
+    { label: "Orgs", condition: ['"organization.created"', '"organization.member.added"'], target: { label: "api.example.com", type: "webhook" }, match: false },
+    { label: "Bus", condition: ['"user.created"'], target: { label: "EventBridge", type: "your AWS account" }, match: true },
+  ]}
+  caption="Every stream subscribed to user.created gets its own copy of the event. The Orgs stream doesn't subscribe to it, so it delivers nothing."
+/>
+
+## Stream to a webhook
+
+```typescript title="alchemy.run.ts"
+const stream = yield* Auth0.EventStream("Users", {
+  subscriptions: ["user.created", "user.updated", "user.deleted"],
+  destination: {
+    type: "webhook",
+    endpoint: "https://api.example.com/auth0/events",
+    authorization: { method: "bearer", token: yield* Config.Redacted("AUTH0_EVENTS_TOKEN") },
+  },
+});
+```
+
+Auth0 posts each event with the token in the `Authorization` header, so your endpoint checks the header before it trusts the body. To use a header of your own instead, set `authorization: { method: "custom_header", headerKey, headerValue }`.
+
+The token is write-only: Auth0 never returns it, and Alchemy keeps only a hash in state to notice when it changes.
+
+[`examples/auth0-event-stream`](https://github.com/alchemy-run/alchemy/tree/main/examples/auth0-event-stream) delivers to a Cloudflare Worker that checks the token and keeps each event in a Durable Object.
+
+## Stream to AWS EventBridge
+
+```typescript title="alchemy.run.ts"
+const stream = yield* Auth0.EventStream("Bus", {
+  subscriptions: ["user.created"],
+  destination: { type: "eventbridge", awsAccountId: "123456789012", awsRegion: "us-east-1" },
+});
+```
+
+Auth0 creates a partner event source in that AWS account and region, named in `stream.destination.awsPartnerEventSource`. Associate it with an event bus in AWS, and route its events with EventBridge rules. Auth0 can't change an EventBridge destination, so changing the account or region replaces the stream.
+
+## Stream to an Action
+
+A destination of `{ type: "action", actionId }` hands each event to an Action on the `event-stream` trigger, which runs inside Auth0 with no endpoint of yours. See [Actions](/auth0/actions).
+
+## Pause a stream
+
+`status: "disabled"` stops delivery and keeps the stream and its settings:
+
+```typescript title="alchemy.run.ts"
+const stream = yield* Auth0.EventStream("Users", {
+  subscriptions: ["user.created"],
+  destination: {
+    type: "webhook",
+    endpoint: "https://api.example.com/auth0/events",
+    authorization: { method: "bearer", token: yield* Config.Redacted("AUTH0_EVENTS_TOKEN") },
+  },
+  status: "disabled",
+});
+```
+
+## Inspect and redeliver from your code
+
+When your endpoint was down, failed deliveries can be sent again. Bindings to the stream list its deliveries, redeliver failed events, and send a test event:
+
+```typescript title="src/redeliver.ts"
+const listDeliveries = yield* Auth0.ListEventDeliveries(Users);
+const redeliver = yield* Auth0.RedeliverEvent(Users);
+// in a handler:
+yield* redeliver(eventId);
+```
+
+`Auth0.RedeliverEvents`, `Auth0.GetEventDelivery` and `Auth0.SendTestEvent` bind the same way. See [Bindings and scopes](/auth0/bindings-and-scopes).
+
+Event streams carry no metadata, so Alchemy knows its own by the name it generated, and `alchemy nuke` never lists a stream it didn't create. For the tenant's logs (logins, failures, API calls) rather than changes to its objects, use a [log stream](/auth0/log-streams).

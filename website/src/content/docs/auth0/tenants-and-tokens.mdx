@@ -1,0 +1,69 @@
+---
+title: Tenants and tokens
+description: How an Auth0 tenant keeps users and settings apart, how a Machine to Machine application in your profile decides where Alchemy deploys, and how to keep production in its own tenant.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Everything you configure in Auth0 belongs to a **tenant**: its users, applications, APIs, connections, Actions and settings. A tenant has its own domain, like `acme-dev.eu.auth0.com`, in the region you picked when you created it, and nothing in one tenant can see another's users or log them in. One Auth0 account holds several tenants.
+
+<Tree
+  nodes={[
+    { id: "account", label: "acme", type: "Auth0 account", icon: "key-round", areas: ["dev prod"], phoneAreas: ["dev", "prod"] },
+    { id: "dev", label: "acme-dev", type: "tenant · acme-dev.eu.auth0.com", parent: "account", dashed: true, icon: "key-round", areas: ["devApp", "devApi"] },
+    { id: "devApp", label: "alchemy", type: "Machine to Machine app", parent: "dev", icon: "server" },
+    { id: "devApi", label: "Auth0 Management API", type: "/api/v2", parent: "dev", icon: "braces" },
+    { id: "prod", label: "acme-prod", type: "tenant · acme-prod.eu.auth0.com", parent: "account", dashed: true, icon: "key-round", areas: ["prodApp", "prodApi"] },
+    { id: "prodApp", label: "alchemy", type: "Machine to Machine app", parent: "prod", icon: "server" },
+    { id: "prodApi", label: "Auth0 Management API", type: "/api/v2", parent: "prod", icon: "braces" },
+  ]}
+  links={[
+    { from: "devApp", to: "devApi", label: "tokens for" },
+    { from: "prodApp", to: "prodApi", label: "tokens for" },
+  ]}
+  scopes={[{ on: "dev", label: "profile: default" }, { on: "prod", label: "profile: prod" }]}
+  caption="Each tenant has its own Machine to Machine application for Alchemy, authorized for that tenant's Management API. The profile holds one tenant's domain and application, so it decides where a deploy goes."
+/>
+
+## A Machine to Machine application decides the tenant
+
+Alchemy configures a tenant through its Management API, as a **Machine to Machine application** created in that tenant and authorized for the Auth0 Management API. Your profile stores three values: the tenant's domain, and the application's client ID and secret. Alchemy trades the ID and secret for a Management API token when it first needs one, and gets a new token before that one expires.
+
+Create the application and store it in a [profile](/environments/profiles):
+
+<PackageManagers run="alchemy profile edit --add Auth0" />
+
+See [Setup](/auth0/setup) for the dashboard steps.
+
+The application belongs to one tenant, so the profile decides where everything in the Stack goes. Alchemy never changes or deletes that application, or its grant on the Management API.
+
+## One tenant per environment
+
+A [stage](/environments/stages) decides what you deploy. The profile decides which tenant it goes to. Give production its own tenant, with its own Machine to Machine application, and its own profile:
+
+<PackageManagers script={`{run} alchemy profile create prod
+{run} alchemy profile edit --profile prod --add Auth0
+{run} alchemy deploy --stage prod --profile prod`} />
+
+Development and preview stages can share one development tenant: Alchemy names each stage's applications, APIs, connections and roles from your app, stage and id, so they never collide. Settings that belong to the whole tenant, like [attack protection](/auth0/attack-protection) or the [tenant's settings](/auth0/tenant-settings), exist once per tenant, so manage them from one Stack and stage only.
+
+## Scopes: what the deploy may change
+
+Setup authorizes the application for every Management API permission, so the Stack can manage every kind of resource. To narrow it, authorize only the scopes of what your Stack declares (`create:clients`, `update:connections`, `read:organizations`, …). A deploy that needs a scope the application lacks fails with `403 Forbidden` and names it.
+
+## Access for your runtimes
+
+Your runtimes never get the deploy's application. Each runtime that calls the Management API through a binding, like an Action that invites members to an organization, gets a Machine to Machine application of its own, authorized for only the scopes its bindings need. See [Bindings and scopes](/auth0/bindings-and-scopes).
+
+## In CI
+
+With `CI=true`, Alchemy skips the profile and reads three environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `AUTH0_DOMAIN` | The tenant domain, like `acme-prod.eu.auth0.com` |
+| `AUTH0_CLIENT_ID` | The Machine to Machine application's client ID |
+| `AUTH0_CLIENT_SECRET` | Its client secret |
+
+When all three are set, they are used outside CI too, before any profile. Use a separate application for CI, so you can rotate its secret without touching yours. See [CI](/environments/ci).

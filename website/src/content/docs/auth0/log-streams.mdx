@@ -1,0 +1,73 @@
+---
+title: Log streams
+description: Export an Auth0 tenant's logs — logins, failures, Management API calls — as they happen to an HTTP endpoint, Datadog, Splunk, EventBridge or another log platform, filtered and with personal data masked.
+---
+
+import Log from "../../../components/diagrams/Log.astro";
+
+Auth0 writes a **log** entry for everything that happens in a tenant: each successful and failed login, each sign-up, each password change, each Management API call. The dashboard keeps them for a few days, depending on your plan. A **log stream** exports them as they're written, to an HTTP endpoint you run, to AWS EventBridge or Azure Event Grid, or to a log platform: Datadog, Splunk, Sumo Logic, Segment or Mixpanel.
+
+Log streaming is a paid feature, and a plan allows only a few streams per tenant.
+
+<Log
+  lanes={[{ id: "log", label: "acme", type: "tenant log", records: ["login sam", "fail bot", "API call", "login ana", "fail bot"] }]}
+  cursors={[
+    { lane: "log", at: 5, label: "Datadog" },
+    { lane: "log", at: 2, label: "Audit", below: true },
+  ]}
+  writer="Auth0"
+  caption="Every stream reads the same tenant log, each at its own position. Datadog is caught up; Audit, created later with startFrom set to an earlier time, is still catching up."
+/>
+
+## Stream to an HTTP endpoint
+
+```typescript title="alchemy.run.ts"
+const audit = yield* Auth0.LogStream("Audit", {
+  sink: {
+    type: "http",
+    endpoint: "https://logs.example.com/auth0",
+    authorization: yield* Config.Redacted("AUTH0_LOGS_AUTHORIZATION"),
+    contentFormat: "JSONARRAY",
+  },
+});
+```
+
+Auth0 posts batches of log entries, with `authorization` as the `Authorization` header, so your endpoint can check it. Secrets in a sink are write-only: Alchemy sends them and keeps only a hash in state.
+
+[`examples/auth0-log-stream`](https://github.com/alchemy-run/alchemy/tree/main/examples/auth0-log-stream) delivers failed logins and token requests to a Cloudflare Worker that checks the header and keeps each entry in a Durable Object.
+
+## Stream to a log platform
+
+```typescript title="alchemy.run.ts"
+const datadog = yield* Auth0.LogStream("Datadog", {
+  sink: { type: "datadog", region: "eu", apiKey: yield* Config.Redacted("DATADOG_API_KEY") },
+});
+```
+
+An `eventbridge` sink (`{ type: "eventbridge", awsAccountId, awsRegion }`) creates a partner event source in your AWS account instead. The stream's `sink.awsPartnerEventSource` names it, for you to associate with an event bus.
+
+## Send only some logs
+
+`filters` keeps only some categories of entries, and `piiConfig` hashes or masks personal fields before they leave Auth0:
+
+```typescript title="alchemy.run.ts"
+const failures = yield* Auth0.LogStream("Failures", {
+  sink: { type: "http", endpoint: "https://logs.example.com/auth0" },
+  filters: ["auth.login.fail", "auth.signup.fail"],
+  piiConfig: { logFields: ["email"], method: "hash" },
+});
+```
+
+## Start, pause, resume
+
+`startFrom` (an ISO 8601 date-time) starts a new stream from an earlier point in the log, instead of from now. It's read only when the stream is created, so changing it replaces the stream.
+
+`status: "paused"` stops delivery and keeps the stream. Auth0 suspends a stream whose deliveries keep failing; the next deploy sets it back to `active`.
+
+A **priority stream** (`isPriority: true`) carries security logs only, delivered ahead of the others. Changing `isPriority` or the sink's `type` replaces the stream.
+
+## Reading logs from your code
+
+To look up entries rather than stream them, bind `Auth0.ListLogs()`, `Auth0.GetLog()` or `Auth0.ListUserLogs()` in a runtime. See [Bindings and scopes](/auth0/bindings-and-scopes).
+
+Log streams carry no metadata, so Alchemy knows its own by the name it generated, and `alchemy nuke` never lists a stream it didn't create. For changes to the tenant's objects, like users created, see [Event streams](/auth0/event-streams).
