@@ -112,14 +112,17 @@ describe(
         "reads the AUTH string, granted admin scoped to the instance",
         (_stack) =>
           Effect.gen(function* () {
-            const auth = yield* expectProbe<{ authString?: string }>(baseUrl, "getAuthString");
+            const auth = yield* expectProbe<{ hasAuthString: boolean }>(baseUrl, "getAuthString");
             const direct = yield* redis.getAuthStringProjectsLocationsInstances({
               name: cacheName!,
             });
-            expect(auth.authString).toEqual(
-              direct.authString === undefined ? undefined : Redacted.value(direct.authString),
-            );
-            expect(auth.authString?.length ?? 0).toBeGreaterThan(0);
+            expect(
+              direct.authString ? Redacted.value(direct.authString).length : 0,
+            ).toBeGreaterThan(0);
+            // Only the flag, and only as booleans, so a probe that leaked the
+            // string fails without printing it.
+            expect(Object.keys(auth)).toEqual(["hasAuthString"]);
+            expect(auth.hasAuthString === true).toBe(true);
             expect(yield* hostProjectGrants).toContainEqual([
               "roles/redis.admin",
               scoped(cacheName!),
