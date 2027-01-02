@@ -1,0 +1,151 @@
+---
+title: Dashboards
+description: Declare Maple dashboards in your Stack, from a single number to a time series chart, share widgets as values, and take over a dashboard made in the UI.
+next: false
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+A **dashboard** is a grid of **widgets** over one time range. Each widget runs a query and draws the result as a chart, a number or a table. Declare it in your Stack and a changed chart is reviewed like any other code.
+
+<Tree
+  nodes={[
+    {
+      id: "dash", label: "API overview", type: "last 12 hours", icon: "layout-dashboard",
+      areas: ["requests billing", "traffic traffic"],
+      phoneAreas: ["requests billing", "traffic traffic"],
+    },
+    { id: "requests", label: "api requests", type: "stat · x 0, w 3", parent: "dash", icon: "hash" },
+    { id: "billing", label: "billing requests", type: "stat · x 3, w 3", parent: "dash", icon: "hash" },
+    { id: "traffic", label: "Requests and errors", type: "chart · x 0, w 6", parent: "dash", tone: "accent", icon: "chart-line" },
+  ]}
+  caption="Each widget has its own query and its own place on the grid: x is its column, w its width. They all share the dashboard's time range."
+/>
+
+## Show one number
+
+A `stat` widget shows a single value. Its query returns one row with a column called `value`:
+
+```typescript title="src/dashboard.ts"
+import * as Maple from "@maple-dev/alchemy";
+
+export const requests = Maple.DashboardWidget.make({
+  id: "requests",
+  visualization: "stat",
+  data_source: {
+    kind: "raw_sql",
+    sql: `
+      SELECT count() AS value
+      FROM service_overview_spans
+      WHERE $__orgFilter AND $__timeFilter(Timestamp) AND ServiceName = 'api'
+    `,
+    transform: { reduce_to_value: { field: "value", aggregate: "first" } },
+  },
+  display: { title: "Requests" },
+  layout: { x: 0, y: 0, w: 3, h: 4 },
+});
+```
+
+`service_overview_spans` has one row per request. `$__orgFilter` is required, and `$__timeFilter` applies the dashboard's time range. `layout` places the widget: `x` and `y` are its position, `w` and `h` its size.
+
+`make` checks the widget where you write it, so a mistake fails before you deploy.
+
+## Deploy the dashboard
+
+```typescript title="alchemy.run.ts"
+yield* Maple.Dashboard("ApiOverview", {
+  name: "API overview",
+  tags: ["api"],
+  time_range: { type: "relative", value: "12h" },
+  refresh_interval_seconds: 60,
+  widgets: [requests],
+});
+```
+
+## Draw a chart
+
+A `chart` widget takes a time column called `bucket`, and draws a line for each other column:
+
+```typescript title="src/dashboard.ts"
+export const traffic = Maple.DashboardWidget.make({
+  id: "traffic",
+  visualization: "chart",
+  data_source: {
+    kind: "raw_sql",
+    display_type: "line",
+    sql: `
+      SELECT $__timeGroup(Timestamp) AS bucket,
+             count() AS requests,
+             countIf(StatusCode = 'Error') AS errors
+      FROM service_overview_spans
+      WHERE $__orgFilter AND $__timeFilter(Timestamp) AND ServiceName = 'api'
+      GROUP BY bucket
+      ORDER BY bucket
+    `,
+  },
+  display: { title: "Requests and errors" },
+  layout: { x: 0, y: 4, w: 6, h: 6 },
+});
+```
+
+Add it to the dashboard with `widgets: [requests, traffic]`.
+
+## Copy a widget from Maple
+
+It's often quicker to build a widget in Maple's editor. Read the dashboard back from the API and copy the widget into your code:
+
+```sh
+curl https://api.maple.dev/v2/dashboards/dash_... \
+  -H "Authorization: Bearer $MAPLE_API_KEY"
+```
+
+## Reuse a widget
+
+A widget is a value, so a function can make one per service:
+
+```typescript title="src/dashboard.ts"
+export const requestsFor = (service: "api" | "billing", x: number) =>
+  Maple.DashboardWidget.make({
+    id: `requests-${service}`,
+    visualization: "stat",
+    data_source: {
+      kind: "raw_sql",
+      sql: `
+        SELECT count() AS value
+        FROM service_overview_spans
+        WHERE $__orgFilter AND $__timeFilter(Timestamp) AND ServiceName = '${service}'
+      `,
+      transform: { reduce_to_value: { field: "value", aggregate: "first" } },
+    },
+    display: { title: `${service} requests` },
+    layout: { x, y: 0, w: 3, h: 4 },
+  });
+```
+
+Place them side by side above the chart:
+
+```typescript title="alchemy.run.ts"
+yield* Maple.Dashboard("ApiOverview", {
+  name: "API overview",
+  time_range: { type: "relative", value: "12h" },
+  widgets: [requestsFor("api", 0), requestsFor("billing", 3), traffic],
+});
+```
+
+## Take over an existing dashboard
+
+Pass the ID of a dashboard made in Maple, and your Stack manages it from the next deploy:
+
+```typescript title="alchemy.run.ts"
+yield* Maple.Dashboard("ApiOverview", {
+  dashboardId: "dash_...",
+  name: "API overview",
+  widgets: [requests, traffic],
+});
+```
+
+From then on, removing it from your Stack deletes it.
+
+## Edits made in Maple
+
+Anything you leave out of the props stays as it is in Maple. What you do declare comes from your code: `alchemy sync` puts it back if someone changed it in the editor.

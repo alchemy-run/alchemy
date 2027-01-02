@@ -54,6 +54,7 @@ function providersSidebarEntry() {
       { label: "Prisma", link: "/prisma" },
       { label: "Better Auth", link: "/better-auth" },
       { label: "Axiom", link: "/axiom" },
+      { label: "Maple", link: "/maple" },
       { label: "GitHub", link: "/github" },
       { label: "Discord", link: "/discord" },
       { label: "Stripe", link: "/stripe" },
@@ -98,6 +99,29 @@ function providerResourcesEntry(...providers: string[]) {
           items: entryItems(provider),
         }));
   return { label: "API Reference", collapsed: false, items };
+}
+
+/** The Maple hub's "API Reference": links to each resource's section on maple.dev. */
+function mapleResourcesEntry() {
+  const resources = [
+    "AlertDestination",
+    "AlertRule",
+    "ApiKey",
+    "Dashboard",
+    "IngestKeys",
+    "SourceMaps",
+    "StatusPage",
+    "UptimeMonitor",
+  ];
+  return {
+    label: "API Reference",
+    collapsed: false,
+    items: resources.map((name) => ({
+      label: name,
+      link: `https://maple.dev/docs/iac/alchemy-resources/#maple${name.toLowerCase()}`,
+      attrs: { target: "_blank", rel: "noopener" },
+    })),
+  };
 }
 
 function sortFrontendItems(items: readonly { label: string; link: string }[]) {
@@ -2486,6 +2510,38 @@ export default defineConfig({
               ],
             },
             providerResourcesEntry("Axiom"),
+          ],
+        },
+        {
+          label: "Maple",
+          items: [
+            { label: "Overview", link: "/maple" },
+            { label: "What is Maple?", link: "/maple/what-is-maple" },
+            { label: "Setup", link: "/maple/setup" },
+            { label: "Local development", link: "/maple/local-development" },
+            {
+              label: "Accounts & access",
+              items: [{ label: "Organizations and keys", link: "/maple/organizations-and-keys" }],
+            },
+            {
+              label: "Telemetry",
+              items: [
+                { label: "Worker telemetry", link: "/maple/worker-telemetry" },
+                { label: "Source maps", link: "/maple/source-maps" },
+                { label: "Deployments", link: "/maple/deployments", badge: "Beta" },
+              ],
+            },
+            {
+              label: "Alerts & dashboards",
+              items: [
+                { label: "Alert rules", link: "/maple/alert-rules" },
+                { label: "Uptime & status pages", link: "/maple/uptime-and-status-pages" },
+                { label: "Dashboards", link: "/maple/dashboards" },
+              ],
+            },
+            // Maple maintains its provider outside this repo, so its reference
+            // pages are Maple's own rather than generated from JSDoc.
+            mapleResourcesEntry(),
           ],
         },
         {

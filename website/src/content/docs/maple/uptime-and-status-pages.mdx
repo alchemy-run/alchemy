@@ -1,0 +1,140 @@
+---
+title: Uptime and status pages
+description: Check your endpoints from outside, get told when a cron job doesn't run, and publish a status page driven by the same monitors.
+---
+
+import StateMachine from "../../../components/diagrams/StateMachine.astro";
+
+[Alert rules](/maple/alert-rules) read what your app sends, so they can't tell you about an app that sends nothing. An **uptime monitor** checks from outside: Maple requests your endpoint on a schedule, or waits for your job to check in.
+
+<StateMachine
+  states={[
+    { id: "up", label: "up", col: 0, row: 0, start: true, tone: "accent" },
+    { id: "down", label: "down", type: "incident open", col: 1, row: 0, tone: "danger" },
+  ]}
+  transitions={[
+    { from: "up", to: "down", label: "2 failed checks", bend: 0.7 },
+    { from: "down", to: "up", label: "1 passing check", bend: 0.7 },
+  ]}
+  caption="With failures_to_down at 2, one failed check changes nothing. The second in a row opens an incident, and the next passing check closes it."
+/>
+
+## Check an endpoint
+
+```typescript title="alchemy.run.ts"
+const health = yield* Maple.UptimeMonitor("ApiHealth", {
+  name: "API health",
+  config: { type: "http", url: "https://api.example.com/health" },
+  interval_seconds: 60,
+  failures_to_down: 2,
+  service_name: "api",
+  destination_ids: [oncall.destinationId],
+});
+```
+
+`oncall` is an [alert destination](/maple/alert-rules#create-a-destination). `service_name` shows the monitor's failures on that service's page. Without `destination_ids`, an outage still opens an incident in Maple, but nobody is notified.
+
+A check passes when the response is a `2xx`. Maple can only reach public addresses.
+
+`config.type` can also be `tcp`, `dns` or `multistep`, a sequence of requests. Changing it replaces the monitor. See Maple's [uptime checks](https://maple.dev/docs/alerting/uptime-checks/) for the fields each one takes.
+
+## Know when a cron job doesn't run
+
+A **heartbeat** monitor gives you a URL for your job to request when it finishes. If the request is late, the monitor goes down:
+
+```typescript title="src/export.ts"
+import * as Maple from "@maple-dev/alchemy";
+
+export const NightlyExport = Maple.UptimeMonitor("NightlyExport", {
+  name: "Nightly export",
+  config: {
+    type: "heartbeat",
+    schedule: { type: "cron", expression: "0 2 * * *", timezone: "UTC" },
+    grace_seconds: 3600,
+  },
+});
+```
+
+`grace_seconds` is how late the job may be. Make it longer than the job's slowest run, because the job checks in at the end.
+
+## Check in from the job
+
+Request the monitor's `heartbeatUrl` as the job's last step. If the export fails, that line never runs and Maple alerts you:
+
+```typescript title="src/export.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Maple from "@maple-dev/alchemy";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const NightlyExport = Maple.UptimeMonitor("NightlyExport", {
+  name: "Nightly export",
+  config: {
+    type: "heartbeat",
+    schedule: { type: "cron", expression: "0 2 * * *", timezone: "UTC" },
+    grace_seconds: 3600,
+  },
+});
+
+export default Cloudflare.Worker(
+  "Export",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const monitor = yield* NightlyExport;
+    const heartbeatUrl = yield* monitor.heartbeatUrl;
+    const http = yield* HttpClient.HttpClient;
+
+    yield* Cloudflare.Workers.cron("0 2 * * *", () =>
+      Effect.gen(function* () {
+        yield* Effect.logInfo("exporting");
+        const url = yield* heartbeatUrl;
+        if (url) yield* http.get(url);
+      }),
+    );
+
+    return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+  }).pipe(Effect.provide(Cloudflare.Workers.CronEventSourceLive)),
+);
+```
+
+See [Cron Triggers](/cloudflare/messaging/cron) for scheduling Workers.
+
+## Publish a status page
+
+A status page lists **components**, the parts of your product as your customers know them. Give one a `monitor_id` and it follows that monitor:
+
+```typescript title="alchemy.run.ts"
+const status = yield* Maple.StatusPage("Status", {
+  name: "Acme Status",
+  slug: "acme-status",
+  support_url: "https://example.com/support",
+  components: [
+    { name: "API", monitor_id: health.monitorId },
+    { name: "Docs", show_uptime: false },
+  ],
+});
+```
+
+The page is public as soon as it's deployed. Set `visibility` to `"internal"` or `"password"` to limit who can see it.
+
+`components` is the whole list. One you leave out is deleted, including one added in Maple's dashboard, and renaming one starts its history over.
+
+## Use your own domain
+
+```typescript title="alchemy.run.ts"
+const status = yield* Maple.StatusPage("Status", {
+  name: "Acme Status",
+  slug: "acme-status",
+  components: [{ name: "API", monitor_id: health.monitorId }],
+  custom_domain: "status.example.com",
+});
+
+return { dns: status.customDomain };
+```
+
+`customDomain.dnsRecords` lists the records to create at your DNS provider.
+
+## Leave incidents to people
+
+Post incidents and maintenance in Maple's dashboard, not in your Stack. When someone sets a component's status by hand during an outage, your next deploy leaves it alone, unless you set `manual_status` on that component.

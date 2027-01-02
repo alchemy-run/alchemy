@@ -76,7 +76,8 @@ Vendor layers wrap this. [`Axiom.Telemetry`](/axiom) takes an ingest
 `Authorization` and dataset (`X-Axiom-Dataset`, or `X-Axiom-Metrics-Dataset`
 for metrics) headers for you — see
 [Tutorial Part 6](/cloudflare/tutorial/part-6) for the end-to-end
-walkthrough.
+walkthrough. Maple's [`Telemetry`](/maple/worker-telemetry) does the same
+for a Cloudflare Worker, with one ingest key for every signal.
 
 [`AWS.CloudWatch.Telemetry`](/aws/observability/opentelemetry) sends to
 CloudWatch's OTLP endpoints. It has no header to bind: CloudWatch wants

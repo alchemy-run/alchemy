@@ -110,6 +110,7 @@ export const DOCS_TABS: DocsTab[] = [
   hub("Stripe", "stripe", "Payments", "products · prices · webhooks", ["/providers/stripe"]),
   hub("Polar", "polar", "Payments", "products · meters · usage billing", ["/providers/polar"]),
   hub("Axiom", "axiom", "Observability", "logs · traces · alerts", ["/providers/axiom"]),
+  hub("Maple", "maple", "Observability", "traces · alerts · uptime · status pages"),
   hub("GitHub", "github", "Source & CI", "repos · secrets · events", ["/providers/github"]),
   hub("ACME", "acme", "Certificates", "accounts · DNS-01 · certificate issuance", [
     "/providers/acme",

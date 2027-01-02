@@ -1,0 +1,100 @@
+---
+title: What is Maple?
+description: The concepts behind Maple, from organizations, keys and services to traces, issues, alert rules, uptime monitors, status pages and dashboards, and the Alchemy resource for each.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Maple stores the traces, logs and metrics your services send over OpenTelemetry, and builds everything else from them: a page per service, issues grouped from exceptions, alerts and dashboards. There is no Maple agent to install. Anything that speaks OTLP, OpenTelemetry's protocol, can send to it.
+
+Take one small app: a Worker called Api that sends its telemetry to Maple. An alert rule watches its error rate, an uptime monitor requests its health endpoint, and both page the person on call. The monitor also drives a public status page.
+
+<Tree
+  nodes={[
+    { id: "worker", label: "Api", type: "your Worker", icon: "square-function" },
+    {
+      id: "org", label: "acme", type: "organization", icon: "brand:maple", colGap: 4,
+      areas: ["service rule", "monitor oncall", "status ."],
+      phoneAreas: ["service", "rule", "oncall", "monitor", "status"],
+    },
+    { id: "service", label: "api", type: "service", parent: "org", tone: "accent", icon: "activity" },
+    { id: "rule", label: "ApiErrors", type: "alert rule", parent: "org", icon: "bell" },
+    { id: "oncall", label: "OnCall", type: "destination", parent: "org", icon: "send" },
+    { id: "monitor", label: "ApiHealth", type: "uptime monitor", parent: "org", icon: "heart-pulse" },
+    { id: "status", label: "acme-status", type: "status page", parent: "org", icon: "globe" },
+  ]}
+  areas={["worker org"]}
+  phoneAreas={["worker", "org"]}
+  colGap={4}
+  links={[
+    { from: "worker", to: "service", label: "sends" },
+    { from: "rule", to: "service", label: "watches" },
+    { from: "rule", to: "oncall", label: "alerts" },
+    { from: "monitor", to: "oncall", label: "alerts" },
+    { from: "monitor", to: "worker" },
+    { from: "monitor", to: "status", label: "drives" },
+  ]}
+  caption="The Worker sends its telemetry with an ingest key, and Maple files it under the service name it reports. The monitor checks the Worker from outside, so it still works when the Worker sends nothing."
+/>
+
+## Organizations and regions
+
+An **organization** holds your telemetry, alerts, dashboards and keys. It lives in one **region**, the United States or the European Union, chosen when you create it. Its data stays there, and its keys only work there.
+
+See [Organizations and keys](/maple/organizations-and-keys).
+
+## Keys
+
+Maple separates sending data from everything else. An **ingest key** can only send telemetry. An **API key** can only call the API, limited to the scopes you give it, and is what Alchemy deploys with.
+
+`IngestKeys` reads the organization's ingest keys into your Stack:
+
+```typescript title="src/observability.ts"
+export const Ingest = Maple.IngestKeys("Ingest");
+```
+
+## Services
+
+A **service** is whatever name your telemetry reports as `service.name`. You don't create one: it appears in Maple with its first trace. Alert rules, uptime monitors and source maps refer to a service by that name.
+
+```typescript title="src/api.ts"
+Effect.provide(Telemetry({ serviceName: "api", ingestKey: Ingest }))
+```
+
+See [Worker telemetry](/maple/worker-telemetry).
+
+## Traces, logs and metrics
+
+A **trace** is one request, made of **spans**: the request itself, then each step inside it. A **log** written during a request links to its trace, so you can go from an error message to the request that caused it. A **metric** is a number over time.
+
+In an Effect program, `Effect.fn("loadUser")` makes a span, `Effect.logInfo` writes a log and `Metric` updates a metric.
+
+## Issues
+
+Maple groups exceptions into **issues**, one per bug rather than one per occurrence. For a browser app, **source maps** turn minified stack traces back into your source, which also keeps the same bug in one issue across deploys.
+
+See [Source maps](/maple/source-maps).
+
+## Alert rules and destinations
+
+An **alert rule** measures one thing over a rolling window: a service's error rate, its p95 latency, or the result of a SQL query. When it crosses the threshold, Maple opens an **incident** and notifies the rule's **destinations**, such as PagerDuty or Discord.
+
+See [Alert rules](/maple/alert-rules).
+
+## Uptime monitors and status pages
+
+An **uptime monitor** checks your system from outside, so it notices an outage even when nothing is sending telemetry. A **heartbeat** is the reverse: your job pings Maple, and Maple alerts you when a ping is late. A **status page** shows your customers which parts are up, driven by those monitors.
+
+See [Uptime and status pages](/maple/uptime-and-status-pages).
+
+## Dashboards
+
+A **dashboard** is a grid of **widgets**. Each widget is a query, written in SQL, PromQL or Maple's query builder, drawn as a chart, a number or a table.
+
+See [Dashboards](/maple/dashboards).
+
+## How @maple-dev/alchemy models these concepts
+
+Your API key picks the organization, and `Maple.providers()` deploys into it. Ingest keys, API keys, alert destinations and rules, uptime monitors, status pages, dashboards and source map uploads are resources. `Telemetry` is a Layer you provide on a Worker. Services, traces and issues aren't resources, because they come from what your app sends.
+
+Next, connect your organization in [Setup](/maple/setup).

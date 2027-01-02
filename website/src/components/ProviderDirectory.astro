@@ -135,13 +135,18 @@ const HUBS: Record<string, { href: string; blurb: string }> = {
 
 const BLURBS: Record<string, string> = {};
 
+/** Providers maintained outside this repo: a docs hub, but no generated reference. */
+const EXTERNAL: Record<string, { href: string; blurb: string }> = {
+  Maple: { href: "/maple", blurb: "Worker telemetry, alerts, uptime monitors, and status pages" },
+};
+
 const DISPLAY_LABELS: Record<string, string> = {
   Planetscale: "PlanetScale",
   BetterAuth: "Better Auth",
 };
 
 const providers = generatedSidebar() ?? [];
-const cards = providers.map((p) => {
+const generatedCards = providers.map((p) => {
   const hub = HUBS[p.label];
   return {
     label: DISPLAY_LABELS[p.label] ?? p.label,
@@ -152,6 +157,14 @@ const cards = providers.map((p) => {
     hasHub: !!hub,
   };
 });
+const externalCards = Object.entries(EXTERNAL).map(([label, hub]) => ({
+  label,
+  icon: sidebarGroupIcon(label),
+  ...hub,
+  count: 0,
+  hasHub: true,
+}));
+const cards = [...generatedCards, ...externalCards].sort((a, b) => a.label.localeCompare(b.label));
 ---
 
 <div class="alc-provider-directory">

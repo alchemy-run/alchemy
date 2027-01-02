@@ -1,0 +1,162 @@
+---
+title: Worker telemetry
+description: Send a Cloudflare Worker's traces, logs and metrics to Maple with one Layer, tell stages apart, and export from Lambda and other runtimes.
+---
+
+import Timeline from "../../../components/diagrams/Timeline.astro";
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+`Telemetry` is a Layer you provide on a Cloudflare Worker. Each request becomes a trace in Maple, with the spans, logs and metrics your Effect code already produces.
+
+<Timeline
+  end={10}
+  lanes={[
+    { id: "req", label: "GET /users/42", type: "your Worker" },
+    { id: "send", label: "to Maple", type: "after the response" },
+  ]}
+  bars={[
+    { lane: "req", start: 0.3, end: 6, label: "GET", tone: "accent" },
+    { lane: "req", start: 1.2, end: 5, label: "loadUser" },
+    { lane: "send", start: 6.3, end: 9, label: "send the trace", tone: "muted" },
+  ]}
+  marks={[{ at: 6, label: "response sent" }]}
+  caption="The request and each step inside it are spans. The Worker sends them once the visitor has their response, so telemetry doesn't slow it down."
+/>
+
+## Read the ingest key
+
+```typescript title="src/observability.ts"
+import * as Maple from "@maple-dev/alchemy";
+
+export const Ingest = Maple.IngestKeys("Ingest");
+```
+
+## Provide Telemetry on the Worker
+
+```typescript title="src/api.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Telemetry } from "@maple-dev/alchemy/telemetry";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Ingest } from "./observability.ts";
+
+export default Cloudflare.Worker(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.succeed(HttpServerResponse.text("Hello!")),
+    };
+  }).pipe(Effect.provide(Telemetry({ serviceName: "api", ingestKey: Ingest }))),
+);
+```
+
+The ingest key is bound to the Worker as a secret. `serviceName` is the name the Worker has in Maple, and the one alert rules use.
+
+Import `Telemetry` from `@maple-dev/alchemy/telemetry`, which keeps the rest of the package out of your Worker's bundle.
+
+## Deploy and look
+
+With the provider [registered in your Stack](/maple/setup#register-the-provider), deploy and send a request to the Worker's URL:
+
+<PackageManagers run="alchemy deploy" />
+
+Open **Explore → Traces** in Maple. The `api` service appears with one `GET` trace.
+
+## Add your own spans and logs
+
+Name a function with `Effect.fn` and it becomes a span. A log written inside it is attached to the same trace:
+
+```typescript title="src/api.ts"
+const loadUser = Effect.fn("loadUser")(function* (id: string) {
+  yield* Effect.logInfo("loading user").pipe(Effect.annotateLogs({ id }));
+  return { id, name: "Ada" };
+});
+```
+
+See [Telemetry](/infrastructure-as-effects/telemetry) for what Effect records on every runtime.
+
+## Tell stages apart
+
+Set `environment` to the stage, and Maple can filter by it:
+
+```typescript title="src/observability.ts"
+import * as Alchemy from "alchemy";
+import * as Maple from "@maple-dev/alchemy";
+import { Telemetry } from "@maple-dev/alchemy/telemetry";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+export const Ingest = Maple.IngestKeys("Ingest");
+
+export const ApiTelemetry = Layer.unwrap(
+  Effect.gen(function* () {
+    const { stage } = yield* Alchemy.Stack;
+    return Telemetry({ serviceName: "api", ingestKey: Ingest, environment: stage });
+  }),
+);
+```
+
+Then provide it on the Worker with `Effect.provide(ApiTelemetry)`.
+
+## Send to the EU region
+
+An EU organization has its own ingest address:
+
+```typescript title="src/api.ts"
+Telemetry({
+  serviceName: "api",
+  ingestKey: Ingest,
+  endpoint: "https://ingest.eu.maple.dev",
+})
+```
+
+A key from one region is rejected by the other.
+
+## Leave out noisy spans
+
+`dropSpanNames` skips spans by name:
+
+```typescript title="src/api.ts"
+Telemetry({ serviceName: "api", ingestKey: Ingest, dropSpanNames: ["healthcheck"] })
+```
+
+Maple lists the other options, including sampling, in its [Effect SDK reference](https://maple.dev/docs/sdks/effect-cloudflare/).
+
+## Send from Lambda and other runtimes
+
+`Telemetry` only works on Cloudflare Workers. Anywhere else, use Alchemy's own OTLP exporter with Maple's address and key:
+
+```typescript title="src/billing.ts"
+import * as Alchemy from "alchemy";
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Ingest } from "./observability.ts";
+
+const BillingTelemetry = Layer.unwrap(
+  Effect.gen(function* () {
+    const ingest = yield* Ingest;
+    return Alchemy.Telemetry.layerOtlp({
+      url: "https://ingest.maple.dev",
+      headers: { "x-maple-ingest-key": ingest.privateKey },
+      serviceName: "billing",
+    });
+  }),
+);
+
+export default AWS.Lambda.Function(
+  "Billing",
+  { main: import.meta.url, functionUrl: true },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.succeed(HttpServerResponse.text("Hello!")),
+    };
+  }).pipe(Effect.provide(BillingTelemetry)),
+);
+```
+
+A request from one service to another made with Effect's `HttpClient` stays in the same trace.
+
+Next, get told when the service breaks with [Alert rules](/maple/alert-rules).

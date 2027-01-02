@@ -1055,6 +1055,26 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "Maple",
+    intro:
+      "OpenTelemetry observability from a Stack — Worker telemetry, alert rules, uptime monitors, status pages and dashboards. Maple maintains the provider, `@maple-dev/alchemy`.",
+    pages: {
+      slugs: [
+        "maple/index",
+        "maple/what-is-maple",
+        "maple/setup",
+        "maple/local-development",
+        "maple/organizations-and-keys",
+        "maple/worker-telemetry",
+        "maple/source-maps",
+        "maple/deployments",
+        "maple/alert-rules",
+        "maple/uptime-and-status-pages",
+        "maple/dashboards",
+      ],
+    },
+  },
+  {
     heading: "Discord",
     intro:
       "Discord guild channels, roles, webhooks, slash commands and AutoMod rules as Stack resources, bot bindings for runtimes, and verified interactions on Workers.",

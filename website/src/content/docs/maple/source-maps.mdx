@@ -1,0 +1,76 @@
+---
+title: Source maps
+description: Upload a Vite app's source maps to Maple on deploy, so browser errors show your original source without serving the maps to visitors.
+---
+
+import Records from "../../../components/diagrams/Records.astro";
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+A browser reports an error from your minified bundle, at a position nobody can read. A **source map** connects that position to the line you wrote. Upload your source maps, and Maple shows your own code on the issue and keeps one bug in one issue across deploys.
+
+<Records
+  title="The same error in Maple"
+  columns={["source maps", "function", "file", "line"]}
+  keys={1}
+  rows={[
+    ["not uploaded", "Kc", "assets/index-Bx81.js", "1:48213"],
+    ["uploaded", "resolvePlan", "src/billing/plan.ts", "47"],
+  ]}
+  query={{ label: "one stack frame", rows: [1] }}
+  caption="Maple uses the map when it shows the error. It never serves the map to your visitors."
+/>
+
+## Add the Vite plugin
+
+The plugin runs in your build and needs `@effect/platform-node`:
+
+<PackageManagers add="@maple-dev/alchemy @effect/platform-node" />
+
+```typescript title="vite.config.ts"
+import { mapleSourceMaps } from "@maple-dev/alchemy/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [mapleSourceMaps()] });
+```
+
+It turns source maps on, gives each JavaScript file an ID that matches it to its map, and moves the maps out of your build output into `.maple/sourcemaps`, so they're never deployed. Add `.maple` to your `.gitignore`.
+
+## Upload them on deploy
+
+Declare `SourceMaps` after the site it belongs to:
+
+```typescript title="alchemy.run.ts"
+const web = yield* Cloudflare.Website.Vite("Web");
+
+yield* Maple.SourceMaps("WebSourceMaps", {
+  dir: ".maple/sourcemaps/client",
+  service: "web",
+  after: web.hash,
+});
+```
+
+`service` is the `service.name` your browser code reports. `after: web.hash` makes the upload wait for the build, and checks the maps again whenever the build changes.
+
+The last part of `dir` is the name of your build's output folder. This site builds to `dist/client`, so its maps are in `client`.
+
+## Match by release instead
+
+Maple matches a map to an error by file ID, which its browser SDK, [`@maple-dev/browser`](https://maple.dev/docs/session-replay/browser-sdk/), reports. If you send errors with another SDK, match by release:
+
+```typescript title="alchemy.run.ts"
+yield* Maple.SourceMaps("WebSourceMaps", {
+  dir: ".maple/sourcemaps/client",
+  service: "web",
+  release: yield* Config.String("GITHUB_SHA"),
+  matchBy: "release",
+  after: web.hash,
+});
+```
+
+`release` must equal the `service.version` your browser code reports.
+
+## What to expect
+
+The first deploy after you add the plugin changes your files without changing their names, so a visitor's browser may use its cached copy until your next release.
+
+Removing `SourceMaps` from your Stack deletes no maps, because errors from earlier releases still need them. Maple removes maps that haven't been used for 90 days.
