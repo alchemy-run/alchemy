@@ -145,13 +145,9 @@ export type ConfiguredStackMeta<Req = never> = {
 export type ConfiguredStack<Output, Req> = Effect.Effect<CompiledStack<Output>, ConfigError> &
   ConfiguredStackMeta<Req>;
 
+type StackInput<Shape> = Shape extends object ? InputProps<Shape> : Input<Shape>;
+
 export const Stack: Context.ServiceClass<Stack, "Stack", Omit<StackSpec, "output">> & {
-  make<A, Req>(
-    stack: {
-      Shape: A;
-    },
-    effect: Effect.Effect<NoInfer<A extends object ? InputProps<A> : Input<A>>, ConfigError, Req>,
-  ): Effect.Effect<CompiledStack<A>, ConfigError>;
   <Self>(): {
     <A, Req>(
       stackName: string,
@@ -169,7 +165,7 @@ export const Stack: Context.ServiceClass<Stack, "Stack", Omit<StackSpec, "output
     (stackName: string): Effect.Effect<Self> & {
       new (_: never): Output.ToOutput<Shape>;
       readonly stackName: string;
-      make: <A, Req>(
+      make: <A extends StackInput<Shape>, Req>(
         options: StackProps<NoInfer<Req>>,
         effect: Effect.Effect<A, ConfigError, Req>,
       ) => ConfiguredStack<A, NoInfer<Req>>;

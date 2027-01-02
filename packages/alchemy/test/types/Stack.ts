@@ -1,6 +1,7 @@
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
+import * as Output from "@/Output.ts";
 import { Stack, type StackServices, type StackProps } from "@/Stack.ts";
 import type { State } from "@/State/State.ts";
 
@@ -51,6 +52,25 @@ class NamedStack extends Stack<
 
 type _SubclassHasName = Expect<HasStackName<typeof NamedStack>>;
 const _subclassAsNamed: { readonly stackName: string } = NamedStack;
+
+// The declared shape is what consumers see when they yield the handle.
+// A compiled stack still holds the inputs, including deferred outputs.
+const value = Output.literal("ok");
+const made = NamedStack.make(options, Effect.succeed({ value }));
+type _PreservesDeferredValue = Expect<
+  Equal<Effect.Success<typeof made>["output"]["value"], typeof value>
+>;
+// @ts-expect-error The handle requires a value.
+NamedStack.make(options, Effect.succeed({}));
+// @ts-expect-error The handle declares a string.
+NamedStack.make(options, Effect.succeed({ value: 42 }));
+// @ts-expect-error Only the handle has a make method at runtime.
+Stack.make;
+
+const scalar = Stack<string, string>()("Scalar");
+scalar.make(options, Effect.succeed(value));
+// @ts-expect-error The scalar handle requires a string.
+scalar.make(options, Effect.succeed(42));
 
 class InlineStack extends Stack<InlineStack>()(
   "InlineStack",
