@@ -31,6 +31,11 @@ export interface SvelteKitProps<
    * @default "hidden"
    */
   sourcemap?: boolean | "hidden";
+  /**
+   * Minify the generated Worker.
+   * @default false
+   */
+  minify?: boolean;
 }
 
 // These options are inspected while constructing the Worker. Resolve them in
@@ -223,6 +228,7 @@ export const SvelteKit: {
               memo: props?.memo,
               kit: props?.kit,
               sourcemap: props?.sourcemap,
+              minify: props?.minify,
               // The adapter's build-time page GENERATION (404.html /
               // app-shell index.html) is derived from the one
               // platform-native knob, `assets.notFoundHandling`, so a

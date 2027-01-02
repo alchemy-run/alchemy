@@ -82,6 +82,8 @@ export interface SvelteKitSourceOptions {
    * @default "hidden"
    */
   readonly sourcemap?: ServerSourcemap | undefined;
+  /** Minify the generated Worker. @default false */
+  readonly minify?: boolean | undefined;
 }
 
 /**
@@ -119,6 +121,7 @@ export interface SvelteKitBuildChildConfig {
   readonly kit: Record<string, unknown> | undefined;
   readonly adapter: SvelteKitAdapterOptions | undefined;
   readonly sourcemap: ServerSourcemap;
+  readonly minify: boolean | undefined;
 }
 
 export const buildInChild = (config: SvelteKitBuildChildConfig) =>
@@ -131,6 +134,7 @@ export const buildInChild = (config: SvelteKitBuildChildConfig) =>
       kit: config.kit,
       adapter: config.adapter,
       sourcemap: config.sourcemap,
+      minify: config.minify,
     });
     return yield* framework.build({ root: config.rootDir });
   });
@@ -157,6 +161,7 @@ export const makeSvelteKitSource = (
         adapter: options.adapter,
         // Match `Cloudflare.Worker`, which uploads hidden maps by default.
         sourcemap: options.sourcemap ?? "hidden",
+        minify: options.minify,
       }) satisfies SvelteKitBuildChildConfig,
     // The dev platform proxy serves kit's static directory to `ASSETS`.
     devAssetsBinding: true,

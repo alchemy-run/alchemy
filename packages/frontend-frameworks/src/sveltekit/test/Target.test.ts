@@ -1,8 +1,10 @@
+import * as path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import { isDeployTarget, resolveDeployTarget } from "../../core/index.ts";
 import type { BuildOutput } from "../../core/index.ts";
+import { makeProject, run } from "../../core/test/helpers.ts";
 import { makeCloudflareTarget, target } from "../cloudflare.ts";
 import type { SvelteKitTargetConfig } from "../index.ts";
 
@@ -83,6 +85,40 @@ describe("makeCloudflareTarget", () => {
       platform: "cloudflare",
     });
     expect(String((error as { message: string }).message)).toContain("worker entry");
+  });
+
+  it("minifies the Worker with minify: true and keeps class names", async () => {
+    const finishedWorker = async (config?: SvelteKitTargetConfig) => {
+      const root = await makeProject({
+        "paths.js": `export const base = "";`,
+        "entry.js": `import { base } from "./paths.js";
+class RouteError extends Error {}
+export default {
+  fetch(request) {
+    const requestedPathname = new URL(request.url).pathname.slice(base.length + 1);
+    return new Response(new RouteError().constructor.name + ":" + requestedPathname);
+  },
+};
+`,
+      });
+      const output = await run(
+        makeCloudflareTarget(config).finish!(emptyBuild, {
+          root,
+          entry: path.join(root, "entry.js"),
+        }),
+      );
+      const code = String(output.serverModules?.[0]?.content);
+      const worker = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+      const response: Response = await worker.default.fetch(new Request("https://site.test/about"));
+      expect(await response.text()).toBe("RouteError:about");
+      return code;
+    };
+    for (const config of [undefined, { minify: false }]) {
+      const readable = await finishedWorker(config);
+      expect(readable).toContain("requestedPathname");
+      expect(readable).toContain("slice(1)");
+    }
+    expect(await finishedWorker({ minify: true })).not.toContain("requestedPathname");
   });
 });
 
