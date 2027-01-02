@@ -25,6 +25,7 @@ import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import { App, deleteApp, ensureApp, getAppByName } from "./App.ts";
 import { boundTargetEnvKeys } from "./BindService.ts";
@@ -43,11 +44,13 @@ import {
   createFlyHostRuntimeContext,
   defaultHttpServices,
   DEFAULT_PORT,
+  FLY_REGISTRY,
   toEnvRecord,
   type FlyBuildOptions,
   type FlyHostRuntimeContext,
   type HostedProgramProps,
 } from "./hosted.ts";
+import { matchesCodeImageTag } from "./internal/RemoteBuilder.ts";
 import { ensureFlycastAddress, hasPublicAddress, syncOwnedAppAddresses } from "./IpAssignment.ts";
 import type { MachineGuest, MachineImageRef, MachineService } from "./Machine.ts";
 import {
@@ -426,7 +429,7 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  * The Service creates its Fly App, and deleting the Service deletes it.
  * `main: import.meta.url` is the bundle entrypoint. Alchemy bundles this
  * file with Rolldown, builds a Docker image (default `node:26-slim`), and
- * pushes it to `registry.fly.io/{app}:{id}-{hash}`.
+ * pushes it to `registry.fly.io/{app}`.
  *
  * **Example:** Class + main
  * ```typescript
@@ -1164,10 +1167,25 @@ export class ServiceAppNotResolved extends Data.TaggedError("Fly.ServiceAppNotRe
   message: string;
 }> {}
 
-const appNameOf = (value: unknown): string | undefined => {
-  if (value == null || typeof value !== "object") return undefined;
-  const name = (value as { appName?: unknown }).appName;
-  return typeof name === "string" && name.length > 0 ? name : undefined;
+interface ResolvedApp {
+  readonly appName?: string;
+  readonly network?: string;
+  readonly orgSlug?: string;
+}
+
+const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === "string" && value.length > 0 ? value : undefined;
+
+const resolvedAppOf = (
+  value: Ref<App> | Partial<App["Attributes"]> | undefined,
+): ResolvedApp | undefined => {
+  if (!Predicate.isObject(value)) return undefined;
+  const record = value as { appName?: unknown; network?: unknown; orgSlug?: unknown };
+  return {
+    appName: nonEmptyString(record.appName),
+    network: normalizeNetwork(nonEmptyString(record.network)),
+    orgSlug: nonEmptyString(record.orgSlug),
+  };
 };
 
 const compactRecord = (
@@ -1292,7 +1310,7 @@ const syncBoundSecrets = Effect.fn(function* (
         Effect.map((response) => response.version ?? response.Version),
         Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
       ),
-    { concurrency: "unbounded" },
+    { concurrency: 4 },
   );
   const [{ version: writeVersion, written }, deleteVersions] = yield* Effect.all([write, remove], {
     concurrency: "unbounded",
@@ -1328,10 +1346,21 @@ const deleteBoundSecrets = Effect.fn(function* (
   previousSecrets: Record<string, BoundSecret> | undefined,
 ) {
   const prefix = yield* boundSecretPrefix(fqn);
+  const listed = yield* machines
+    .listSecrets({ app_name: appName, show_secrets: false })
+    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+  if (listed === undefined) return;
+  const candidates = new Set<string>();
+  for (const secret of listed.secrets ?? []) {
+    if (secret.name?.startsWith(prefix)) candidates.add(secret.name);
+  }
+  for (const secret of Object.values(previousSecrets ?? {})) {
+    if (secret.name.startsWith(prefix)) candidates.add(secret.name);
+  }
+  if (candidates.size === 0) return;
   const liveMachines = yield* machines
     .listMachines({ app_name: appName })
     .pipe(Effect.catchTag("NotFound", () => Effect.succeed([])));
-  const inUse = new Set<string>();
   for (const machine of liveMachines) {
     if (machine.state === "destroyed") continue;
     const metadata = machine.config?.metadata;
@@ -1344,30 +1373,20 @@ const deleteBoundSecrets = Effect.fn(function* (
     }
     for (const process of machine.config?.processes ?? []) {
       for (const secret of process.secrets ?? []) {
-        if (secret.name !== undefined && secret.name.startsWith(prefix)) {
-          inUse.add(secret.name);
+        if (secret.name !== undefined) {
+          candidates.delete(secret.name);
         }
       }
     }
   }
-  const listed = yield* machines
-    .listSecrets({ app_name: appName, show_secrets: false })
-    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-  const names = new Set<string>();
-  for (const secret of listed?.secrets ?? []) {
-    if (secret.name?.startsWith(prefix) && !inUse.has(secret.name)) names.add(secret.name);
-  }
-  for (const secret of Object.values(previousSecrets ?? {})) {
-    if (secret.name.startsWith(prefix) && !inUse.has(secret.name)) names.add(secret.name);
-  }
-  if (names.size === 0) return;
+  if (candidates.size === 0) return;
   yield* Effect.forEach(
-    [...names],
+    [...candidates],
     (secret_name) =>
       machines
         .deleteSecret({ app_name: appName, secret_name })
         .pipe(Effect.catchTag("NotFound", () => Effect.void)),
-    { concurrency: "unbounded" },
+    { concurrency: 4 },
   );
 });
 
@@ -1878,11 +1897,32 @@ const machineIdsOf = (output: Service["Attributes"] | undefined) =>
   output?.machineIds ??
   (output?.machineId !== undefined && output.machineId.length > 0 ? [output.machineId] : []);
 
-/** The private network the Service's Machines join. */
-const networkOf = (props: ServiceProps) =>
-  normalizeNetwork(
-    props.app === undefined ? props.network : (props.app as { network?: string }).network,
-  );
+const sanitizeImageRepo = (id: string): string => {
+  const lowered = id
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return lowered.length === 0 ? "service" : lowered;
+};
+
+const previousImageOf = (
+  output: Service["Attributes"] | undefined,
+  id: string,
+  appName: string,
+  codeHash: string,
+  internalNumericId?: number,
+): string | undefined => {
+  if (output?.appName !== appName || codeHash.length === 0) return undefined;
+  const ref = output.imageRef;
+  if (ref?.registry !== FLY_REGISTRY || ref.repository !== appName || ref.tag === undefined) {
+    return undefined;
+  }
+  const legacyTag = `${sanitizeImageRepo(id)}-${codeHash}`;
+  if (ref.tag !== legacyTag && !matchesCodeImageTag(ref.tag, codeHash, internalNumericId)) {
+    return undefined;
+  }
+  return `${FLY_REGISTRY}/${appName}:${ref.tag}`;
+};
 
 /**
  * Resolve the App the Service runs in. A Service that owns its App creates
@@ -1911,17 +1951,36 @@ const ensureServiceApp = Effect.fn(function* (
     });
     const appName = app.name ?? desired;
     yield* syncOwnedAppAddresses(appName, isPublic, props.network);
-    return { appName, ownsApp, isPublic, network: props.network };
+    return {
+      appName,
+      ownsApp,
+      isPublic,
+      network: props.network,
+      internalNumericId: app.internal_numeric_id,
+      orgSlug:
+        app.organization?.slug && app.organization.slug.length > 0
+          ? app.organization.slug
+          : undefined,
+    };
   }
-  const appName = appNameOf(props.app) ?? output?.appName;
+  const sharedApp = resolvedAppOf(props.app);
+  const appName = sharedApp?.appName ?? output?.appName;
   if (appName === undefined) {
     return yield* new ServiceAppNotResolved({
       message: "Fly.Service requires a resolved App with appName.",
     });
   }
-  const network = networkOf(props);
+  const network = sharedApp?.network;
   yield* ensureFlycastAddress(appName, network);
-  return { appName, ownsApp, isPublic, network };
+  return {
+    appName,
+    ownsApp,
+    isPublic,
+    network,
+    // Always fetch live internal_numeric_id for shared Apps rather than trusting persisted props.app.
+    internalNumericId: undefined,
+    orgSlug: sharedApp?.orgSlug,
+  };
 });
 
 export const ServiceProvider = () =>
@@ -2027,7 +2086,8 @@ export const ServiceProvider = () =>
             const resolvedApp =
               fields.app !== undefined && isResolved(fields.app) ? fields.app : undefined;
             const appResolved = fields.app === undefined || resolvedApp !== undefined;
-            const desiredAppName = resolvedApp !== undefined ? appNameOf(resolvedApp) : undefined;
+            const desiredAppName =
+              resolvedApp !== undefined ? resolvedAppOf(resolvedApp)?.appName : undefined;
             const appChanged =
               !appResolved || (desiredAppName !== undefined && desiredAppName !== output.appName);
             const resolvedName =
@@ -2105,17 +2165,23 @@ export const ServiceProvider = () =>
 
         read: Effect.fn(function* ({ id, fqn, instanceId, olds, output, previous }) {
           const ownsApp = output?.ownsApp ?? (olds !== undefined && olds.app === undefined);
+          const sharedApp = ownsApp ? undefined : resolvedAppOf(olds?.app);
           const appName = ownsApp
             ? (output?.appName ??
               (olds?.name !== undefined
                 ? sanitizeFlyAppName(olds.name, FLY_APP_NAME_MAX_LENGTH)
                 : yield* createFlyAppName(id)))
-            : (appNameOf(olds?.app) ?? output?.appName);
+            : (sharedApp?.appName ?? output?.appName);
           const name = yield* resolveMachineName(
             id,
             ownsApp ? undefined : olds?.name,
             output?.baseName ?? output?.name,
           );
+          let precheckedApp: Effect.Success<ReturnType<typeof getAppByName>> = undefined;
+          if (output === undefined && ownsApp && appName !== undefined) {
+            precheckedApp = yield* getAppByName(appName);
+            if (precheckedApp === undefined) return undefined;
+          }
           const found = yield* observeReplicaSet({
             appName,
             id,
@@ -2133,27 +2199,40 @@ export const ServiceProvider = () =>
             // of leaking it, while branding unowned explicit Apps as `Unowned`
             // so foreign Apps are never adopted or stripped of IPs.
             if (!ownsApp || appName === undefined) return undefined;
-            const app = yield* getAppByName(appName);
-            if (app === undefined) return undefined;
+            const ownedApp = precheckedApp ?? (yield* getAppByName(appName));
+            if (ownedApp === undefined) return undefined;
             const attrs = toAttrs(emptyReplicaSet(appName, name), output?.code.hash ?? "", {
               ownsApp,
               isPublic: false,
-              network: output?.network ?? normalizeNetwork(app.network) ?? olds?.network,
+              network:
+                output?.network ??
+                normalizeNetwork(ownedApp.network) ??
+                normalizeNetwork(olds?.network),
               bindingPort: olds?.bindingPort ?? DEFAULT_BINDING_PORT,
-              orgSlug: output?.orgSlug ?? app.organization?.slug ?? (yield* resolveOrgSlug()),
+              orgSlug:
+                output?.orgSlug ??
+                (ownedApp.organization?.slug || undefined) ??
+                (yield* resolveOrgSlug()),
             });
             if (output !== undefined) return attrs;
             if (previous?.ownsApp === true && previous.appName === appName) return attrs;
-            return matchesAlchemyPhysicalName(app.name) ? attrs : Unowned(attrs);
+            return matchesAlchemyPhysicalName(ownedApp.name) ? attrs : Unowned(attrs);
           }
           return toAttrs(found, output?.code.hash ?? "", {
             ownsApp,
             isPublic: ownsApp && (yield* hasPublicAddress(found.appName)),
-            network: output?.network ?? (ownsApp ? olds?.network : undefined),
+            network:
+              output?.network ??
+              (ownsApp
+                ? (normalizeNetwork(precheckedApp?.network) ?? normalizeNetwork(olds?.network))
+                : sharedApp?.network),
             bindingPort: olds?.bindingPort ?? DEFAULT_BINDING_PORT,
             secrets: output?.secrets,
             secretsVersion: output?.secretsVersion,
-            orgSlug: output?.orgSlug ?? (yield* resolveOrgSlug()),
+            orgSlug:
+              output?.orgSlug ??
+              (ownsApp ? precheckedApp?.organization?.slug || undefined : sharedApp?.orgSlug) ??
+              (yield* resolveOrgSlug()),
           });
         }),
 
@@ -2177,12 +2256,22 @@ export const ServiceProvider = () =>
           yield* validateOwnership(props);
           const bound = collectBindingState(bindings ?? []);
           // Before creating anything: every bound Service must be reachable.
-          yield* validateTargets(id, networkOf(props), bound.targets);
-          const { appName, ownsApp, isPublic, network } = yield* ensureServiceApp(
+          yield* validateTargets(
             id,
-            props,
-            output,
+            props.app === undefined
+              ? normalizeNetwork(props.network)
+              : resolvedAppOf(props.app)?.network,
+            bound.targets,
           );
+          const {
+            appName,
+            ownsApp,
+            isPublic,
+            network,
+            internalNumericId,
+            orgSlug: appOrgSlug,
+          } = yield* ensureServiceApp(id, props, output);
+          const orgSlug = appOrgSlug ?? (yield* resolveOrgSlug());
           const name = yield* resolveMachineName(
             id,
             ownsApp ? undefined : props.name,
@@ -2192,18 +2281,6 @@ export const ServiceProvider = () =>
           const count = resolveCount(props.count);
           const port = props.port ?? DEFAULT_PORT;
           const bindingPort = props.bindingPort ?? DEFAULT_BINDING_PORT;
-          const secretVersions: number[] = [];
-          const redisVersion = yield* attachRedisSecrets(appName, bound.redis);
-          if (redisVersion !== undefined) secretVersions.push(redisVersion);
-          const bucketVersion = yield* attachBucketSecrets(appName, bound.buckets, {
-            ...bound.env,
-            ...toEnv(props.env),
-          });
-          if (bucketVersion !== undefined) secretVersions.push(bucketVersion);
-          for (const pg of bound.postgres) {
-            const version = yield* attachPostgresSecrets(appName, pg.clusterId, pg.variableName);
-            if (version !== undefined) secretVersions.push(version);
-          }
           const env = desiredEnv(props, bound.env, hosted.alchemyEnv, port);
           // Redacted values (every bound `Config` and any `Redacted` `env`
           // entry) become App secrets under a prefix scoped to this Service,
@@ -2220,19 +2297,6 @@ export const ServiceProvider = () =>
             desiredSecrets[key] = Redacted.make(env[key]!);
             delete env[key];
           }
-          const boundSecrets = yield* syncBoundSecrets(
-            appName,
-            fqn,
-            desiredSecrets,
-            output?.appName === appName
-              ? { secrets: output.secrets ?? {}, version: output.secretsVersion }
-              : { secrets: {}, version: undefined },
-            !ownsApp,
-          );
-          if (boundSecrets.version !== undefined) secretVersions.push(boundSecrets.version);
-          const minSecretsVersion =
-            secretVersions.length > 0 ? Math.max(...secretVersions) : undefined;
-          const processes = secretMappings(boundSecrets, !ownsApp);
           if (policy.shutdown && !props.isExternal) {
             env.ALCHEMY_FLY_SHUTDOWN_TIMEOUT_MS = String(policy.shutdown.timeoutMs);
           }
@@ -2245,7 +2309,6 @@ export const ServiceProvider = () =>
             bindingPort,
           );
           const services = published.services;
-          if (!ownsApp) yield* validateObservedPorts(appName, fqn, id, services);
           // The Apps of the Services that bind this one; only they may call
           // its methods (see `serveFlyRpc`).
           if (bound.callers.length > 0) env[RPC_CALLERS_ENV] = bound.callers.join(",");
@@ -2254,27 +2317,72 @@ export const ServiceProvider = () =>
             env[keys.appName] = packEnvValue(target.appName);
             if (target.privateUrl !== undefined) env[keys.url] = packEnvValue(target.privateUrl);
           }
-          env[RPC_ORG_ENV] = yield* resolveOrgSlug();
+          env[RPC_ORG_ENV] = orgSlug;
           if (published.added) env[BINDING_PORT_ENV] = String(bindingPort);
           const statics = toFlyStatics(props.statics);
 
-          const { imageRef, codeHash } =
+          if (!ownsApp) yield* validateObservedPorts(appName, fqn, id, services);
+
+          // Resolve and push the image before mutating or deleting live App secrets.
+          const previousImage = previousImageOf(
+            output,
+            id,
+            appName,
+            output?.code.hash ?? "",
+            internalNumericId,
+          );
+          const resolveImage =
             props.context !== undefined
-              ? yield* hosted.resolveContextImage({
+              ? hosted.resolveContextImage({
                   id,
                   appName,
+                  internalNumericId,
                   context: props.context,
                   remote: props.build?.remote,
                   previousHash: output?.code.hash,
+                  previousImage,
                   session,
                 })
-              : yield* hosted.resolveImage({
+              : hosted.resolveImage({
                   id,
                   appName,
+                  internalNumericId,
                   props: props as HostedProgramProps,
                   previousHash: output?.code.hash,
+                  previousImage,
                   session,
                 });
+          const { imageRef, codeHash } = yield* resolveImage;
+
+          const bucketVersion = yield* attachBucketSecrets(appName, bound.buckets, {
+            ...bound.env,
+            ...toEnv(props.env),
+          });
+          const redisVersion = yield* attachRedisSecrets(appName, bound.redis);
+          const postgresVersions = yield* Effect.forEach(
+            bound.postgres,
+            (pg) => attachPostgresSecrets(appName, pg.clusterId, pg.variableName),
+            { concurrency: 1 },
+          );
+          // Runs after attachment writes so `listSecrets` includes them in `others`.
+          const boundSecrets = yield* syncBoundSecrets(
+            appName,
+            fqn,
+            desiredSecrets,
+            output?.appName === appName
+              ? { secrets: output.secrets ?? {}, version: output.secretsVersion }
+              : { secrets: {}, version: undefined },
+            !ownsApp,
+          );
+          const secretVersions = [
+            redisVersion,
+            bucketVersion,
+            ...postgresVersions,
+            boundSecrets.version,
+          ].filter((version): version is number => version !== undefined);
+          const minSecretsVersion =
+            secretVersions.length > 0 ? Math.max(...secretVersions) : undefined;
+          const processes = secretMappings(boundSecrets, !ownsApp);
 
           const set = yield* reconcileReplicas({
             id,
@@ -2330,7 +2438,7 @@ export const ServiceProvider = () =>
             bindingPort,
             secrets: boundSecrets.secrets,
             secretsVersion: boundSecrets.version,
-            orgSlug: yield* resolveOrgSlug(),
+            orgSlug,
           });
         }),
 
@@ -2392,11 +2500,13 @@ export const ServiceProvider = () =>
           // No stub: a failed create then recovers through `read`, which
           // finds the App from the persisted props.
           if (inert) return undefined as unknown as Service["Attributes"];
-          const { appName, ownsApp, isPublic, network } = yield* ensureServiceApp(
-            id,
-            props,
-            undefined,
-          );
+          const {
+            appName,
+            ownsApp,
+            isPublic,
+            network,
+            orgSlug: appOrgSlug,
+          } = yield* ensureServiceApp(id, props, undefined);
           const port = props.port ?? DEFAULT_PORT;
           const count = resolveCount(props.count);
           const bindingPort = props.bindingPort ?? DEFAULT_BINDING_PORT;
@@ -2431,12 +2541,12 @@ export const ServiceProvider = () =>
             isPublic,
             network,
             bindingPort,
-            orgSlug: yield* resolveOrgSlug(),
+            orgSlug: appOrgSlug ?? (yield* resolveOrgSlug()),
           });
         }),
 
         delete: Effect.fn(function* ({ id, fqn, instanceId, olds, output, force }) {
-          const appName = output.appName || appNameOf(olds.app);
+          const appName = output.appName || resolvedAppOf(olds.app)?.appName;
           // A precreate stub that never reached its App has nothing to delete.
           if (appName === undefined || appName.length === 0) return;
           yield* deleteReplicaSet({

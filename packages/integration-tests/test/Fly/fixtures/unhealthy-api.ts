@@ -13,6 +13,7 @@ export default class UnhealthyApi extends Fly.Service<UnhealthyApi>()(
     region: "iad",
     port: API_PORT,
     count: 2,
+    deploy: { strategy: "rolling", healthTimeout: "15 seconds" },
     services: [
       {
         protocol: "tcp",

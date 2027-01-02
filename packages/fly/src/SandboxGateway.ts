@@ -12,7 +12,7 @@ import { Service, type ServiceProps } from "./Service.ts";
 const entry = new URL(
   import.meta.url.endsWith(".ts") ? "./SandboxGatewayEntry.ts" : "./SandboxGatewayEntry.js",
   import.meta.url,
-).pathname;
+).href;
 
 /** Where the gateway's Machine runs, and its size. */
 export type SandboxGatewayProps = Pick<ServiceProps, "region" | "guest">;
