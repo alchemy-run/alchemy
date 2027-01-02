@@ -1,10 +1,11 @@
 import * as crypto from "node:crypto";
-import type { Credentials } from "@distilled.cloud/gcp/Credentials";
+import { Credentials } from "@distilled.cloud/gcp/Credentials";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { type BucketObjects, makeBucketState } from "alchemy/State/BucketState";
 import * as Provisioning from "alchemy/State/Provisioning";
 import { StateAccess, State, StateStoreError } from "alchemy/State/State";
+import { storeServices } from "alchemy/State/StoreServices";
 import { recordStateStoreInit } from "alchemy/Telemetry/Metrics";
 import { globalLogs } from "alchemy/Util/LogRecord";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -202,10 +203,8 @@ export const state = (options: GcsStateOptions = {}) =>
       return yield* Effect.cached(make);
     }),
   ).pipe(
-    // `provide`, not `provideMerge`: a stack hands everything this layer
-    // outputs to its providers, and `GCP.providers()` takes a `GcpEnvironment`
-    // or `Credentials` in context over its own, `GCP.region` included.
-    Layer.provide(stateEnvironment()),
+    Layer.provideMerge(stateEnvironment()),
+    storeServices(GcpEnvironment, Credentials),
     Layer.orDie,
   );
 

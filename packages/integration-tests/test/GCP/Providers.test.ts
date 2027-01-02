@@ -26,7 +26,6 @@ import * as HttpServer from "effect/http/HttpServer";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -211,11 +210,12 @@ it.live(
       expect(environment.project).toBe(PROJECT);
       expect(Redacted.value(environment.accessToken)).toBe("provided-token");
 
-      // What the store resolved stays inside it: a stack hands everything its
-      // state layer outputs to the providers, which take it for their own.
+      // The store hands the same environment to the stack, for providers
+      // registered without one of their own.
       const state = yield* Layer.build(GCP.state().pipe(Layer.provide(credentials)));
-      expect(Option.isNone(Context.getOption(state, GCP.GcpEnvironment))).toBe(true);
-      expect(Option.isNone(Context.getOption(state, GCP.Credentials))).toBe(true);
+      const handed = yield* Context.get(state, GCP.GcpEnvironment);
+      expect(handed.project).toBe(PROJECT);
+      expect(Redacted.value(handed.accessToken)).toBe("provided-token");
       expect(writes).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(context(writes)));
   },

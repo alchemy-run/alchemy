@@ -1,4 +1,5 @@
 import { Credentials } from "@distilled.cloud/gcp/Credentials";
+import { providedService } from "alchemy/State/StoreServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -13,7 +14,7 @@ import { fromCredentials, GcpEnvironment } from "../Environment.ts";
  */
 export const providedCredentialsOr = <E, R>(fallback: Layer.Layer<Credentials, E, R>) =>
   Credentials.pipe(
-    Effect.serviceOption,
+    providedService,
     Effect.map((provided) =>
       Option.isSome(provided) ? Layer.succeed(Credentials, provided.value) : fallback,
     ),
@@ -26,7 +27,7 @@ export const providedCredentialsOr = <E, R>(fallback: Layer.Layer<Credentials, E
  */
 export const providedEnvironmentOrFromCredentials = () =>
   GcpEnvironment.pipe(
-    Effect.serviceOption,
+    providedService,
     Effect.map((provided) =>
       Option.isSome(provided) ? Layer.succeed(GcpEnvironment, provided.value) : fromCredentials(),
     ),
@@ -43,7 +44,7 @@ export const providedCredentialsWithDelegationOr = <E, R>(
   fallback: Layer.Layer<Credentials, E, R>,
 ) =>
   Credentials.pipe(
-    Effect.serviceOption,
+    providedService,
     Effect.map((provided) =>
       Option.isSome(provided)
         ? DirectoryDelegation.fromEnvironment().pipe(

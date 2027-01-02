@@ -1,11 +1,12 @@
 import type { Credentials } from "@distilled.cloud/aws/Credentials";
-import type { Region } from "@distilled.cloud/aws/Region";
+import { Region } from "@distilled.cloud/aws/Region";
 import * as s3 from "@distilled.cloud/aws/s3";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { type BucketObjects, makeBucketState } from "alchemy/State/BucketState";
 import * as Provisioning from "alchemy/State/Provisioning";
 import { StateAccess, State, StateStoreError } from "alchemy/State/State";
 import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
+import { storeServices } from "alchemy/State/StoreServices";
 import { recordStateStoreInit } from "alchemy/Telemetry/Metrics";
 import { globalLogs } from "alchemy/Util/LogRecord";
 import { reveal } from "alchemy/Util/Redaction";
@@ -235,7 +236,11 @@ export const s3State = (options: S3StateOptions = {}) =>
 
       return yield* Effect.cached(make);
     }),
-  ).pipe(Layer.provideMerge(stateEnvironment()), Layer.orDie);
+  ).pipe(
+    Layer.provideMerge(stateEnvironment()),
+    storeServices(AWSEnvironment, Region),
+    Layer.orDie,
+  );
 
 /**
  * Construct an S3-backed {@link StateService}.

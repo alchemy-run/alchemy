@@ -131,6 +131,23 @@ const usesS3 = (options: StateOptions) =>
  * );
  * ```
  *
+ * An environment provided only to the store stays the store's: the resources
+ * deploy with the one `AWS.providers()` has, or its default.
+ *
+ * **Example:** State in a shared account, resources in another
+ * ```typescript
+ * const Stack = Alchemy.Stack(
+ *   "my-stack",
+ *   {
+ *     providers: AWS.providers().pipe(Layer.provide(production)),
+ *     state: AWS.state().pipe(Layer.provide(sharedServices)),
+ *   },
+ *   Effect.gen(function* () {
+ *     // ...
+ *   }),
+ * );
+ * ```
+ *
  * @resource
  */
 export const state = (options: StateOptions = {}) =>
